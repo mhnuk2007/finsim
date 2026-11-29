@@ -1,6 +1,8 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -11,7 +13,11 @@ import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRequest;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
@@ -54,7 +60,16 @@ public class ParticipantClient {
       Duration readTimeout,
       boolean allowPrivateAddresses,
       Collection<String> internalHosts) {
-    SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+    SimpleClientHttpRequestFactory factory =
+        new SimpleClientHttpRequestFactory() {
+          @Override
+          protected void prepareConnection(HttpURLConnection connection, String httpMethod)
+              throws IOException {
+            super.prepareConnection(connection, httpMethod);
+            // Issue #188: never auto-follow redirects (the JDK follows GET redirects by default).
+            connection.setInstanceFollowRedirects(false);
+          }
+        };
     factory.setConnectTimeout(connectTimeout);
     factory.setReadTimeout(readTimeout);
     this.restClient = RestClient.builder().requestFactory(factory).build();
@@ -141,6 +156,7 @@ public class ParticipantClient {
               .contentType(MediaType.APPLICATION_JSON)
               .body(request)
               .retrieve()
+              .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
               .body(LegResponsePayload.class);
 
       if (response == null || response.status() == null || response.status().isBlank()) {
@@ -167,7 +183,7 @@ public class ParticipantClient {
     } catch (SecurityException ex) {
       return PaymentCallOutcome.rejected("ROUTING_ERROR", ex.getMessage());
     } catch (ResourceAccessException ex) {
-      // Timeout or connection failure -> UNKNOWN outcome
+      // Timeout, connection failure, or unresolvable host -> UNKNOWN outcome
       return PaymentCallOutcome.timedOut(ex.getMessage());
     } catch (RestClientResponseException ex) {
       int statusCode = ex.getStatusCode().value();
@@ -181,6 +197,7 @@ public class ParticipantClient {
           return PaymentCallOutcome.rejected("REJECTED", ex.getResponseBodyAsString());
         }
       }
+      // Includes rejected 3xx redirects: an uncertain outcome, never a confirmed one.
       return PaymentCallOutcome.timedOut(
           "HTTP " + ex.getStatusCode().value() + ": " + ex.getMessage());
     } catch (Exception ex) {
@@ -200,7 +217,12 @@ public class ParticipantClient {
     try {
       validateTargetSafety(url);
       LegResponsePayload response =
-          restClient.get().uri(url).retrieve().body(LegResponsePayload.class);
+          restClient
+              .get()
+              .uri(url)
+              .retrieve()
+              .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
+              .body(LegResponsePayload.class);
       return Optional.ofNullable(response);
     } catch (RestClientResponseException ex) {
       if (ex.getStatusCode().value() == 404) {
@@ -210,39 +232,75 @@ public class ParticipantClient {
     }
   }
 
+  /**
+   * Validates the outbound target before any request is dispatched. Fails closed: a missing host,
+   * an unresolvable host, or an empty resolution result never allows the request through.
+   *
+   * <p>Residual limitation (DNS rebinding): addresses are validated here, but the HTTP client
+   * resolves the hostname again when it connects. A resolver controlled by an attacker could return
+   * a different address at connect time. Closing that gap requires validating at connect time (for
+   * example a custom DNS resolver in the HTTP client) and is tracked separately from #188.
+   */
   private void validateTargetSafety(String targetUrl) {
+    URI uri = URI.create(targetUrl);
+    String rawHost = uri.getHost();
+    if (rawHost == null || rawHost.isBlank()) {
+      throw new SecurityException(
+          "Outbound participant call rejected: target URL has no valid host");
+    }
+    String host = IpAddressSupport.normalizeHost(rawHost);
+    if (host.isBlank()) {
+      throw new SecurityException(
+          "Outbound participant call rejected: target URL has no valid host");
+    }
+    boolean isInternalHost = internalHosts.contains(host);
+
+    InetAddress[] addresses;
     try {
-      URI uri = URI.create(targetUrl);
-      String rawHost = uri.getHost();
-      String host = IpAddressSupport.normalizeHost(rawHost);
-      if (host.isBlank()) {
-        return;
+      addresses = resolveHostAddresses(host);
+    } catch (UnknownHostException ex) {
+      // Fail closed, but as an uncertain outcome (TIMED_OUT), not a definitive rejection.
+      throw new ResourceAccessException("Participant host could not be resolved: " + rawHost, ex);
+    }
+    if (addresses == null || addresses.length == 0) {
+      throw new ResourceAccessException("Participant host resolved to no addresses: " + rawHost);
+    }
+
+    for (InetAddress address : addresses) {
+      if (IpAddressSupport.isLinkLocalOrAnyLocal(address)) {
+        throw new SecurityException(
+            "Outbound participant call rejected: link-local or metadata address is not allowed ("
+                + rawHost
+                + ")");
       }
-      boolean isInternalHost = internalHosts.contains(host);
-      InetAddress[] addresses = resolveHostAddresses(host);
-      for (InetAddress address : addresses) {
-        if (IpAddressSupport.isLinkLocalOrAnyLocal(address)) {
-          throw new SecurityException(
-              "Outbound participant call rejected: link-local or metadata address is not allowed ("
-                  + rawHost
-                  + ")");
-        }
-        if (!allowPrivateAddresses
-            && !isInternalHost
-            && IpAddressSupport.isPrivateOrLoopback(address)) {
-          throw new SecurityException(
-              "Outbound participant call rejected: private or loopback address is not allowed in production ("
-                  + rawHost
-                  + ")");
-        }
+      if (!allowPrivateAddresses
+          && !isInternalHost
+          && IpAddressSupport.isPrivateOrLoopback(address)) {
+        throw new SecurityException(
+            "Outbound participant call rejected: private or loopback address is not allowed in production ("
+                + rawHost
+                + ")");
       }
-    } catch (UnknownHostException ignored) {
-      // DNS lookup failure will be handled by the HTTP client
     }
   }
 
   InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
     return InetAddress.getAllByName(host);
+  }
+
+  /**
+   * Redirects are never followed and never interpreted as an outcome. Headers are deliberately not
+   * copied into the exception so an attacker-chosen Location cannot reach logs or error output.
+   */
+  private static void rejectRedirect(HttpRequest request, ClientHttpResponse response)
+      throws IOException {
+    throw new RestClientResponseException(
+        "Participant returned an unexpected redirect; redirects are not followed",
+        response.getStatusCode(),
+        response.getStatusText(),
+        new HttpHeaders(),
+        null,
+        null);
   }
 
   private static String normalizeUrl(String url) {

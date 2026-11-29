@@ -8,21 +8,33 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.sun.net.httpserver.HttpServer;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.CallStatus;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
+import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 class ParticipantClientTest {
 
@@ -35,6 +47,17 @@ class ParticipantClientTest {
     restClientBuilder = RestClient.builder();
     mockServer = MockRestServiceServer.bindTo(restClientBuilder).build();
     client = new ParticipantClient(restClientBuilder.build());
+  }
+
+  private static LegRequestPayload leg(String transactionId) {
+    return new LegRequestPayload(
+        transactionId,
+        "CREDIT",
+        "ACC-1",
+        new MoneyPayload("10.00", "USD"),
+        "REF-" + transactionId,
+        null,
+        "SYNTHETIC");
   }
 
   @Test
@@ -341,5 +364,237 @@ class ParticipantClientTest {
     assertThat(nonWhitelisted.reasonCode()).isEqualTo("ROUTING_ERROR");
     assertThat(nonWhitelisted.errorMessage())
         .contains("private or loopback address is not allowed in production");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Issue #188: redirect SSRF bypass and DNS fail-open
+  // ---------------------------------------------------------------------------------------------
+
+  @ParameterizedTest
+  @ValueSource(ints = {301, 302, 303, 307, 308})
+  @DisplayName(
+      "Issue #188: GET redirect is never followed over a real socket and is not read as 'no record'")
+  void getRedirectIsNotFollowedOverRealSocket(int redirectStatus) throws Exception {
+    RedirectFixture fixture = RedirectFixture.start(redirectStatus);
+    try {
+      ParticipantClient real =
+          new ParticipantClient(Duration.ofSeconds(2), Duration.ofSeconds(2), true);
+
+      assertThatThrownBy(() -> real.queryLegStatus(fixture.redirectorBase(), "tx-r1", "CREDIT"))
+          .isInstanceOfSatisfying(
+              RestClientResponseException.class,
+              ex -> assertThat(ex.getStatusCode().value()).isEqualTo(redirectStatus));
+
+      assertThat(fixture.redirectorHits().get()).isEqualTo(1);
+      assertThat(fixture.targetHits().get()).isZero();
+    } finally {
+      fixture.stop();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {307, 308})
+  @DisplayName(
+      "Issue #188: POST redirect is never re-sent over a real socket and is classified TIMED_OUT")
+  void postRedirectIsNotFollowedOverRealSocket(int redirectStatus) throws Exception {
+    RedirectFixture fixture = RedirectFixture.start(redirectStatus);
+    try {
+      ParticipantClient real =
+          new ParticipantClient(Duration.ofSeconds(2), Duration.ofSeconds(2), true);
+
+      PaymentCallOutcome outcome =
+          real.applyLeg(fixture.redirectorBase(), "idemp-key-r2", leg("tx-r2"));
+
+      assertThat(outcome.status()).isEqualTo(CallStatus.TIMED_OUT);
+      assertThat(outcome.errorMessage()).contains("HTTP " + redirectStatus);
+      assertThat(fixture.redirectorHits().get()).isEqualTo(1);
+      assertThat(fixture.targetHits().get()).isZero();
+    } finally {
+      fixture.stop();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {301, 302, 303, 307, 308})
+  @DisplayName("Issue #188: POST 3xx (mock transport) is classified TIMED_OUT, not an outcome")
+  void postRedirectClassifiedAsTimedOut(int redirectStatus) {
+    mockServer
+        .expect(requestTo("http://localhost:9001/finsim/v1/payments"))
+        .andExpect(method(HttpMethod.POST))
+        .andRespond(
+            withStatus(HttpStatusCode.valueOf(redirectStatus))
+                .location(URI.create("http://169.254.169.254/latest/meta-data/")));
+
+    PaymentCallOutcome outcome =
+        client.applyLeg("http://localhost:9001", "idemp-key-r3", leg("tx-r3"));
+
+    assertThat(outcome.status()).isEqualTo(CallStatus.TIMED_OUT);
+    assertThat(outcome.errorMessage()).contains("HTTP " + redirectStatus);
+    // The attacker-chosen Location must not leak into the outcome message.
+    assertThat(outcome.errorMessage()).doesNotContain("169.254.169.254");
+    mockServer.verify();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {301, 302, 303, 307, 308})
+  @DisplayName("Issue #188: GET 3xx (mock transport) throws instead of returning Optional.empty()")
+  void getRedirectThrowsInsteadOfEmpty(int redirectStatus) {
+    mockServer
+        .expect(requestTo("http://localhost:9001/finsim/v1/payments/tx-r4?leg=CREDIT"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(
+            withStatus(HttpStatusCode.valueOf(redirectStatus))
+                .location(URI.create("http://127.0.0.1:8080/internal")));
+
+    assertThatThrownBy(() -> client.queryLegStatus("http://localhost:9001", "tx-r4", "CREDIT"))
+        .isInstanceOfSatisfying(
+            RestClientResponseException.class,
+            ex -> {
+              assertThat(ex.getStatusCode().value()).isEqualTo(redirectStatus);
+              assertThat(ex.getMessage()).doesNotContain("127.0.0.1");
+            });
+    mockServer.verify();
+  }
+
+  @Test
+  @DisplayName("Issue #188: HTTP 404 on a status query still means 'no record' (Optional.empty)")
+  void notFoundStillReturnsEmpty() {
+    mockServer
+        .expect(requestTo("http://localhost:9001/finsim/v1/payments/tx-r5?leg=CREDIT"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+    assertThat(client.queryLegStatus("http://localhost:9001", "tx-r5", "CREDIT")).isEmpty();
+    mockServer.verify();
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #188: DNS resolution failure fails closed (TIMED_OUT) without dispatching a request")
+  void unresolvableHostFailsClosedWithoutDispatch() {
+    ParticipantClient unresolvable =
+        new ParticipantClient(restClientBuilder.build(), false) {
+          @Override
+          InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
+            throw new UnknownHostException(host);
+          }
+        };
+
+    PaymentCallOutcome outcome =
+        unresolvable.applyLeg("http://flaky.example:9001", "idemp-key-r6", leg("tx-r6"));
+
+    assertThat(outcome.status()).isEqualTo(CallStatus.TIMED_OUT);
+    assertThat(outcome.errorMessage()).contains("Participant host could not be resolved");
+
+    assertThatThrownBy(
+            () -> unresolvable.queryLegStatus("http://flaky.example:9001", "tx-r6", "CREDIT"))
+        .isInstanceOf(ResourceAccessException.class)
+        .hasMessageContaining("Participant host could not be resolved");
+
+    // No expectations were registered, so any dispatched request would fail verification.
+    mockServer.verify();
+  }
+
+  @Test
+  @DisplayName("Issue #188: A resolver returning no addresses fails closed (TIMED_OUT)")
+  void emptyResolutionFailsClosed() {
+    ParticipantClient emptyResolution =
+        new ParticipantClient(restClientBuilder.build(), false) {
+          @Override
+          InetAddress[] resolveHostAddresses(String host) {
+            return new InetAddress[0];
+          }
+        };
+
+    PaymentCallOutcome outcome =
+        emptyResolution.applyLeg("http://bank-a:9001", "idemp-key-r7", leg("tx-r7"));
+
+    assertThat(outcome.status()).isEqualTo(CallStatus.TIMED_OUT);
+    assertThat(outcome.errorMessage()).contains("Participant host resolved to no addresses");
+
+    assertThatThrownBy(
+            () -> emptyResolution.queryLegStatus("http://bank-a:9001", "tx-r7", "CREDIT"))
+        .isInstanceOf(ResourceAccessException.class)
+        .hasMessageContaining("Participant host resolved to no addresses");
+
+    mockServer.verify();
+  }
+
+  @Test
+  @DisplayName("Issue #188: A target URL without a parseable host is rejected before any request")
+  void urlWithoutParseableHostIsRejected() {
+    // An underscore makes java.net.URI treat the authority as registry-based, so getHost() is null.
+    String hostlessBase = "http://bank_a:9001";
+    assertThat(URI.create(hostlessBase + "/finsim/v1/payments").getHost()).isNull();
+
+    PaymentCallOutcome outcome = client.applyLeg(hostlessBase, "idemp-key-r8", leg("tx-r8"));
+
+    assertThat(outcome.status()).isEqualTo(CallStatus.REJECTED);
+    assertThat(outcome.reasonCode()).isEqualTo("ROUTING_ERROR");
+    assertThat(outcome.errorMessage()).contains("no valid host");
+
+    assertThatThrownBy(() -> client.queryLegStatus(hostlessBase, "tx-r8", "CREDIT"))
+        .isInstanceOf(SecurityException.class)
+        .hasMessageContaining("no valid host");
+
+    mockServer.verify();
+  }
+
+  /**
+   * Two real loopback HTTP servers: a redirector that answers every request with the configured 3xx
+   * status pointing at a second server, and that second server which counts how often it is hit. If
+   * the client ever followed the redirect, {@code targetHits} would be non-zero.
+   */
+  private record RedirectFixture(
+      HttpServer redirector,
+      HttpServer target,
+      AtomicInteger redirectorHits,
+      AtomicInteger targetHits) {
+
+    static RedirectFixture start(int redirectStatus) throws IOException {
+      AtomicInteger redirectorHits = new AtomicInteger();
+      AtomicInteger targetHits = new AtomicInteger();
+
+      HttpServer target =
+          HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+      target.createContext(
+          "/",
+          exchange -> {
+            targetHits.incrementAndGet();
+            byte[] body =
+                "{\"status\":\"COMPLETED\",\"participantReference\":\"SHOULD-NOT-BE-REACHED\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+          });
+
+      String location = "http://127.0.0.1:" + target.getAddress().getPort() + "/hit";
+      HttpServer redirector =
+          HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+      redirector.createContext(
+          "/",
+          exchange -> {
+            redirectorHits.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Location", location);
+            exchange.sendResponseHeaders(redirectStatus, -1);
+            exchange.close();
+          });
+
+      target.start();
+      redirector.start();
+      return new RedirectFixture(redirector, target, redirectorHits, targetHits);
+    }
+
+    String redirectorBase() {
+      return "http://127.0.0.1:" + redirector.getAddress().getPort();
+    }
+
+    void stop() {
+      redirector.stop(0);
+      target.stop(0);
+    }
   }
 }
