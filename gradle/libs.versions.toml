@@ -1,7 +1,7 @@
 # Central place for dependency versions. Dependabot proposes updates to this file.
 [versions]
 spring-boot = "4.2.0"
-spring-modulith = "2.1.2"
+spring-modulith = "2.2.0"
 archunit = "1.5.1"
 picocli = "4.7.7"
 spotless = "7.2.1"
