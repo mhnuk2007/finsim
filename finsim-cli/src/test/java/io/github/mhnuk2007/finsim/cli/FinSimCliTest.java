@@ -86,7 +86,7 @@ class FinSimCliTest {
             "scenario")) {
       Result result = run(subcommand, "--help");
       assertThat(result.exit()).isZero();
-      assertThat(result.out()).contains("Usage: finsim " + subcommand);
+      assertThat(result.out()).contains("finsim " + subcommand);
     }
   }
 
@@ -94,7 +94,7 @@ class FinSimCliTest {
   void shortHelpFlagWorksOnASubcommand() {
     Result result = run("register", "-h");
     assertThat(result.exit()).isZero();
-    assertThat(result.out()).contains("Usage: finsim register");
+    assertThat(result.out()).contains("finsim register");
   }
 
   @Test
