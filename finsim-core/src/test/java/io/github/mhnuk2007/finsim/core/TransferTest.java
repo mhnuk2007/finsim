@@ -632,11 +632,11 @@ class TransferTest {
       transfer1.accept("v", BASE_TIME.plusSeconds(1));
       transfer1.reject(
           "debit_source",
-          "BAD_REQUEST",
+          ApiErrorCode.INVALID_REQUEST.code(),
           Emitter.SOURCE,
           "Debit rejected by bank",
           BASE_TIME.plusSeconds(2));
-      assertThat(transfer1.getReasonCode()).isEqualTo("BAD_REQUEST");
+      assertThat(transfer1.getReasonCode()).isEqualTo(ApiErrorCode.INVALID_REQUEST.code());
       assertThat(transfer1.getEmittedBy()).isEqualTo(Emitter.SOURCE);
 
       Transfer transfer2 = createStandardTransfer();

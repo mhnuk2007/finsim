@@ -743,7 +743,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [BAD_REQUEST, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, NOT_FOUND]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND]
         message: { type: string }
         stage: { type: string }
         emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
