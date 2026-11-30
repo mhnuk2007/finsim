@@ -160,13 +160,10 @@ public class TransferService {
       return orchestrator.resolve(transfer);
     } catch (org.springframework.dao.OptimisticLockingFailureException
         | jakarta.persistence.OptimisticLockException ex) {
-      // In case of a concurrent resolve request racing on the same transfer:
-      // reload the latest state and return if resolved, or throw TransferNotResolvableException
-      Transfer fresh = getTransfer(transactionId);
-      if (fresh.getState() != TransferState.UNKNOWN) {
-        return fresh;
-      }
-      throw ex;
+      // A concurrent /resolve won the race. /resolve takes no Idempotency-Key, so this is not an
+      // idempotency conflict. Return the latest committed state, whether terminal or still UNKNOWN
+      // (for example with an updated pendingAction); the caller may resolve again.
+      return getTransfer(transactionId);
     }
   }
 

@@ -1,5 +1,7 @@
 package io.github.mhnuk2007.finsim.transfer;
 
+import io.github.mhnuk2007.finsim.core.ApiErrorCode;
+
 public final class TransferExceptions {
 
   private TransferExceptions() {}
@@ -12,6 +14,10 @@ public final class TransferExceptions {
       this.code = code;
     }
 
+    public TransferException(ApiErrorCode code, String message) {
+      this(code.code(), message);
+    }
+
     public String code() {
       return code;
     }
@@ -19,37 +25,37 @@ public final class TransferExceptions {
 
   public static class MissingIdempotencyKeyException extends TransferException {
     public MissingIdempotencyKeyException(String message) {
-      super("MISSING_IDEMPOTENCY_KEY", message);
+      super(ApiErrorCode.MISSING_IDEMPOTENCY_KEY, message);
     }
   }
 
   public static class IdempotencyConflictException extends TransferException {
     public IdempotencyConflictException(String message) {
-      super("IDEMPOTENCY_CONFLICT", message);
+      super(ApiErrorCode.IDEMPOTENCY_CONFLICT, message);
     }
   }
 
   public static class ReconciliationRequiredException extends TransferException {
     public ReconciliationRequiredException(String message) {
-      super("RECONCILIATION_REQUIRED", message);
+      super(ApiErrorCode.RECONCILIATION_REQUIRED, message);
     }
   }
 
   public static class TransferNotFoundException extends TransferException {
     public TransferNotFoundException(String id) {
-      super("NOT_FOUND", "Transfer not found: " + id);
+      super(ApiErrorCode.NOT_FOUND, "Transfer not found: " + id);
     }
   }
 
   public static class InvalidTransferRequestException extends TransferException {
     public InvalidTransferRequestException(String message) {
-      super("INVALID_REQUEST", message);
+      super(ApiErrorCode.INVALID_REQUEST, message);
     }
   }
 
   public static class TransferNotResolvableException extends TransferException {
     public TransferNotResolvableException(String message) {
-      super("TRANSFER_NOT_RESOLVABLE", message);
+      super(ApiErrorCode.TRANSFER_NOT_RESOLVABLE, message);
     }
   }
 }

@@ -1172,4 +1172,86 @@ class TransferWorkflowTests {
     assertThat(maxRes.statusCode()).isEqualTo(201);
     assertThat(JsonPath.<String>read(maxRes.body(), "$.state")).isEqualTo("COMPLETED");
   }
+
+  @Test
+  @DisplayName(
+      "Issue #192: Concurrent /resolve requests that leave the transfer UNKNOWN return the latest state, never 409 IDEMPOTENCY_CONFLICT")
+  void concurrentResolveStillUnknownNeverReturnsIdempotencyConflict() throws Exception {
+    String key = randomKey();
+    String payload = transferJson("bank-a", "ACC-1", "bank-b", "ACC-2", "100.00", "REF-192-CONC");
+
+    when(participantClient.applyLeg(
+            eq("http://localhost:9001"), argThat(k -> k != null && k.endsWith("-debit")), any()))
+        .thenReturn(PaymentCallOutcome.completed("deb-192"));
+    when(participantClient.applyLeg(
+            eq("http://localhost:9002"), argThat(k -> k != null && k.endsWith("-credit")), any()))
+        .thenReturn(PaymentCallOutcome.timedOut("Credit timeout"));
+
+    HttpResponse<String> createRes = postTransfer("sandbox", key, payload);
+    assertThat(createRes.statusCode()).isEqualTo(201);
+    String txId = JsonPath.read(createRes.body(), "$.transactionId");
+    assertThat(JsonPath.<String>read(createRes.body(), "$.state")).isEqualTo("UNKNOWN");
+    assertThat(JsonPath.<String>read(createRes.body(), "$.pendingAction"))
+        .isEqualTo("RETRY_CREDIT");
+
+    // ADR 0001 row 5c: credit REJECTED, source refuses the reversal. Every resolve ends UNKNOWN
+    // with pendingAction REVERSE_DEBIT and needsManualReview, so racing resolves persist a change.
+    when(participantClient.queryLegStatus(eq("http://localhost:9001"), eq(txId), eq("DEBIT")))
+        .thenReturn(
+            Optional.of(
+                new ParticipantClient.LegResponsePayload(
+                    txId, "DEBIT", "COMPLETED", null, "deb-192", "SYNTHETIC")));
+    // Slow credit query so every thread holds the same stale (RETRY_CREDIT) version
+    when(participantClient.queryLegStatus(eq("http://localhost:9002"), eq(txId), eq("CREDIT")))
+        .thenAnswer(
+            inv -> {
+              Thread.sleep(75);
+              return Optional.of(
+                  new ParticipantClient.LegResponsePayload(
+                      txId, "CREDIT", "REJECTED", "AC04", "cred-rej-192", "SYNTHETIC"));
+            });
+    when(participantClient.applyLeg(
+            eq("http://localhost:9001"), argThat(k -> k != null && k.endsWith("-rev")), any()))
+        .thenReturn(PaymentCallOutcome.rejected("MS03", "Reversal rejected by ledger"));
+
+    int threads = 4;
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(threads);
+    java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(threads);
+    java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+    java.util.List<java.util.concurrent.Future<HttpResponse<String>>> futures =
+        new java.util.ArrayList<>();
+    for (int i = 0; i < threads; i++) {
+      futures.add(
+          pool.submit(
+              () -> {
+                ready.countDown();
+                go.await();
+                return postResolve(txId);
+              }));
+    }
+    ready.await();
+    go.countDown();
+
+    for (var future : futures) {
+      HttpResponse<String> r = future.get();
+      assertThat(r.statusCode()).isEqualTo(200);
+      assertThat(JsonPath.<String>read(r.body(), "$.state")).isEqualTo("UNKNOWN");
+      assertThat(JsonPath.<String>read(r.body(), "$.pendingAction")).isEqualTo("REVERSE_DEBIT");
+    }
+    pool.shutdownNow();
+
+    HttpResponse<String> finalState = getTransfer(txId);
+    assertThat(JsonPath.<String>read(finalState.body(), "$.state")).isEqualTo("UNKNOWN");
+    assertThat(JsonPath.<String>read(finalState.body(), "$.pendingAction"))
+        .isEqualTo("REVERSE_DEBIT");
+    assertThat(JsonPath.<Boolean>read(finalState.body(), "$.needsManualReview")).isTrue();
+
+    // Losers must not invent a different compensation key: every reversal reuses txId + "-rev".
+    verify(participantClient, never())
+        .applyLeg(
+            eq("http://localhost:9001"),
+            argThat(k -> k != null && k.endsWith("-rev") && !k.equals(txId + "-rev")),
+            any());
+  }
 }

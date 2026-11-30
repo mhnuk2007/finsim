@@ -11,15 +11,34 @@ import java.util.stream.Collectors;
  * API-level error codes used in HTTP responses (e.g. 400 Bad Request, 404 Not Found, 409 Conflict).
  *
  * <p>These are distinct from {@link ReasonCode}, which represent domain rejection reasons for a
- * financial transfer.
+ * financial transfer. Every constant's code equals its name, and no code may equal a {@link
+ * ReasonCode} that FinSim itself emits (see {@code Transfer.reject}).
+ *
+ * <p>{@code CAPABILITY_NOT_SUPPORTED} is returned by the registry as an HTTP 422 code but is
+ * deliberately not listed here: it is also a FinSim-emitted {@link ReasonCode}, and {@code
+ * Transfer.reject} refuses FINSIM-emitted reason codes that match an {@code ApiErrorCode}.
  */
 public enum ApiErrorCode {
-  BAD_REQUEST("BAD_REQUEST", "Invalid or missing fields, or a missing Idempotency-Key"),
+  INVALID_REQUEST("INVALID_REQUEST", "Invalid, malformed, or missing request fields"),
+  MISSING_IDEMPOTENCY_KEY(
+      "MISSING_IDEMPOTENCY_KEY",
+      "The Idempotency-Key header is missing or not between 8 and 128 characters"),
   IDEMPOTENCY_CONFLICT(
       "IDEMPOTENCY_CONFLICT", "The Idempotency-Key was used with a different request body"),
   RECONCILIATION_REQUIRED(
       "RECONCILIATION_REQUIRED", "Transfer is in UNKNOWN state and must be resolved before retry"),
-  NOT_FOUND("NOT_FOUND", "The requested resource was not found");
+  TRANSFER_NOT_RESOLVABLE(
+      "TRANSFER_NOT_RESOLVABLE", "Only transfers in UNKNOWN state can be resolved"),
+  NOT_FOUND("NOT_FOUND", "The requested resource was not found"),
+  NETWORK_NOT_FOUND("NETWORK_NOT_FOUND", "The requested network does not exist"),
+  INVALID_INSTITUTION("INVALID_INSTITUTION", "The institution definition is invalid"),
+  INSTITUTION_NOT_FOUND("INSTITUTION_NOT_FOUND", "The requested institution does not exist"),
+  INSTITUTION_ALREADY_EXISTS(
+      "INSTITUTION_ALREADY_EXISTS",
+      "An institution with this id already exists with a different definition"),
+  NOT_A_MEMBER("NOT_A_MEMBER", "The institution is not a member of the network"),
+  INSTITUTION_SUSPENDED(
+      "INSTITUTION_SUSPENDED", "The institution is suspended and cannot process transactions");
 
   private static final Map<String, ApiErrorCode> BY_CODE =
       Collections.unmodifiableMap(

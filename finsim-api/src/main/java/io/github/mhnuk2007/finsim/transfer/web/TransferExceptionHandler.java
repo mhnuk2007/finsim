@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.transfer.web;
 
+import io.github.mhnuk2007.finsim.core.ApiErrorCode;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.ErrorResponse;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.IdempotencyConflictException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.InvalidTransferRequestException;
@@ -65,7 +66,7 @@ public class TransferExceptionHandler {
   @ExceptionHandler(IllegalArgumentException.class)
   public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex) {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-        .body(new ErrorResponse("INVALID_REQUEST", ex.getMessage()));
+        .body(new ErrorResponse(ApiErrorCode.INVALID_REQUEST.code(), ex.getMessage()));
   }
 
   @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
@@ -73,7 +74,9 @@ public class TransferExceptionHandler {
       org.springframework.http.converter.HttpMessageNotReadableException ex) {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST)
         .body(
-            new ErrorResponse("INVALID_REQUEST", "Malformed or unreadable JSON request payload."));
+            new ErrorResponse(
+                ApiErrorCode.INVALID_REQUEST.code(),
+                "Malformed or unreadable JSON request payload."));
   }
 
   @ExceptionHandler({
