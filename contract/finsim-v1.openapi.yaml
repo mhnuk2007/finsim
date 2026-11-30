@@ -107,6 +107,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentLegResult" }
+        "400":
+          description: The `leg` query parameter is missing or is not a valid direction (`DEBIT` or `CREDIT`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: The institution has no record of this leg (it never arrived).
           content:
@@ -743,7 +748,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, CAPABILITY_NOT_SUPPORTED]
         message: { type: string }
         stage: { type: string }
         emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
