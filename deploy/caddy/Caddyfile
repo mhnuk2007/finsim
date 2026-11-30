@@ -34,3 +34,19 @@
         reverse_proxy finsim-web:80
     }
 }
+
+{$SITE_DOMAIN_NAME:site.localhost} {
+    # Security headers
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    # FinSim Public Website & Docs Hub (Static Next.js export via Caddy)
+    handle {
+        reverse_proxy finsim-site:80
+    }
+}
