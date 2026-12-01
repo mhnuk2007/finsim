@@ -143,8 +143,8 @@ To keep documentation from drifting, **the active [GitHub Issues](https://github
 
 ---
 
-### Milestone 1 & Milestone 2 Roadmap, Security & Core API Issues
-*Platform API, security, virtual clock, authorization, documentation, and CI work (`#170`–`#205`).*
+### Milestone 1 & Milestone 2 Roadmap, Security, Web & Core API Issues
+*Platform API, security, virtual clock, authorization, Web Cockpit, documentation, and CI work (`#170`–`#214`).*
 
 | Issue | Area | Description |
 |---|---|---|
@@ -161,6 +161,13 @@ To keep documentation from drifting, **the active [GitHub Issues](https://github
 | **[#192](https://github.com/mhnuk2007/finsim/issues/192)** *(Closed)* | `finsim-core` / `finsim-api` | ~~**Unify API error codes (`BAD_REQUEST` vs `INVALID_REQUEST`), handle `405`/`415`, and fix concurrent `/resolve` error reporting**~~ *(Completed in [#221](https://github.com/mhnuk2007/finsim/pull/221), [#222](https://github.com/mhnuk2007/finsim/pull/222), and [#223](https://github.com/mhnuk2007/finsim/pull/223))*: Aligned HTTP error handling and concurrent `UNKNOWN` optimistic-locking responses (`milestone-1`). |
 | **[#193](https://github.com/mhnuk2007/finsim/issues/193)** | `finsim-api` / `finsim-cli` | **Expose atomic `DELETE /api/v1/faults` endpoint and `finsim fault clear` CLI command**: Clear all active fault rules atomically without per-rule deletion races (`milestone-1`). |
 | **[#204](https://github.com/mhnuk2007/finsim/issues/204)** | `finsim-core` / `finsim-api` / `finsim-sim` | **Card Authorization lifecycle (`authorize`, `capture`, `void`, `expiry`) & ADR 0004**: Design and implement the sibling `Authorization` aggregate, `/api/v1/authorizations` endpoints, ledger exposure, and `VirtualClock` expiry (`milestone-2`). |
+| **[#208](https://github.com/mhnuk2007/finsim/issues/208)** | `web` / Testing | **React Testing Library component tests for Cockpit views and workflows**: Add component and workflow test coverage across `WorkbenchView`, `TracesView`, `FaultsView`, and `NetworkView` (coordinates with `#175`, `milestone-1`). |
+| **[#209](https://github.com/mhnuk2007/finsim/issues/209)** | `web` / `finsim-api` | **Surface Two-Clocks (`virtualAt`, `TIME_ADVANCED`) in Trace Waterfall & stage-targeted `RESPONSE_LOST_AFTER_PROCESSING` faults in Cockpit**: Display wall vs. virtual timestamps and support stage-scoped fault injection in `FaultsView` (depends on `#185`, `#189`, `#193`; `milestone-1`). |
+| **[#210](https://github.com/mhnuk2007/finsim/issues/210)** | `web` / Simulation | **Virtual Clock & Simulation Snapshot/Reset control bar in Cockpit header**: Add clock inspection, time-advance, and simulation snapshot/reset controls in the Cockpit header (depends on `#173`, `#32`; `milestone-2`). |
+| **[#211](https://github.com/mhnuk2007/finsim/issues/211)** | `web` / React | **Live participant balances and Double-Entry Ledger view in Cockpit**: Surface live account balances and balanced double-entry journal records in the Cockpit (depends on `#171`, `#172`; `milestone-2`). |
+| **[#212](https://github.com/mhnuk2007/finsim/issues/212)** | `web` / React | **Create Network, Suspend/Reactivate Institution, and Remove Member controls in `NetworkView`**: Add UI controls for network creation, institution status changes, and member removal (depends on `#194`, `#205`; `milestone-2`). |
+| **[#213](https://github.com/mhnuk2007/finsim/issues/213)** | `web` / Simulation | **Interactive Card Authorization, Partial Capture, Void & Virtual-Clock Expiry visualizer**: Build an interactive M2 card authorization lifecycle visualizer in the Cockpit (depends on `#204`, `#173`; `milestone-2`). |
+| **[#214](https://github.com/mhnuk2007/finsim/issues/214)** | `web` / Security | **Optional operator bearer token and Read-Only `prod` mode in Cockpit**: Support optional bearer token entry and Read-Only handling for guarded `prod` deployments in the Cockpit (depends on `#177`; `milestone-1`). |
 
 ## How to Contribute
 
