@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCode } from "@/components/CopyCode";
-import { COCKPIT_URL, REPO_BLOB } from "@/lib/site-config";
+import { COCKPIT_HREF, IS_EXTERNAL_COCKPIT, REPO_BLOB } from "@/lib/site-config";
 
 export const metadata: Metadata = {
   title: "Quickstart",
@@ -43,16 +43,25 @@ export default function QuickstartPage() {
               1. Explore Cockpit Demo Mode (zero backend required)
             </h2>
             <p className="mt-2 text-base text-[var(--muted)]">
-              Launch the hosted Cockpit at{" "}
-              <a
-                href={COCKPIT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[var(--accent)] hover:underline"
-              >
-                {COCKPIT_URL}
-              </a>{" "}
-              or run <code className="font-mono text-[var(--ink)]">web/</code> locally:
+              {IS_EXTERNAL_COCKPIT ? (
+                <>
+                  Launch the hosted Cockpit at{" "}
+                  <a
+                    href={COCKPIT_HREF}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--accent)] hover:underline"
+                  >
+                    {COCKPIT_HREF}
+                  </a>{" "}
+                  or run <code className="font-mono text-[var(--ink)]">web/</code> locally:
+                </>
+              ) : (
+                <>
+                  Run the <code className="font-mono text-[var(--ink)]">web/</code> Simulation
+                  Cockpit locally in zero-backend Demo Mode:
+                </>
+              )}
             </p>
             <div className="mt-4">
               <CopyCode

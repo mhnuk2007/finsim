@@ -43,7 +43,7 @@ export default function AcademiaPage() {
             </h2>
             <p className="mt-3 text-base text-[var(--muted)]">
               Students can implement a participant bank in Java, Python, Node.js, or Go, pass the
-              7-phase <code className="font-mono text-[var(--ink)]">finsim verify --url</code>{" "}
+              8-phase <code className="font-mono text-[var(--ink)]">finsim verify --url</code>{" "}
               conformance suite, and inspect how their implementation survives injected timeouts
               and duplicate deliveries.
             </p>

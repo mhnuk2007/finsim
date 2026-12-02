@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { COCKPIT_URL } from "@/lib/site-config";
+import { COCKPIT_HREF, IS_EXTERNAL_COCKPIT } from "@/lib/site-config";
 
 export const metadata: Metadata = {
   title: "Product Overview",
@@ -142,14 +142,20 @@ export default function ProductPage() {
                   </td>
                   <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M1)</td>
                   <td className="py-3.5">
-                    <a
-                      href={COCKPIT_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[var(--accent)] hover:underline"
-                    >
-                      Launch Cockpit
-                    </a>
+                    {IS_EXTERNAL_COCKPIT ? (
+                      <a
+                        href={COCKPIT_HREF}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[var(--accent)] hover:underline"
+                      >
+                        Launch Cockpit
+                      </a>
+                    ) : (
+                      <Link href="/quickstart" className="text-[var(--accent)] hover:underline">
+                        Run via Quickstart
+                      </Link>
+                    )}
                   </td>
                 </tr>
                 <tr>

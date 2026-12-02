@@ -9,7 +9,8 @@ import { NAV_ITEMS, REPO_URL } from "@/lib/site-config";
 
 export function SiteHeader() {
   const pathname = usePathname();
-  const isHome = pathname === "/";
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+  const isHome = normalizedPath === "/";
   const [scrolled, setScrolled] = useState(false);
   const [isDark, setIsDark] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -59,8 +60,8 @@ export function SiteHeader() {
           <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
             {NAV_ITEMS.map((item) => {
               const active =
-                pathname === item.href ||
-                pathname.startsWith(item.href + "/");
+                normalizedPath === item.href ||
+                normalizedPath.startsWith(item.href + "/");
               return (
                 <Link
                   key={item.href}

@@ -111,8 +111,8 @@ export default function UnknownReconciliationPage() {
         <p className="mt-2 text-[var(--muted)]">
           A debit reversal is a new <code className="font-mono">CREDIT</code> leg sent to the
           source institution with transaction ID{" "}
-          <code className="font-mono">&lt;transactionId&gt;-rev</code>, derived key{" "}
-          <code className="font-mono">&lt;Idempotency-Key&gt;:rev</code>, and{" "}
+          <code className="font-mono">&lt;transactionId&gt;-rev</code>, derived idempotency key{" "}
+          <code className="font-mono">&lt;transactionId&gt;-rev</code> (staying within the 128-character key limit), and{" "}
           <code className="font-mono">reversalOf</code>. If the source institution rejects the
           reversal itself, FinSim keeps the transfer in{" "}
           <code className="font-mono">UNKNOWN</code> and flags{" "}

@@ -69,19 +69,20 @@ const HERO_MODES: Record<
 const RECORDER_STEPS = [
   {
     label: "1. bank-a confirms DEBIT",
-    tag: "200 OK",
-    desc: "FinSim submits the debit leg to bank-a with an Idempotency-Key. bank-a deducts $100.00 and returns 200 OK.",
-    code: `POST /finsim/v1/payments/debit
+    tag: "201 Created",
+    desc: "FinSim submits the DEBIT leg to bank-a via POST /finsim/v1/payments with an Idempotency-Key. bank-a deducts $100.00 and returns 201 Created (200 OK on replay).",
+    code: `POST /finsim/v1/payments
 Idempotency-Key: idem-9f2a-debit
--> 200 OK { "status": "COMPLETED", "amount": "100.00" }`,
+{ "direction": "DEBIT", "accountReference": "acct-a-001", "money": { "amount": "100.00", "currency": "USD" }, "reference": "tx_9f2a", "provenance": "SYNTHETIC" }
+-> 201 Created { "transactionId": "tx_9f2a", "direction": "DEBIT", "status": "COMPLETED", "provenance": "SYNTHETIC" }`,
   },
   {
     label: "2. FinSim dispatches CREDIT",
     tag: "IN_PROGRESS",
-    desc: "With the debit confirmed, FinSim dispatches the $100.00 credit leg to bank-b over the versioned finsim/v1 contract.",
-    code: `POST /finsim/v1/payments/credit
+    desc: "With the debit confirmed, FinSim dispatches the $100.00 CREDIT leg to bank-b over POST /finsim/v1/payments.",
+    code: `POST /finsim/v1/payments
 Idempotency-Key: idem-9f2a-credit
-{ "transactionId": "tx_9f2a", "amount": "100.00", "currency": "USD" }`,
+{ "direction": "CREDIT", "accountReference": "acct-b-001", "money": { "amount": "100.00", "currency": "USD" }, "reference": "tx_9f2a", "provenance": "SYNTHETIC" }`,
   },
   {
     label: "3. bank-b credits, response lost",
@@ -97,7 +98,7 @@ Idempotency-Key: idem-9f2a-credit
     desc: "FinSim never guesses that a timeout means failure. It isolates tx_9f2a in UNKNOWN and rejects duplicate retries with 409 RECONCILIATION_REQUIRED.",
     code: `STATE: IN_PROGRESS -> UNKNOWN
 POST /api/v1/networks/sandbox/transfers (retry)
--> 409 Conflict { "errorCode": "RECONCILIATION_REQUIRED" }`,
+-> 409 Conflict { "code": "RECONCILIATION_REQUIRED" }`,
   },
   {
     label: "5. Forward resolution confirms COMPLETED",
@@ -138,14 +139,14 @@ const SAMPLE_BANKS: Record<
     path: "samples/bank-node/",
     framework: "Node.js 20+, TypeScript, Express",
     wiring: "Standalone participant server",
-    cmd: "finsim verify --url http://localhost:9004",
+    cmd: "finsim verify --url http://localhost:9012",
   },
   go: {
     label: "Go",
     path: "samples/bank-go/",
     framework: "Go 1.22+, standard library net/http",
     wiring: "Standalone participant server",
-    cmd: "finsim verify --url http://localhost:9005",
+    cmd: "finsim verify --url http://localhost:9004",
   },
 };
 
@@ -627,9 +628,9 @@ export function ConformanceBench() {
           <CopyCode
             code={`# Four required finsim/v1 participant endpoints
 GET  /finsim/v1/institution/health
-POST /finsim/v1/payments/debit
-POST /finsim/v1/payments/credit
-GET  /finsim/v1/payments/{transactionId}?leg=CREDIT
+GET  /finsim/v1/institution/capabilities
+POST /finsim/v1/payments              # direction: "DEBIT" | "CREDIT"
+GET  /finsim/v1/payments/{transactionId}?leg=DEBIT|CREDIT
 
 # Every simulated institution and balance carries:
 "provenance": "SYNTHETIC"`}

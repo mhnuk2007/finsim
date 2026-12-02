@@ -16,7 +16,7 @@ const AVAILABLE_M1 = [
   "Declarative Scenario DSL (finsim/scenario/v1) and --verify-replay",
   "Execution traces (GET /api/v1/transfers/{id}/trace) and Trace Waterfall",
   "Dynamic network directory discovery (GET /api/v1/networks/{id}/directory)",
-  "CLI suite and 7-phase finsim verify --url conformance runner",
+  "CLI suite and 8-phase finsim verify --url conformance runner",
   "Docker Compose quickstart and OCI/Caddy deployment stack",
   "Vite + React 19 Simulation Cockpit (web/) with zero-backend Demo Mode",
 ];

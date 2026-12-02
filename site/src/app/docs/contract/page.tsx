@@ -33,19 +33,26 @@ export default function ContractDocsPage() {
                 <td className="py-3">Reports liveness and synthetic institution metadata.</td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-mono">POST /finsim/v1/payments/debit</td>
-                <td className="py-3">Debits the source account idempotently using Idempotency-Key.</td>
+                <td className="py-3 pr-4 font-mono">GET /finsim/v1/institution/capabilities</td>
+                <td className="py-3">
+                  Declares supported participant capabilities (such as{" "}
+                  <code className="font-mono">ACCOUNT_DEBIT</code>,{" "}
+                  <code className="font-mono">ACCOUNT_CREDIT</code>, and{" "}
+                  <code className="font-mono">STATUS_QUERY</code>).
+                </td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-mono">POST /finsim/v1/payments/credit</td>
+                <td className="py-3 pr-4 font-mono">POST /finsim/v1/payments</td>
                 <td className="py-3">
-                  Credits the destination account (or applies a reversal credit with{" "}
-                  <code className="font-mono">reversalOf</code>).
+                  Applies a <code className="font-mono">DEBIT</code> or{" "}
+                  <code className="font-mono">CREDIT</code> leg (or reversal credit with{" "}
+                  <code className="font-mono">reversalOf</code>) idempotently using{" "}
+                  <code className="font-mono">Idempotency-Key</code>.
                 </td>
               </tr>
               <tr>
                 <td className="py-3 pr-4 font-mono">
-                  GET /finsim/v1/payments/&#123;transactionId&#125;?leg=...
+                  GET /finsim/v1/payments/&#123;transactionId&#125;?leg=DEBIT|CREDIT
                 </td>
                 <td className="py-3">
                   Reports the participant&apos;s definitive status for a leg (or 404 if never seen)
@@ -89,7 +96,7 @@ export default function ContractDocsPage() {
       <section>
         <h2 className="type-heading">Verify conformance with the CLI</h2>
         <p className="mt-2 text-[var(--muted)]">
-          Run the 7-phase conformance suite against your participant URL. The authoritative schema
+          Run the 8-phase conformance suite against your participant URL. The authoritative schema
           remains{" "}
           <a
             href={`${REPO_BLOB}/contract/finsim-v1.openapi.yaml`}

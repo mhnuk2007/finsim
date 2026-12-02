@@ -17,7 +17,7 @@ export default function FaultInjectionDocsPage() {
       sourcePath="docs/scenarios/lost-credit-timeout-and-recovery.yaml"
     >
       <section>
-        <h2 className="type-heading">Supported Milestone 1 fault types</h2>
+        <h2 className="type-heading">OpenAPI FaultRule types & Scenario DSL behaviors</h2>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
@@ -47,10 +47,16 @@ export default function FaultInjectionDocsPage() {
                 </td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-mono">RESPONSE_LOST_AFTER_PROCESSING</td>
+                <td className="py-3 pr-4 font-mono">
+                  RESPONSE_LOST_AFTER_PROCESSING{" "}
+                  <span className="font-sans text-[var(--muted)]">(Scenario DSL TIMEOUT behavior)</span>
+                </td>
                 <td className="py-3">
-                  Allows the participant to commit the leg, then drops the HTTP response before it
-                  reaches FinSim.
+                  Configured as a <code className="font-mono">TIMEOUT</code> behavior in{" "}
+                  <code className="font-mono">finsim/scenario/v1</code>: allows the participant to
+                  commit the leg, then drops the HTTP response before it reaches FinSim (exposing
+                  this behavior directly on <code className="font-mono">/api/v1/faults</code> is
+                  tracked in #189).
                 </td>
               </tr>
             </tbody>

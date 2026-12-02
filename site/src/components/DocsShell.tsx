@@ -18,6 +18,7 @@ export function DocsShell({
   children,
 }: DocsShellProps) {
   const pathname = usePathname();
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
 
   return (
     <div className="pt-[68px] min-h-screen">
@@ -25,7 +26,7 @@ export function DocsShell({
         <aside className="lg:sticky lg:top-[96px] lg:self-start">
           <nav aria-label="Documentation navigation" className="border-t border-[var(--border-strong)]">
             {DOCS_NAV.map((item) => {
-              const active = pathname === item.href;
+              const active = normalizedPath === item.href;
               return (
                 <Link
                   key={item.href}
