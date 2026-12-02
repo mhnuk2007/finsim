@@ -49,7 +49,8 @@ Timeouts, duplicate requests, and uncertain outcomes are the hardest parts of pa
 | CLI participant base URL subpaths & context path preservation | Done ([#132](https://github.com/mhnuk2007/finsim/pull/132), [#133](https://github.com/mhnuk2007/finsim/pull/133)) |
 | Cloud deployment & security hardening: production Docker Compose stack, Caddy automated TLS (`ACME_EMAIL`) + Swagger/OpenAPI routing, forwarded headers, CORS for web frontends, and SSRF/metadata guards (`internal-hosts`, ULA/CGNAT) | Done (`docker-compose.prod.yml`, `docs/deployment-oracle-cloud.md`, [#157](https://github.com/mhnuk2007/finsim/pull/157), [#162](https://github.com/mhnuk2007/finsim/pull/162), [#163](https://github.com/mhnuk2007/finsim/pull/163), [#180](https://github.com/mhnuk2007/finsim/pull/180)) |
 | Web Simulation Cockpit: Vite + React 19 topology, transfer runner, ADR 0001 resolution, trace waterfall, fault rules (with PRNG `seed`), network management, `localStorage` Live history, Demo & Live API modes, Caddy container | Done (`web/`, [#135](https://github.com/mhnuk2007/finsim/pull/135), [#158](https://github.com/mhnuk2007/finsim/pull/158), [#162](https://github.com/mhnuk2007/finsim/pull/162), [#164](https://github.com/mhnuk2007/finsim/pull/164)) |
-| Milestone 1: four sample banks (Java, Python, Node.js, Go), `finsim/v1` minimal contract, payment state machine with `UNKNOWN`, fault injection, `finsim trace`, `finsim verify`, `finsim scenario run`, Web Cockpit, Docker Compose quickstart | In progress (final release-readiness issues tracked in [docs/milestone-1-issues.md](docs/milestone-1-issues.md) and [docs/good-first-issues.md](docs/good-first-issues.md)) |
+| Public Website & Docs Hub: standalone Next.js 15 App Router site and technical docs hub (`13` routes, SEO metadata, interactive ADR 0001 walkthrough and `finsim/v1` bench, static export via Caddy) | Done (`site/`, [#134](https://github.com/mhnuk2007/finsim/issues/134), [#227](https://github.com/mhnuk2007/finsim/pull/227)) |
+| Milestone 1: four sample banks (Java, Python, Node.js, Go), `finsim/v1` minimal contract, payment state machine with `UNKNOWN`, fault injection, `finsim trace`, `finsim verify`, `finsim scenario run`, Web Cockpit, Public Website & Docs Hub, Docker Compose quickstart | In progress (final release-readiness issues tracked in [docs/milestone-1-issues.md](docs/milestone-1-issues.md) and [docs/good-first-issues.md](docs/good-first-issues.md)) |
 | Milestone 2: virtual clock, card authorize/capture/refund, double-entry ledger, snapshot/reset, ATM simulation, registry CRUD | In progress (virtual clock core done in [#27](https://github.com/mhnuk2007/finsim/issues/27)/[#185](https://github.com/mhnuk2007/finsim/pull/185); HTTP clock/snapshot [#173](https://github.com/mhnuk2007/finsim/issues/173)/[#32](https://github.com/mhnuk2007/finsim/issues/32)/[#210](https://github.com/mhnuk2007/finsim/issues/210), ledger [#28](https://github.com/mhnuk2007/finsim/issues/28)/[#172](https://github.com/mhnuk2007/finsim/issues/172)/[#211](https://github.com/mhnuk2007/finsim/issues/211), card auth [#204](https://github.com/mhnuk2007/finsim/issues/204)/[#213](https://github.com/mhnuk2007/finsim/issues/213), ATM [#33](https://github.com/mhnuk2007/finsim/issues/33)/[#179](https://github.com/mhnuk2007/finsim/issues/179), history/inquiry [#170](https://github.com/mhnuk2007/finsim/issues/170)/[#171](https://github.com/mhnuk2007/finsim/issues/171), registry [#194](https://github.com/mhnuk2007/finsim/issues/194)/[#205](https://github.com/mhnuk2007/finsim/issues/205)/[#212](https://github.com/mhnuk2007/finsim/issues/212), and Cockpit scenarios [#201](https://github.com/mhnuk2007/finsim/issues/201) tracked) |
 | Milestone 3: disputes, reconciliation, live recording replay | Planned |
 | Clearing, RTGS, FX, screening, ISO 20022, billers, fees | Roadmap (help wanted) |
@@ -101,6 +102,16 @@ Run the interactive React Flow workbench at `http://localhost:3000` (starts in z
 
 ```bash
 cd web
+npm install
+npm run dev
+```
+
+### Option D: Public Website & Docs Hub (`site/`)
+
+Run the standalone Next.js marketing site and technical documentation hub at `http://localhost:3001` (leaving port `3000` free for `web/`; see [`site/README.md`](site/README.md)):
+
+```bash
+cd site
 npm install
 npm run dev
 ```

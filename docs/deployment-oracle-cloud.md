@@ -17,6 +17,7 @@ Internet ─────────► │  [ Ports 80 & 443: Caddy Reverse Pro
                     │                    │                                   │
                     │         (Internal Docker Network)                      │
                     │                    ├──► [ finsim-web:80 ] (Cockpit UI)   │
+                    │                    ├──► [ finsim-site:80 ] (Site & Docs) │
                     │                    ▼                                   │
                     │          [ finsim-api:8080 ]                           │
                     │          ├── postgres:5432 (NO host port exposed)      │
@@ -139,6 +140,12 @@ docker compose version
    # If testing directly on IP without a domain, set DOMAIN_NAME=:80
    DOMAIN_NAME=finsim.yourdomain.com
 
+   # Optional domain for the Public Website & Docs Hub (site/) served via Caddy
+   # Leave as site.localhost if unused, or set e.g. SITE_DOMAIN_NAME=site.yourdomain.com
+   SITE_DOMAIN_NAME=site.localhost
+   NEXT_PUBLIC_COCKPIT_URL=https://finsim.yourdomain.com
+   NEXT_PUBLIC_SITE_URL=https://site.yourdomain.com
+
    # Optional email for Let's Encrypt certificate notices
    ACME_EMAIL=your-email@example.com
 
@@ -174,6 +181,7 @@ docker compose version
    - `finsim-bank-b` (healthy)
    - `finsim-api` (healthy)
    - `finsim-web` (healthy)
+   - `finsim-site` (healthy)
    - `finsim-caddy` (running)
 
 ---
@@ -182,11 +190,13 @@ docker compose version
 
 Verify the deployment from your local machine:
 
-1. **Simulation Cockpit UI:**
+1. **Simulation Cockpit UI & Public Website:**
    ```bash
    curl -i https://<your-domain>/
+   # If SITE_DOMAIN_NAME is configured for site/:
+   curl -i https://<your-site-domain>/
    ```
-   Expected response: `HTTP/2 200` serving the Vite/React Simulation Cockpit (`text/html`), connected in **Live API** mode via same-origin `/api/*` and `/actuator/health`.
+   Expected response: `HTTP/2 200` serving the Vite/React Simulation Cockpit (`text/html`) on `<DOMAIN_NAME>`, connected in **Live API** mode via same-origin `/api/*` and `/actuator/health`, and the static Next.js site (`site/`) on `<SITE_DOMAIN_NAME>`.
 
    Check the API documentation separately:
    ```bash
