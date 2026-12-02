@@ -89,7 +89,7 @@ export function TracesView({
           <button
             type="submit"
             aria-label="Search transfer"
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
           >
             <Search className="h-3.5 w-3.5" />
           </button>
@@ -113,7 +113,7 @@ export function TracesView({
                 className={cn(
                   "flex w-full flex-col gap-1 py-2.5 px-2 text-left transition rounded-lg",
                   selected?.transactionId === tx.transactionId
-                    ? "bg-sky-500/10"
+                    ? "bg-signal-500/10"
                     : "hover:bg-slate-50 dark:hover:bg-slate-800/50",
                 )}
               >

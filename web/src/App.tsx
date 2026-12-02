@@ -54,7 +54,14 @@ function AppContent() {
 
   const [tab, setTab] = useState<TabId>("workbench");
   const [mode, setMode] = useState<ConnectionMode>(initialMode);
-  const [dark, setDark] = useState(true);
+  const [dark, setDark] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem("finsim-theme");
+      return saved ? saved === "dark" : true;
+    } catch {
+      return true;
+    }
+  });
   const [networkId, setNetworkId] = useState("sandbox");
 
   // Runtime Base URL configuration for Live Mode
@@ -76,6 +83,11 @@ function AppContent() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    try {
+      window.localStorage.setItem("finsim-theme", dark ? "dark" : "light");
+    } catch {
+      // ignore storage errors
+    }
   }, [dark]);
 
   // Click outside to close popover
@@ -172,7 +184,7 @@ function AppContent() {
             className={cn(
               "flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition",
               active
-                ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                ? "bg-signal-500/15 text-signal-700 dark:text-signal-300"
                 : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70",
             )}
           >
@@ -209,7 +221,7 @@ function AppContent() {
       >
         <div className="mb-5 flex items-center justify-between px-2 pt-1">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600 text-white">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-signal-600 text-white dark:bg-signal-500 dark:text-slate-950">
               <GitFork className="h-4 w-4" />
             </div>
             <div>
@@ -232,7 +244,7 @@ function AppContent() {
       {/* Desktop Persistent Sidebar */}
       <aside className="hidden w-56 shrink-0 flex-col border-r border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/60 md:flex">
         <div className="mb-5 flex items-center gap-2 px-2 pt-1">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600 text-white">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-signal-600 text-white dark:bg-signal-500 dark:text-slate-950">
             <GitFork className="h-4 w-4" />
           </div>
           <div>
@@ -303,7 +315,7 @@ function AppContent() {
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
                   mode === "demo"
-                    ? "bg-white text-slate-900 shadow-sm dark:bg-sky-600 dark:text-white"
+                    ? "bg-white text-slate-900 shadow-sm dark:bg-signal-500 dark:text-slate-950"
                     : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200",
                 )}
               >
@@ -408,7 +420,7 @@ function AppContent() {
                       <button
                         type="button"
                         onClick={handleSaveBaseUrl}
-                        className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-500"
+                        className="inline-flex items-center gap-1 rounded-md bg-signal-600 px-3 py-1 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
                       >
                         <Check className="h-3 w-3" />
                         Apply

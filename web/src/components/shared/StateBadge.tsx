@@ -75,7 +75,7 @@ export function FaultBadge({
 
 export function SyntheticBadge() {
   return (
-    <span className="inline-flex items-center rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wider text-sky-700 dark:text-sky-300">
+    <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wider text-emerald-700 dark:text-emerald-300">
       SYNTHETIC
     </span>
   );

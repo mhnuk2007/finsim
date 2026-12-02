@@ -4,7 +4,7 @@
 
 @layer base {
   body {
-    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
   }
 
   .tabular-nums {
@@ -16,12 +16,12 @@
   display: none;
 }
 
-/* React Flow Controls Styling for Light Mode */
+/* React Flow Controls Styling for Light Mode (banknote alabaster) */
 .react-flow__controls {
   border-radius: 8px !important;
   overflow: hidden;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1) !important;
-  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 4px 6px -1px rgba(12, 18, 16, 0.08), 0 2px 4px -2px rgba(12, 18, 16, 0.06) !important;
+  border: 1px solid #d5dad3 !important;
   background-color: #ffffff !important;
 }
 
@@ -29,8 +29,8 @@
   width: 28px !important;
   height: 28px !important;
   background-color: #ffffff !important;
-  border-bottom: 1px solid #e2e8f0 !important;
-  color: #475569 !important;
+  border-bottom: 1px solid #d5dad3 !important;
+  color: #4b5551 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -38,8 +38,8 @@
 }
 
 .react-flow__controls-button:hover {
-  background-color: #f1f5f9 !important;
-  color: #0f172a !important;
+  background-color: #eaece7 !important;
+  color: #0c1210 !important;
 }
 
 .react-flow__controls-button svg {
@@ -52,49 +52,49 @@
   border-bottom: none !important;
 }
 
-/* Dark Mode React Flow Controls */
+/* Dark Mode React Flow Controls (pine-charcoal) */
 .dark .react-flow__controls {
-  border: 1px solid #334155 !important;
-  background-color: #0f172a !important;
+  border: 1px solid #2e423b !important;
+  background-color: #101916 !important;
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.5) !important;
 }
 
 .dark .react-flow__controls-button {
-  background-color: #0f172a !important;
-  border-bottom: 1px solid #1e293b !important;
-  color: #94a3b8 !important;
+  background-color: #101916 !important;
+  border-bottom: 1px solid #1e2d28 !important;
+  color: #93a39c !important;
 }
 
 .dark .react-flow__controls-button:hover {
-  background-color: #1e293b !important;
-  color: #f8fafc !important;
+  background-color: #1e2d28 !important;
+  color: #f4f5f2 !important;
 }
 
 .dark .react-flow__controls-button svg {
   fill: currentColor !important;
 }
 
-/* Edge Labels in Light & Dark Mode */
+/* Edge Labels in Light & Dark Mode (Signal Vermilion) */
 .react-flow__edge-text {
   font-family: "JetBrains Mono", monospace !important;
   font-size: 10px !important;
   font-weight: 700 !important;
-  fill: #0369a1 !important;
+  fill: #c6410d !important;
 }
 
 .react-flow__edge-textbg {
-  fill: #e0f2fe !important;
-  stroke: #bae6fd !important;
+  fill: #fff4ef !important;
+  stroke: #ffc6ae !important;
   stroke-width: 1px !important;
   rx: 4px !important;
   ry: 4px !important;
 }
 
 .dark .react-flow__edge-text {
-  fill: #38bdf8 !important;
+  fill: #ff8559 !important;
 }
 
 .dark .react-flow__edge-textbg {
-  fill: #0f172a !important;
-  stroke: #0284c7 !important;
+  fill: #101916 !important;
+  stroke: #e04f16 !important;
 }

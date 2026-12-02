@@ -128,8 +128,8 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
 
 function HubNode() {
   return (
-    <div className="relative flex w-[175px] flex-col items-center justify-center gap-1 rounded-xl border border-sky-500/50 bg-white px-3 py-3 text-center shadow-sm dark:bg-slate-900">
-      <div className="flex items-center gap-1.5 text-sky-600 dark:text-sky-400">
+    <div className="relative flex w-[175px] flex-col items-center justify-center gap-1 rounded-xl border border-signal-500/60 bg-white px-3 py-3 text-center shadow-sm dark:bg-slate-900">
+      <div className="flex items-center gap-1.5 text-signal-600 dark:text-signal-400">
         <Workflow className="h-4 w-4" />
         <span className="font-mono text-xs font-semibold">FinSim Switch</span>
       </div>
@@ -308,8 +308,8 @@ export function TopologyCanvas({
                 : isSource || (isDest && !debitFailed)
                   ? "#10b981"
                   : isDark
-                    ? "#475569"
-                    : "#94a3b8";
+                    ? "#2e423b"
+                    : "#b6bfb4";
 
       builtEdges.push({
         id: `e-${inst.id}-hub`,
@@ -320,15 +320,15 @@ export function TopologyCanvas({
         animated: Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
         label: isSource ? "DEBIT" : isDest && !debitFailed ? "CREDIT" : undefined,
         labelStyle: {
-          fill: isDark ? "#38bdf8" : "#0369a1",
+          fill: isDark ? "#ff8559" : "#c6410d",
           fontSize: 10,
           fontFamily: "JetBrains Mono",
           fontWeight: 700,
         },
         labelBgStyle: {
-          fill: isDark ? "#0f172a" : "#e0f2fe",
+          fill: isDark ? "#101916" : "#fff4ef",
           fillOpacity: 0.95,
-          stroke: isDark ? "#0284c7" : "#bae6fd",
+          stroke: isDark ? "#e04f16" : "#ffc6ae",
           strokeWidth: 1,
         },
         labelBgPadding: [4, 2],

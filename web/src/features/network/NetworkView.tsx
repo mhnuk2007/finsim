@@ -103,7 +103,7 @@ export function NetworkView({ mode, networkId, onSelectNetwork }: NetworkViewPro
         {/* Networks Summary */}
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-3 flex items-center gap-2">
-            <Globe className="h-4 w-4 text-sky-500" />
+            <Globe className="h-4 w-4 text-signal-600 dark:text-signal-400" />
             <h2 className="text-sm font-semibold">Registered Networks</h2>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -117,7 +117,7 @@ export function NetworkView({ mode, networkId, onSelectNetwork }: NetworkViewPro
                   className={cn(
                     "rounded-lg border p-3 text-left transition",
                     isActive
-                      ? "border-sky-500/60 bg-sky-500/5 ring-1 ring-sky-500/30"
+                      ? "border-signal-500/60 bg-signal-500/5 ring-1 ring-signal-500/30"
                       : "border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700",
                   )}
                 >
@@ -125,7 +125,7 @@ export function NetworkView({ mode, networkId, onSelectNetwork }: NetworkViewPro
                     <span className="flex items-center gap-1.5 font-mono text-xs font-semibold">
                       {n.id}
                       {isActive && (
-                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-300">
+                        <span className="rounded bg-signal-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-signal-700 dark:text-signal-300">
                           ACTIVE
                         </span>
                       )}
@@ -326,7 +326,7 @@ export function NetworkView({ mode, networkId, onSelectNetwork }: NetworkViewPro
           type="button"
           disabled={registerMutation.isPending || capabilities.length === 0}
           onClick={() => registerMutation.mutate()}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" />
           Register Institution

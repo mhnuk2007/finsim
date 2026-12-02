@@ -491,7 +491,7 @@ export function WorkbenchView({
                   <button
                     type="button"
                     onClick={() => setIdempotencyKey(generateIdempotencyKey("tx"))}
-                    className="text-sky-500 hover:text-sky-400"
+                    className="text-signal-600 hover:text-signal-500 dark:text-signal-400 dark:hover:text-signal-300"
                     title="Generate new key"
                     aria-label="Generate new idempotency key"
                   >
@@ -533,7 +533,7 @@ export function WorkbenchView({
               type="button"
               disabled={transferMutation.isPending || replayMutation.isPending}
               onClick={() => transferMutation.mutate()}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
               {transferMutation.isPending ? "Orchestrating..." : "Send Transfer"}
@@ -576,7 +576,7 @@ export function WorkbenchView({
               onClick={() => setShowGuide((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/70"
             >
-              <HelpCircle className="h-3.5 w-3.5 text-sky-500" />
+              <HelpCircle className="h-3.5 w-3.5 text-signal-600 dark:text-signal-400" />
               What is FinSim? How ADR 0001 works
               <ChevronDown
                 className={`h-3.5 w-3.5 transition-transform ${showGuide ? "rotate-180" : ""}`}
