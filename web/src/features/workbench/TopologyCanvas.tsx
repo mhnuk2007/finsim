@@ -14,17 +14,16 @@ import "@xyflow/react/dist/style.css";
 import { Building2, ShieldAlert, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
+import {
+  computeParticipantVisualState,
+  type StatusPillInfo,
+} from "@/features/workbench/topologyPresentation";
 import { cn, formatMoney } from "@/lib/utils";
-
-interface StatusPillInfo {
-  text: string;
-  variant: "success" | "warning" | "error" | "info";
-}
 
 interface BankNodeData {
   institution: Institution;
   faults: FaultRuleDto[];
-  statusPill: StatusPillInfo | null;
+  statusPills: StatusPillInfo[];
   accounts: { acc: string; bal: number }[];
   currency: string;
   isSource: boolean;
@@ -39,7 +38,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
   const {
     institution,
     faults,
-    statusPill,
+    statusPills,
     accounts,
     currency,
     isSource,
@@ -59,35 +58,36 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
             : "border-slate-200 dark:border-slate-800",
       )}
     >
-      <div className="flex items-center justify-between gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span className="flex items-center gap-1.5 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
           <Building2 className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
           {institution.id}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           {hasFault && (
             <span className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300">
               <ShieldAlert className="h-3 w-3" />
               {faults[0].type}
             </span>
           )}
-          {statusPill && (
+          {statusPills.map((pill) => (
             <span
+              key={pill.text}
               className={cn(
                 "inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                statusPill.variant === "success" &&
+                pill.variant === "success" &&
                   "border border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-                statusPill.variant === "warning" &&
+                pill.variant === "warning" &&
                   "border border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300",
-                statusPill.variant === "error" &&
+                pill.variant === "error" &&
                   "border border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
-                statusPill.variant === "info" &&
+                pill.variant === "info" &&
                   "border border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300",
               )}
             >
-              {statusPill.text}
+              {pill.text}
             </span>
-          )}
+          ))}
         </div>
       </div>
 
@@ -216,8 +216,6 @@ export function TopologyCanvas({
 
       const instFaults = faultsByTarget.get(inst.id) ?? [];
       const hasFault = instFaults.length > 0;
-      const isSource = activeTransfer?.from.institutionId === inst.id;
-      const isDest = activeTransfer?.to.institutionId === inst.id;
 
       // Extract accounts for this bank if balances provided
       const accounts: { acc: string; bal: number }[] = [];
@@ -230,52 +228,8 @@ export function TopologyCanvas({
         }
       }
 
-      // Compute status pill reflecting active transfer (supports both Demo uppercase and Live lowercase stages)
-      const stage = activeTransfer?.currentStage;
-      const isDebitStage = stage === "DEBIT_LEG" || stage === "debit_source";
-      const isResolutionStage =
-        stage === "RESOLUTION" || stage === "resolve" || stage === "resolve_credit";
-      const isReversalStage = stage === "resolve_reversal";
-      const debitFailed =
-        (activeTransfer?.state === "UNKNOWN" || activeTransfer?.state === "REJECTED") &&
-        (isDebitStage ||
-          (isResolutionStage && activeTransfer?.emittedBy !== "DESTINATION"));
-
-      let statusPill: StatusPillInfo | null = null;
-      if (activeTransfer) {
-        if (isSource) {
-          if (activeTransfer.state === "UNKNOWN" && (isDebitStage || isReversalStage)) {
-            statusPill = {
-              text: isReversalStage ? "REVERSAL UNKNOWN" : "DEBIT TIMEOUT",
-              variant: "warning",
-            };
-          } else if (
-            activeTransfer.state === "REJECTED" &&
-            (isDebitStage || (isResolutionStage && activeTransfer.emittedBy !== "DESTINATION"))
-          ) {
-            statusPill = { text: "DEBIT REJECTED", variant: "error" };
-          } else if (activeTransfer.state === "REJECTED" && isReversalStage) {
-            statusPill = { text: "DEBIT REVERSED", variant: "info" };
-          } else {
-            statusPill = { text: "DEBIT OK", variant: "success" };
-          }
-        } else if (isDest && !debitFailed) {
-          if (isResolutionStage && activeTransfer.state === "COMPLETED") {
-            statusPill = { text: "RESOLVED", variant: "success" };
-          } else if (activeTransfer.state === "UNKNOWN") {
-            statusPill = { text: "CREDIT TIMEOUT", variant: "warning" };
-          } else if (activeTransfer.state === "COMPLETED") {
-            statusPill = { text: "CREDIT OK", variant: "success" };
-          } else if (activeTransfer.state === "REJECTED") {
-            statusPill = { text: "REJECTED", variant: "error" };
-          } else if (
-            activeTransfer.state === "IN_PROGRESS" ||
-            activeTransfer.state === "ACCEPTED"
-          ) {
-            statusPill = { text: "IN PROGRESS", variant: "info" };
-          }
-        }
-      }
+      const { isSource, isDest, debitFailed, statusPills, edgeLabel, strokeColor } =
+        computeParticipantVisualState(inst.id, activeTransfer, isDark);
 
       builtNodes.push({
         id: inst.id,
@@ -285,7 +239,7 @@ export function TopologyCanvas({
         data: {
           institution: inst,
           faults: instFaults,
-          statusPill,
+          statusPills,
           accounts,
           currency,
           isSource,
@@ -296,21 +250,6 @@ export function TopologyCanvas({
         },
       });
 
-      const strokeColor =
-        isSource && activeTransfer?.state === "UNKNOWN" && (isDebitStage || isReversalStage)
-          ? "#f59e0b"
-          : isSource && activeTransfer?.state === "REJECTED" && debitFailed
-            ? "#f43f5e"
-            : isDest && !debitFailed && activeTransfer?.state === "UNKNOWN"
-              ? "#f59e0b"
-              : isDest && !debitFailed && activeTransfer?.state === "REJECTED"
-                ? "#f43f5e"
-                : isSource || (isDest && !debitFailed)
-                  ? "#10b981"
-                  : isDark
-                    ? "#2e423b"
-                    : "#b6bfb4";
-
       builtEdges.push({
         id: `e-${inst.id}-hub`,
         source: isLeft ? inst.id : "finsim-hub",
@@ -318,7 +257,7 @@ export function TopologyCanvas({
         target: isLeft ? "finsim-hub" : inst.id,
         targetHandle: isLeft ? "hub-left-tgt" : "left-tgt",
         animated: Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
-        label: isSource ? "DEBIT" : isDest && !debitFailed ? "CREDIT" : undefined,
+        label: edgeLabel,
         labelStyle: {
           fill: isDark ? "#ff8559" : "#c6410d",
           fontSize: 10,
