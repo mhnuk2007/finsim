@@ -325,6 +325,7 @@ You can implement the `finsim/v1` participant contract in any language:
 ## What's Next
 
 - See [`web/README.md`](../web/README.md) to run the browser Simulation Cockpit (Demo Mode or Live API).
+- See [`site/README.md`](../site/README.md) to run or export the Next.js Public Website & Docs Hub.
 - See [deployment-oracle-cloud.md](deployment-oracle-cloud.md) for production Docker Compose + Caddy deployment.
 - See [architecture/virtual-clock.md](architecture/virtual-clock.md) for the Virtual Clock and Two Clocks deterministic simulation architecture.
 - See [registry.md](registry.md) for details on registry APIs and SSRF URL protection.
