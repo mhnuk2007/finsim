@@ -39,7 +39,7 @@ We do not require a CLA. Instead, every commit must carry a `Signed-off-by: Your
 
 ## Local verification
 
-CI runs automated status checks on every pull request: Spotless formatting, Gradle test suite, DCO sign-off check, Spectral OpenAPI contract linting (`.spectral.yaml`), and the participant conformance test suite. Run verification scripts locally before opening a pull request so avoidable CI failures are caught early.
+CI runs automated status checks on every pull request: Spotless formatting, Gradle test suite, DCO sign-off check, Spectral OpenAPI contract linting (`.spectral.yaml`), Web Simulation Cockpit (`web/`: `typecheck`, Vitest, Vite build, and Docker build), and the participant conformance test suite. Run verification scripts locally before opening a pull request so avoidable CI failures are caught early.
 
 ```bash
 # Linux/macOS/Git Bash
@@ -57,6 +57,7 @@ The scripts run, in order:
 1. **Formatting** — `./gradlew spotlessCheck` (or `.\gradlew.bat spotlessCheck` on Windows). If it fails, fix formatting with `./gradlew spotlessApply` and re-run.
 2. **Tests** — `./gradlew test`. If tests fail, inspect the Gradle test output to find the failing test; do not hide or skip it.
 3. **DCO sign-off** — checks that the latest commit carries a `Signed-off-by:` line. If it is missing, add it with `git commit --amend -s` (for the latest commit) or sign future commits with `git commit -s`.
+4. **Web Simulation Cockpit (`web/`)** — when `npm` is available, runs `npm run typecheck`, `npm run test`, and `npm run build` in `web/` (skipped with a notice if Node.js is not installed so backend-only contributors are not blocked).
 
 A failing check stops the script with a non-zero exit code and a message saying what to do next.
 

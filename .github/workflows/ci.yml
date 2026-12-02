@@ -52,3 +52,47 @@ jobs:
 
       - name: Lint OpenAPI contract
         run: npx --yes @stoplight/spectral-cli@6 lint --ruleset .spectral.yaml contract/finsim-v1.openapi.yaml
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Run unit tests
+        working-directory: web
+        run: npm run test
+
+      - name: Build production bundle
+        working-directory: web
+        run: npm run build
+
+      - name: Check if web/ changed for Docker build
+        id: web-changes
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run_docker=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | grep -qE '^(web/|\.github/workflows/ci\.yml$)'; then
+            echo "run_docker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_docker=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify web/ Docker build
+        if: steps.web-changes.outputs.run_docker == 'true'
+        run: docker build --build-arg VITE_BASE_PATH=/cockpit/ ./web -t finsim-web:ci
