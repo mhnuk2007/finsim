@@ -47,4 +47,4 @@ docker build ./site \
   -t finsim-site
 ```
 
-In `docker-compose.prod.yml` and `deploy/caddy/Caddyfile`, set `SITE_DOMAIN_NAME` (for `site/`) alongside `DOMAIN_NAME` (for `web/` + `/api/*`) so Caddy automatically provisions TLS certificates for both.
+In `docker-compose.prod.yml` and `deploy/caddy/Caddyfile`, `finsim-site` serves at the root of `DOMAIN_NAME` while `finsim-web` is mounted at `/cockpit/` (`NEXT_PUBLIC_COCKPIT_URL=/cockpit/` by default). Set `NEXT_PUBLIC_SITE_URL=https://<DOMAIN_NAME>` in `.env` so canonical URLs and `sitemap.xml` match your domain.

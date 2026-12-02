@@ -99,6 +99,7 @@ services:
       args:
         VITE_DEFAULT_MODE: ${VITE_DEFAULT_MODE:-live}
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_BASE_PATH: ${VITE_BASE_PATH:-/cockpit/}
     container_name: finsim-web
     restart: unless-stopped
     expose:
@@ -117,7 +118,7 @@ services:
       context: ./site
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_COCKPIT_URL: ${NEXT_PUBLIC_COCKPIT_URL:-}
+        NEXT_PUBLIC_COCKPIT_URL: ${NEXT_PUBLIC_COCKPIT_URL:-/cockpit/}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://finsim.dev}
     container_name: finsim-site
     restart: unless-stopped
@@ -141,7 +142,6 @@ services:
       - "443:443"
     environment:
       DOMAIN_NAME: ${DOMAIN_NAME:-localhost}
-      SITE_DOMAIN_NAME: ${SITE_DOMAIN_NAME:-site.localhost}
       ACME_EMAIL: ${ACME_EMAIL:-}
       ACME_EMAIL_DIRECTIVE: ${ACME_EMAIL:+email ${ACME_EMAIL}}
     volumes:

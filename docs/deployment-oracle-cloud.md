@@ -140,11 +140,10 @@ docker compose version
    # If testing directly on IP without a domain, set DOMAIN_NAME=:80
    DOMAIN_NAME=finsim.yourdomain.com
 
-   # Optional domain for the Public Website & Docs Hub (site/) served via Caddy
-   # Leave as site.localhost if unused, or set e.g. SITE_DOMAIN_NAME=site.yourdomain.com
-   SITE_DOMAIN_NAME=site.localhost
-   NEXT_PUBLIC_COCKPIT_URL=https://finsim.yourdomain.com
-   NEXT_PUBLIC_SITE_URL=https://site.yourdomain.com
+   # Site & Cockpit single-domain routing (site/ at /, web/ Cockpit at /cockpit/)
+   NEXT_PUBLIC_COCKPIT_URL=https://finsim.yourdomain.com/cockpit/
+   NEXT_PUBLIC_SITE_URL=https://finsim.yourdomain.com
+   VITE_BASE_PATH=/cockpit/
 
    # Optional email for Let's Encrypt certificate notices
    ACME_EMAIL=your-email@example.com
@@ -190,13 +189,12 @@ docker compose version
 
 Verify the deployment from your local machine:
 
-1. **Simulation Cockpit UI & Public Website:**
+1. **Public Website (`site/`) & Simulation Cockpit (`web/`):**
    ```bash
    curl -i https://<your-domain>/
-   # If SITE_DOMAIN_NAME is configured for site/:
-   curl -i https://<your-site-domain>/
+   curl -i https://<your-domain>/cockpit/
    ```
-   Expected response: `HTTP/2 200` serving the Vite/React Simulation Cockpit (`text/html`) on `<DOMAIN_NAME>`, connected in **Live API** mode via same-origin `/api/*` and `/actuator/health`, and the static Next.js site (`site/`) on `<SITE_DOMAIN_NAME>`.
+   Expected response: `HTTP/2 200` serving the static Next.js website & docs hub (`site/`) at `/`, and `HTTP/2 200` serving the Vite/React Simulation Cockpit (`web/`) at `/cockpit/` (connected in **Live API** mode via same-origin `/api/*` and `/actuator/health`).
 
    Check the API documentation separately:
    ```bash
@@ -205,7 +203,7 @@ Verify the deployment from your local machine:
    curl -i https://<your-domain>/v3/api-docs
    curl -i https://<your-domain>/v3/api-docs/swagger-config
    ```
-   Expect a redirect from `/swagger-ui.html` to `/swagger-ui/index.html`, Swagger UI HTML at the destination, and JSON from both OpenAPI endpoints. Documentation requests must reach the API, rather than return the Cockpit HTML fallback.
+   Expect a redirect from `/swagger-ui.html` to `/swagger-ui/index.html`, Swagger UI HTML at the destination, and JSON from both OpenAPI endpoints. Documentation requests must reach the API, rather than return the website or Cockpit HTML fallback.
 
 2. **Health Check:**
    ```bash

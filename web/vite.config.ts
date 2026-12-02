@@ -3,8 +3,10 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const apiTarget = process.env.VITE_API_TARGET ?? "http://localhost:8080";
+const basePath = process.env.VITE_BASE_PATH || "/";
 
 export default defineConfig({
+  base: basePath,
   plugins: [react()],
   resolve: {
     alias: {

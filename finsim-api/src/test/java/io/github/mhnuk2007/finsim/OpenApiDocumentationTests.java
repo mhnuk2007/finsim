@@ -92,6 +92,20 @@ class OpenApiDocumentationTests {
                     "/etc/caddy/Caddyfile")
                 .withCopyFileToContainer(
                     MountableFile.forHostPath(root.resolve("web/index.html")), "/srv/index.html");
+        GenericContainer<?> site =
+            new GenericContainer<>("caddy:2-alpine")
+                .withNetwork(network)
+                .withNetworkAliases("finsim-site")
+                .waitingFor(Wait.forLogMessage(".*serving initial configuration.*", 1))
+                .withCopyFileToContainer(
+                    MountableFile.forHostPath(root.resolve("site/Caddyfile")),
+                    "/etc/caddy/Caddyfile")
+                .withCopyToContainer(
+                    Transferable.of("<!doctype html><html><body>FinSim Public Site</body></html>"),
+                    "/srv/index.html")
+                .withCopyToContainer(
+                    Transferable.of("<!doctype html><html><body>FinSim Site 404</body></html>"),
+                    "/srv/404.html");
         GenericContainer<?> proxy =
             new GenericContainer<>("caddy:2-alpine")
                 .withNetwork(network)
@@ -102,6 +116,7 @@ class OpenApiDocumentationTests {
                     "/etc/caddy/Caddyfile")) {
       api.start();
       web.start();
+      site.start();
       proxy.start();
       String base = "http://" + proxy.getHost() + ":" + proxy.getMappedPort(80);
 
@@ -113,7 +128,10 @@ class OpenApiDocumentationTests {
       HttpResponse<String> ui = getAt(base, URI.create(base).resolve(location).getRawPath());
       assertThat(ui.statusCode()).isEqualTo(200);
       assertThat(ui.headers().firstValue("Content-Type").orElseThrow()).contains("text/html");
-      assertThat(ui.body()).contains("Swagger UI").doesNotContain("FinSim Cockpit");
+      assertThat(ui.body())
+          .contains("Swagger UI")
+          .doesNotContain("FinSim Cockpit")
+          .doesNotContain("FinSim Public Site");
       HttpResponse<String> asset = getAt(base, "/swagger-ui/swagger-ui.css");
       assertThat(asset.statusCode()).isEqualTo(200);
       assertThat(asset.headers().firstValue("Content-Type").orElseThrow()).contains("text/css");
@@ -128,11 +146,24 @@ class OpenApiDocumentationTests {
       assertThat(config.statusCode()).isEqualTo(200);
       assertThat(JsonPath.<String>read(config.body(), "$.url")).endsWith("/v3/api-docs");
 
-      HttpResponse<String> cockpit = getAt(base, "/");
+      HttpResponse<String> marketingHome = getAt(base, "/");
+      assertThat(marketingHome.statusCode()).isEqualTo(200);
+      assertThat(marketingHome.body())
+          .contains("FinSim Public Site")
+          .doesNotContain("FinSim Cockpit");
+      assertThat(marketingHome.headers().firstValue("X-Content-Type-Options")).contains("nosniff");
+      assertThat(marketingHome.headers().firstValue("X-Frame-Options")).contains("DENY");
+
+      HttpResponse<String> cockpitRedirect = getAt(base, "/cockpit");
+      assertThat(cockpitRedirect.statusCode()).isEqualTo(308);
+      assertThat(cockpitRedirect.headers().firstValue("Location")).contains("/cockpit/");
+
+      HttpResponse<String> cockpit = getAt(base, "/cockpit/");
       assertThat(cockpit.statusCode()).isEqualTo(200);
-      assertThat(cockpit.body()).contains("FinSim Cockpit");
+      assertThat(cockpit.body()).contains("FinSim Cockpit").doesNotContain("FinSim Public Site");
       assertThat(cockpit.headers().firstValue("X-Content-Type-Options")).contains("nosniff");
       assertThat(cockpit.headers().firstValue("X-Frame-Options")).contains("DENY");
+      assertThat(getAt(base, "/cockpit/unrelated/path").body()).isEqualTo(cockpit.body());
 
       for (String path :
           new String[] {
@@ -148,12 +179,15 @@ class OpenApiDocumentationTests {
         assertThat(proxied.headers().firstValue("Content-Type"))
             .as(path)
             .isEqualTo(direct.headers().firstValue("Content-Type"));
-        assertThat(proxied.body()).as(path).doesNotContain("FinSim Cockpit");
+        assertThat(proxied.body())
+            .as(path)
+            .doesNotContain("FinSim Cockpit")
+            .doesNotContain("FinSim Public Site");
         if (direct.statusCode() == 200) {
           assertThat(proxied.body()).as(path).isEqualTo(direct.body());
         }
       }
-      assertThat(getAt(base, "/unrelated/path").body()).isEqualTo(cockpit.body());
+      assertThat(getAt(base, "/unrelated/path").body()).contains("FinSim Site 404");
     }
   }
 

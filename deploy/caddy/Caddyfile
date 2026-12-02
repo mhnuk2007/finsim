@@ -29,20 +29,12 @@
         reverse_proxy finsim-api:8080
     }
 
-    # FinSim Simulation Cockpit (Vite SPA)
-    handle {
+    # FinSim Simulation Cockpit (Vite SPA mounted at /cockpit/)
+    redir /cockpit /cockpit/ 308
+    @cockpit path /cockpit/*
+    handle @cockpit {
+        uri strip_prefix /cockpit
         reverse_proxy finsim-web:80
-    }
-}
-
-{$SITE_DOMAIN_NAME:site.localhost} {
-    # Security headers
-    header {
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        -Server
     }
 
     # FinSim Public Website & Docs Hub (Static Next.js export via Caddy)
