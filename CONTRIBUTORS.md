@@ -13,5 +13,6 @@ Thank you to everyone who has contributed to FinSim.
 - [innocentjasmine](https://github.com/innocentjasmine)
 - [山之形](https://github.com/wood0v0)
 - [Sunil Kumar](https://github.com/sunilk429)
+- [chaitanya938](https://github.com/chaitanya938)
 
 Want to see your name here? See [CONTRIBUTING.md](CONTRIBUTING.md).

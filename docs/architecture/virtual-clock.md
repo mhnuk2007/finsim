@@ -45,7 +45,11 @@ When `advanceBy(Duration)` or `advanceTo(Instant)` moves the clock from `T0` to 
   virtual time cleanly.
 - If a callback schedules another event due at `<= T1`, it is queued and drained within the same
   advance step at its proper chronological slot.
-- Once all due events `<= T1` complete, `currentNow` settles at `T1`.
+- If a callback invokes `reset(...)` or `restore(...)`, `DiscreteVirtualClock` increments its
+  `resetGeneration` counter so the enclosing advance/drain loop aborts cleanly without draining
+  post-reset events or overwriting `currentNow` forward to the stale target (`#191` / `#235`).
+- Once all due events `<= T1` complete (without an intervening reset/restore), `currentNow` settles
+  at `T1`.
 
 ### Validation Invariants
 
