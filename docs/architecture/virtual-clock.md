@@ -99,6 +99,12 @@ network requests and exits with usage error (`ExitCode.USAGE`) if a scenario con
 - `ReplayComparator` compares `virtualAt` alongside canonical event fields and balances, ensuring
   two independent runs of the same scenario match identically and catching any divergence in initial
   `startTime` or time progression.
+- `finsim-api` persists nullable `virtual_at` (`V7__add_trace_virtual_at.sql`) and serializes
+  `virtualAt` plus `TIME_ADVANCED` events on `GET /api/v1/transfers/{transactionId}/trace`, while
+  the Web Simulation Cockpit `TraceWaterfall` displays Wall (`W`) and Virtual (`V`) timestamps
+  alongside `TIME_ADVANCED` timeline rows (closed [#209](https://github.com/mhnuk2007/finsim/issues/209)
+  in [#241](https://github.com/mhnuk2007/finsim/pull/241); live HTTP `VirtualClock` wiring tracked in
+  [#173](https://github.com/mhnuk2007/finsim/issues/173)).
 
 ## 5. Snapshot, Restore, Reset & Spring Wiring Hooks
 

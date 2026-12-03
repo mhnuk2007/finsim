@@ -1,6 +1,6 @@
 # FinSim Simulation Cockpit (`web/`)
 
-Interactive frontend workbench for **FinSim** — visualize network topologies across selectable networks, register and join institutions with explicit capabilities, inject deterministic faults (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY` with optional PRNG `seed`), run transfers, inspect execution trace waterfalls, and resolve `UNKNOWN` transactions per ADR 0001.
+Interactive frontend workbench for **FinSim** — visualize network topologies across selectable networks, register and join institutions with explicit capabilities, inject deterministic faults (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY` with optional workflow `stage` targeting, `RESPONSE_LOST_AFTER_PROCESSING` timeout behavior, and optional PRNG `seed`), run transfers or chaos presets (including `Lost Ack After Processing ($50)`), inspect Two-Clocks (`virtualAt`, `TIME_ADVANCED`) execution trace waterfalls, and resolve `UNKNOWN` transactions per ADR 0001.
 
 ## Quickstart (30 seconds — Zero Backend Required)
 
