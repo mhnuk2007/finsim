@@ -71,7 +71,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-On startup, Flyway automatically runs database migrations (`V1__baseline.sql`, `V2__registry.sql`, `V3__widen_transfer_amount_scale.sql`, `V4__add_fault_rule_seed.sql`, `V5__add_transfer_trace_events.sql`), creates the `sandbox` network (USD), and seeds member institutions `bank-a` and `bank-b`.
+On startup, Flyway automatically runs database migrations (`V1__baseline.sql`, `V2__registry.sql`, `V3__widen_transfer_amount_scale.sql`, `V4__add_fault_rule_seed.sql`, `V5__add_transfer_trace_events.sql`, `V6__add_fault_rule_stage_and_behavior.sql`), creates the `sandbox` network (USD), and seeds member institutions `bank-a` and `bank-b`.
 
 ---
 
@@ -266,7 +266,7 @@ In payment networks, network timeouts and uncertain delivery cannot simply be ma
 # 1. Simulate a network timeout on Bank B for 1 call
 finsim fault add --target bank-b --type TIMEOUT --times 1
 
-# (Other fault types include DELAY with --delay <ms> and DUPLICATE_DELIVERY, with optional --probability and --seed)
+# (Other fault types include DELAY with --delay <ms> and DUPLICATE_DELIVERY, with optional --probability, --seed, --stage, and --behavior)
 
 # 2. Verify registered fault rules
 finsim fault list

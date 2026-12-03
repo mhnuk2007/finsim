@@ -13,7 +13,7 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V3__widen_transfer_amount_scale.sql`: widens `transfers.amount` from `NUMERIC(18, 4)` to `NUMERIC(22, 8)` to align with the 8-decimal Money domain model and high-precision/crypto amounts (closed #46 in #66).
   - `finsim-api/src/main/resources/db/migration/V4__add_fault_rule_seed.sql`: adds `seed` column (`BIGINT`) to `fault_rules` table to enable deterministic pseudo-random number generator (PRNG) evaluation for probabilistic faults (closed #22 in #89).
   - `finsim-api/src/main/resources/db/migration/V5__add_transfer_trace_events.sql`: creates `transfer_trace_events` table to record chronological execution traces across lifecycle stages, state changes, participant outbound HTTP calls with request/response durations, and injected faults (closed #23 in #110).
-  - `finsim-api/src/main/resources/db/migration/V6__add_fault_rule_stage_and_behavior.sql`: adds `stage` and `behavior` columns to `fault_rules` so stage-targeted rules and `RESPONSE_LOST_AFTER_PROCESSING` persist cleanly (issue #189).
+  - `finsim-api/src/main/resources/db/migration/V6__add_fault_rule_stage_and_behavior.sql`: adds `stage` and `behavior` columns to `fault_rules` so stage-targeted rules and `RESPONSE_LOST_AFTER_PROCESSING` persist cleanly (closed #189 in #239).
   - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -198,7 +198,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V5`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V6`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:
