@@ -57,6 +57,16 @@ class DatabaseMigrationTests {
           assertThat(columns).contains("stage", "behavior");
         }
       }
+
+      List<String> traceColumns = new ArrayList<>();
+      try (ResultSet rs = metaData.getColumns(null, null, "transfer_trace_events", "%")) {
+        while (rs.next()) {
+          traceColumns.add(rs.getString("COLUMN_NAME").toLowerCase());
+        }
+      }
+      assertThat(traceColumns)
+          .as("Table transfer_trace_events must contain expected columns including virtual_at")
+          .contains("id", "transfer_id", "kind", "created_at", "virtual_at");
     }
   }
 }

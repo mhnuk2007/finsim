@@ -125,4 +125,91 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     const ok = await api.checkHealth();
     expect(ok).toBe(true);
   });
+
+  it("stage-targeted CREDIT fault only intercepts credit leg and leaves debit leg untouched", () => {
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "CREDIT",
+      times: 1,
+      probability: 1.0,
+    });
+
+    // bank-a is SOURCE here (DEBIT leg), so stage=CREDIT must not intercept!
+    const tx = demoEngine.createTransfer("sandbox", "key-stage-skip", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "40.00", currency: "USD" },
+      reference: "STAGE-SKIP",
+    });
+
+    expect(tx.state).toBe("COMPLETED");
+    // Rule remains unfired until bank-a is destination on CREDIT leg
+    expect(demoEngine.listFaults()).toHaveLength(1);
+
+    const txDest = demoEngine.createTransfer("sandbox", "key-stage-hit", {
+      from: { institutionId: "bank-b", accountReference: "ACC-1" },
+      to: { institutionId: "bank-a", accountReference: "ACC-2" },
+      money: { amount: "40.00", currency: "USD" },
+      reference: "STAGE-HIT",
+    });
+
+    expect(txDest.state).toBe("UNKNOWN");
+    expect(txDest.currentStage).toBe("CREDIT_LEG");
+    expect(demoEngine.listFaults()).toHaveLength(0);
+  });
+
+  it("RESPONSE_LOST_AFTER_PROCESSING on CREDIT applies balance before UNKNOWN and resolves without double-crediting", () => {
+    const beforeTotal = Object.values(getDemoBalances()).reduce((a, b) => a + b, 0);
+    const beforeAcc2 = getDemoBalances()["bank-b:ACC-2"];
+
+    demoEngine.addFault({
+      target: "bank-b",
+      type: "TIMEOUT",
+      stage: "CREDIT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      times: 1,
+      probability: 1.0,
+    });
+
+    const tx = demoEngine.createTransfer("sandbox", "key-lost-ack-credit", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "50.00", currency: "USD" },
+      reference: "LOST-ACK-CREDIT",
+    });
+
+    expect(tx.state).toBe("UNKNOWN");
+    expect(tx.pendingAction).toBe("RETRY_CREDIT");
+    // Credit was already applied at participant before response was lost
+    expect(getDemoBalances()["bank-b:ACC-2"]).toBe(beforeAcc2 + 50);
+
+    const resolved = demoEngine.resolveTransfer(tx.transactionId);
+    expect(resolved.state).toBe("COMPLETED");
+    // Resolving must NOT double-credit bank-b:ACC-2
+    expect(getDemoBalances()["bank-b:ACC-2"]).toBe(beforeAcc2 + 50);
+    expect(Object.values(getDemoBalances()).reduce((a, b) => a + b, 0)).toBe(beforeTotal);
+
+    const trace = demoEngine.getTrace(tx.transactionId);
+    expect(trace.events.every((e) => Boolean(e.at) && Boolean(e.virtualAt))).toBe(true);
+  });
+
+  it("validates unsupported stages and non-TIMEOUT RESPONSE_LOST_AFTER_PROCESSING rules", () => {
+    expect(() =>
+      demoEngine.addFault({
+        target: "bank-b",
+        type: "DELAY",
+        delayMs: 100,
+        behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      }),
+    ).toThrow(DemoApiError);
+
+    expect(() =>
+      demoEngine.addFault({
+        target: "bank-b",
+        type: "TIMEOUT",
+        stage: "STATUS_QUERY" as unknown as "CREDIT",
+      }),
+    ).toThrow(DemoApiError);
+  });
 });

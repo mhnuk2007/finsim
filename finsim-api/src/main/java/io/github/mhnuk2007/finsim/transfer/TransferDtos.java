@@ -61,6 +61,7 @@ public final class TransferDtos {
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record TraceEventDto(
       Instant at,
+      Instant virtualAt,
       String kind,
       String stage,
       String target,
@@ -69,7 +70,32 @@ public final class TransferDtos {
       Long durationMs,
       String faultId,
       String fromState,
-      String toState) {}
+      String toState) {
+    public TraceEventDto(
+        Instant at,
+        String kind,
+        String stage,
+        String target,
+        Object request,
+        Object response,
+        Long durationMs,
+        String faultId,
+        String fromState,
+        String toState) {
+      this(
+          at,
+          null,
+          kind,
+          stage,
+          target,
+          request,
+          response,
+          durationMs,
+          faultId,
+          fromState,
+          toState);
+    }
+  }
 
   public record TraceResponse(String transactionId, List<TraceEventDto> events) {}
 

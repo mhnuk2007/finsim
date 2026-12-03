@@ -312,6 +312,58 @@ export function WorkbenchView({
     }
   };
 
+  const runLostAckAfterProcessingPreset = async () => {
+    setErrorMsg(null);
+    try {
+      await clearAllFaults();
+      await api.addFault({
+        target: "bank-b",
+        type: "TIMEOUT",
+        stage: "CREDIT",
+        behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+        times: 1,
+        probability: 1.0,
+      });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+
+      setFromInst("bank-a");
+      setFromAcc("ACC-1");
+      setToInst("bank-b");
+      setToAcc("ACC-2");
+      setAmount("50.00");
+      setCurrency("USD");
+      setReference("LOST-ACK-DEMO");
+      const freshKey = generateIdempotencyKey("lostack");
+      setIdempotencyKey(freshKey);
+
+      const tx = await api.createTransfer(networkId, freshKey, {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-b", accountReference: "ACC-2" },
+        money: { amount: "50.00", currency: "USD" },
+        reference: "LOST-ACK-DEMO",
+      });
+      onTransferCreated(tx);
+      refreshAll();
+      if (tx.state === "UNKNOWN") {
+        showToast(
+          `Transfer ${tx.transactionId} entered UNKNOWN after lost CREDIT ACK — click Resolve Transfer to confirm without double-crediting`,
+          "warning",
+        );
+      } else {
+        showToast(`Transfer ${tx.transactionId} finished with state ${tx.state}`, "info");
+      }
+    } catch (err) {
+      const msg =
+        err instanceof ApiClientError
+          ? `${err.status} ${err.code}: ${err.message}`
+          : err instanceof Error
+            ? err.message
+            : "Scenario failed";
+      setErrorMsg(msg);
+      showToast(msg, "error");
+    }
+  };
+
   const participants = directoryQuery.data?.participants ?? [];
   const faults = faultsQuery.data ?? [];
   const demoBalances = mode === "demo" ? getDemoBalances() : null;
@@ -357,6 +409,15 @@ export function WorkbenchView({
               >
                 <Copy className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
                 Duplicate Delivery ($25)
+              </button>
+              <button
+                type="button"
+                onClick={runLostAckAfterProcessingPreset}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
+                title="Injects stage=CREDIT TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING) on bank-b & sends $50.00 -> UNKNOWN"
+              >
+                <ShieldAlert className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                Lost Ack After Processing ($50)
               </button>
             </div>
           </div>
@@ -515,7 +576,7 @@ export function WorkbenchView({
                 {faults.map((f) => (
                   <span key={f.faultId} className="inline-flex items-center gap-1">
                     <span className="font-mono">{f.target}</span>
-                    <FaultBadge type={f.type} />
+                    <FaultBadge type={f.type} stage={f.stage} behavior={f.behavior} />
                   </span>
                 ))}
               </div>

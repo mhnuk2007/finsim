@@ -18,6 +18,17 @@ export type PendingAction = "NONE" | "RETRY_CREDIT" | "REVERSE_DEBIT";
 
 export type FaultType = "DELAY" | "TIMEOUT" | "DUPLICATE_DELIVERY";
 
+export type FaultStage =
+  | "DEBIT"
+  | "DEBIT_SOURCE"
+  | "CREDIT"
+  | "CREDIT_DESTINATION"
+  | "RESOLVE_CREDIT"
+  | "REVERSAL"
+  | "RESOLVE_REVERSAL";
+
+export type FaultBehavior = "BEFORE_PROCESSING" | "RESPONSE_LOST_AFTER_PROCESSING";
+
 export type Capability = "ACCOUNT_DEBIT" | "ACCOUNT_CREDIT" | "STATUS_QUERY";
 
 export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "CUSTOM";
@@ -28,7 +39,8 @@ export type TraceEventKind =
   | "STAGE"
   | "STATE_CHANGE"
   | "FAULT_INJECTED"
-  | "OUTBOUND_CALL";
+  | "OUTBOUND_CALL"
+  | "TIME_ADVANCED";
 
 export interface AccountRefDto {
   institutionId: string;
@@ -72,6 +84,7 @@ export interface TransferResponse {
 
 export interface TraceEventDto {
   at: string;
+  virtualAt?: string;
   kind: TraceEventKind;
   stage: string;
   target?: string;
@@ -100,6 +113,8 @@ export interface FaultRuleDto {
   faultId?: string;
   target: string;
   type: FaultType;
+  stage?: FaultStage | null;
+  behavior?: FaultBehavior | null;
   delayMs?: number;
   probability?: number;
   times?: number;

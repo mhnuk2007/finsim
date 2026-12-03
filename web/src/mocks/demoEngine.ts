@@ -1,6 +1,8 @@
 import type {
   CreateTransferRequest,
+  FaultBehavior,
   FaultRuleDto,
+  FaultStage,
   Institution,
   Network,
   NetworkDirectory,
@@ -9,6 +11,19 @@ import type {
   TraceResponse,
   TransferResponse,
 } from "@/api/types";
+
+const SUPPORTED_FAULT_STAGES = new Set<string>([
+  "DEBIT",
+  "DEBIT_SOURCE",
+  "CREDIT",
+  "CREDIT_DESTINATION",
+  "RESOLVE_CREDIT",
+  "REVERSAL",
+  "RESOLVE_REVERSAL",
+]);
+
+type DemoExecutionStage = "DEBIT" | "CREDIT" | "RESOLVE_CREDIT" | "REVERSAL" | "RESOLVE_REVERSAL";
+const DEMO_VIRTUAL_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 
 export class DemoApiError extends Error {
   readonly status: number;
@@ -27,10 +42,12 @@ interface DemoState {
   faults: FaultRuleDto[];
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
+  appliedLegs: Map<string, Set<"DEBIT" | "CREDIT">>;
   idempotencyIndex: Map<string, { fingerprint: string; transactionId: string }>;
   balances: Map<string, number>;
   seq: number;
   faultSeq: number;
+  virtualOffsetMs: number;
 }
 
 function createInitialState(): DemoState {
@@ -79,10 +96,12 @@ function createInitialState(): DemoState {
     faults: [],
     transfers: new Map(),
     traces: new Map(),
+    appliedLegs: new Map(),
     idempotencyIndex: new Map(),
     balances,
     seq: 1,
     faultSeq: 1,
+    virtualOffsetMs: 0,
   };
 }
 
@@ -108,8 +127,41 @@ function nowIso(offsetMs = 0): string {
   return new Date(Date.now() + offsetMs).toISOString();
 }
 
-function consumeMatchingFault(target: string): FaultRuleDto | null {
-  const idx = state.faults.findIndex((f) => f.target === target);
+function nextVirtualIso(deltaMs: number): string {
+  state.virtualOffsetMs += deltaMs;
+  return new Date(DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs).toISOString();
+}
+
+function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT"): void {
+  const existing = state.appliedLegs.get(txId) ?? new Set<"DEBIT" | "CREDIT">();
+  existing.add(leg);
+  state.appliedLegs.set(txId, existing);
+}
+
+function stageMatches(
+  ruleStage: FaultStage | string | null | undefined,
+  executionStage: DemoExecutionStage,
+): boolean {
+  if (!ruleStage || !ruleStage.trim()) {
+    return true;
+  }
+  const normalized = ruleStage.trim().toUpperCase();
+  if (normalized === "DEBIT" || normalized === "DEBIT_SOURCE") {
+    return executionStage === "DEBIT";
+  }
+  if (normalized === "CREDIT" || normalized === "CREDIT_DESTINATION") {
+    return executionStage === "CREDIT";
+  }
+  return normalized === executionStage;
+}
+
+function consumeMatchingFault(
+  target: string,
+  executionStage: DemoExecutionStage,
+): FaultRuleDto | null {
+  const idx = state.faults.findIndex(
+    (f) => f.target === target && stageMatches(f.stage, executionStage),
+  );
   if (idx === -1) return null;
 
   const rule = state.faults[idx];
@@ -204,8 +256,28 @@ export const demoEngine = {
     if (!rule.target.trim()) {
       throw new DemoApiError(400, "BAD_REQUEST", "target institution is required.");
     }
+    const normalizedStage = rule.stage?.trim()
+      ? (rule.stage.trim().toUpperCase() as FaultStage)
+      : undefined;
+    if (normalizedStage && !SUPPORTED_FAULT_STAGES.has(normalizedStage)) {
+      throw new DemoApiError(
+        400,
+        "BAD_REQUEST",
+        `Unsupported fault stage '${rule.stage}'. Supported stages: DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL, RESOLVE_REVERSAL.`,
+      );
+    }
+    const behavior: FaultBehavior = rule.behavior ?? "BEFORE_PROCESSING";
+    if (behavior === "RESPONSE_LOST_AFTER_PROCESSING" && rule.type !== "TIMEOUT") {
+      throw new DemoApiError(
+        400,
+        "BAD_REQUEST",
+        "RESPONSE_LOST_AFTER_PROCESSING behavior is only supported for TIMEOUT faults.",
+      );
+    }
     const created: FaultRuleDto = {
       ...rule,
+      stage: normalizedStage ?? null,
+      behavior,
       faultId: `flt-${String(state.faultSeq++).padStart(4, "0")}`,
       probability: rule.probability ?? 1.0,
     };
@@ -265,12 +337,12 @@ export const demoEngine = {
     let t = 0;
     const step = (ms: number) => {
       t += ms;
-      return nowIso(t);
+      return { at: nowIso(t), virtualAt: nextVirtualIso(ms) };
     };
 
-    events.push({ at: step(0), kind: "STAGE", stage: "VALIDATION" });
+    events.push({ ...step(0), kind: "STAGE", stage: "VALIDATION" });
     events.push({
-      at: step(4),
+      ...step(4),
       kind: "STATE_CHANGE",
       stage: "VALIDATION",
       fromState: "CREATED",
@@ -284,16 +356,16 @@ export const demoEngine = {
     });
 
     events.push({
-      at: step(3),
+      ...step(3),
       kind: "STATE_CHANGE",
       stage: "DEBIT_LEG",
       fromState: "ACCEPTED",
       toState: "IN_PROGRESS",
     });
-    events.push({ at: step(2), kind: "STAGE", stage: "DEBIT_LEG" });
+    events.push({ ...step(2), kind: "STAGE", stage: "DEBIT_LEG" });
 
     // Evaluate DEBIT fault on source
-    const debitFault = consumeMatchingFault(req.from.institutionId);
+    const debitFault = consumeMatchingFault(req.from.institutionId, "DEBIT");
     const debitReqPayload = {
       transactionId: txId,
       leg: "DEBIT",
@@ -305,7 +377,7 @@ export const demoEngine = {
 
     if (debitFault) {
       events.push({
-        at: step(2),
+        ...step(2),
         kind: "FAULT_INJECTED",
         stage: "DEBIT_LEG",
         target: req.from.institutionId,
@@ -313,18 +385,33 @@ export const demoEngine = {
       });
     }
 
+    const fromKey = accountKey(req.from.institutionId, req.from.accountReference);
+    const fromBal = state.balances.get(fromKey) ?? 1000.0;
+
     if (debitFault?.type === "TIMEOUT") {
+      const lostAckAfterProcessing =
+        debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && fromBal >= amountNum;
+      if (lostAckAfterProcessing) {
+        state.balances.set(fromKey, Number((fromBal - amountNum).toFixed(2)));
+        markLegApplied(txId, "DEBIT");
+      }
       events.push({
-        at: step(120),
+        ...step(120),
         kind: "OUTBOUND_CALL",
         stage: "DEBIT_LEG",
         target: req.from.institutionId,
         request: debitReqPayload,
-        response: { error: "SOCKET_TIMEOUT", message: "Injected TIMEOUT fault on DEBIT leg" },
+        response: {
+          error: "SOCKET_TIMEOUT",
+          behavior: debitFault.behavior ?? "BEFORE_PROCESSING",
+          message: lostAckAfterProcessing
+            ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): DEBIT applied at source, response lost"
+            : "Injected TIMEOUT fault on DEBIT leg",
+        },
         durationMs: 120,
       });
       events.push({
-        at: step(2),
+        ...step(2),
         kind: "STATE_CHANGE",
         stage: "DEBIT_LEG",
         fromState: "IN_PROGRESS",
@@ -357,13 +444,11 @@ export const demoEngine = {
       return transfer;
     }
 
-    const fromKey = accountKey(req.from.institutionId, req.from.accountReference);
-    const fromBal = state.balances.get(fromKey) ?? 1000.0;
     const debitDelay = debitFault?.type === "DELAY" ? debitFault.delayMs ?? 350 : 28;
 
     if (fromBal < amountNum) {
       events.push({
-        at: step(debitDelay),
+        ...step(debitDelay),
         kind: "OUTBOUND_CALL",
         stage: "DEBIT_LEG",
         target: req.from.institutionId,
@@ -372,7 +457,7 @@ export const demoEngine = {
         durationMs: debitDelay,
       });
       events.push({
-        at: step(2),
+        ...step(2),
         kind: "STATE_CHANGE",
         stage: "DEBIT_LEG",
         fromState: "IN_PROGRESS",
@@ -407,8 +492,9 @@ export const demoEngine = {
 
     // Apply debit
     state.balances.set(fromKey, Number((fromBal - amountNum).toFixed(2)));
+    markLegApplied(txId, "DEBIT");
     events.push({
-      at: step(debitDelay),
+      ...step(debitDelay),
       kind: "OUTBOUND_CALL",
       stage: "DEBIT_LEG",
       target: req.from.institutionId,
@@ -418,7 +504,7 @@ export const demoEngine = {
     });
     if (debitFault?.type === "DUPLICATE_DELIVERY") {
       events.push({
-        at: step(18),
+        ...step(18),
         kind: "OUTBOUND_CALL",
         stage: "DEBIT_LEG",
         target: req.from.institutionId,
@@ -435,8 +521,8 @@ export const demoEngine = {
     });
 
     // CREDIT leg
-    events.push({ at: step(3), kind: "STAGE", stage: "CREDIT_LEG" });
-    const creditFault = consumeMatchingFault(req.to.institutionId);
+    events.push({ ...step(3), kind: "STAGE", stage: "CREDIT_LEG" });
+    const creditFault = consumeMatchingFault(req.to.institutionId, "CREDIT");
     const creditReqPayload = {
       transactionId: txId,
       leg: "CREDIT",
@@ -448,7 +534,7 @@ export const demoEngine = {
 
     if (creditFault) {
       events.push({
-        at: step(2),
+        ...step(2),
         kind: "FAULT_INJECTED",
         stage: "CREDIT_LEG",
         target: req.to.institutionId,
@@ -456,18 +542,33 @@ export const demoEngine = {
       });
     }
 
+    const toKey = accountKey(req.to.institutionId, req.to.accountReference);
+    const toBal = state.balances.get(toKey) ?? 500.0;
+
     if (creditFault?.type === "TIMEOUT") {
+      const lostAckAfterProcessing =
+        creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
+      if (lostAckAfterProcessing) {
+        state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+        markLegApplied(txId, "CREDIT");
+      }
       events.push({
-        at: step(140),
+        ...step(140),
         kind: "OUTBOUND_CALL",
         stage: "CREDIT_LEG",
         target: req.to.institutionId,
         request: creditReqPayload,
-        response: { error: "SOCKET_TIMEOUT", message: "Injected TIMEOUT fault on CREDIT leg" },
+        response: {
+          error: "SOCKET_TIMEOUT",
+          behavior: creditFault.behavior ?? "BEFORE_PROCESSING",
+          message: lostAckAfterProcessing
+            ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT applied at destination, response lost"
+            : "Injected TIMEOUT fault on CREDIT leg",
+        },
         durationMs: 140,
       });
       events.push({
-        at: step(2),
+        ...step(2),
         kind: "STATE_CHANGE",
         stage: "CREDIT_LEG",
         fromState: "IN_PROGRESS",
@@ -477,7 +578,9 @@ export const demoEngine = {
         stage: "CREDIT_LEG",
         outcome: "UNKNOWN",
         at: nowIso(t),
-        details: `Timeout calling ${req.to.institutionId}; debit applied, credit outcome unknown (ADR 0001)`,
+        details: lostAckAfterProcessing
+          ? `Response lost after ${req.to.institutionId} applied credit; reconciliation will confirm without double-crediting`
+          : `Timeout calling ${req.to.institutionId}; debit applied, credit outcome unknown (ADR 0001)`,
       });
       const transfer: TransferResponse = {
         transactionId: txId,
@@ -500,13 +603,12 @@ export const demoEngine = {
       return transfer;
     }
 
-    const toKey = accountKey(req.to.institutionId, req.to.accountReference);
-    const toBal = state.balances.get(toKey) ?? 500.0;
     const creditDelay = creditFault?.type === "DELAY" ? creditFault.delayMs ?? 350 : 32;
     state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+    markLegApplied(txId, "CREDIT");
 
     events.push({
-      at: step(creditDelay),
+      ...step(creditDelay),
       kind: "OUTBOUND_CALL",
       stage: "CREDIT_LEG",
       target: req.to.institutionId,
@@ -516,7 +618,7 @@ export const demoEngine = {
     });
     if (creditFault?.type === "DUPLICATE_DELIVERY") {
       events.push({
-        at: step(16),
+        ...step(16),
         kind: "OUTBOUND_CALL",
         stage: "CREDIT_LEG",
         target: req.to.institutionId,
@@ -527,7 +629,7 @@ export const demoEngine = {
     }
 
     events.push({
-      at: step(2),
+      ...step(2),
       kind: "STATE_CHANGE",
       stage: "COMPLETION",
       fromState: "IN_PROGRESS",
@@ -590,24 +692,25 @@ export const demoEngine = {
     let t = 0;
     const step = (ms: number) => {
       t += ms;
-      return nowIso(t);
+      return { at: nowIso(t), virtualAt: nextVirtualIso(ms) };
     };
 
-    events.push({ at: step(0), kind: "STAGE", stage: "RESOLUTION" });
+    events.push({ ...step(0), kind: "STAGE", stage: "RESOLUTION" });
 
-    // Case 1: DEBIT leg timed out -> query source -> 404 -> REJECTED FINSIM_TIMEOUT
+    // Case 1: DEBIT leg timed out -> query source -> 404 or reverse if debited -> REJECTED FINSIM_TIMEOUT
     if (tx.currentStage === "DEBIT_LEG") {
-      const stillFaulted = consumeMatchingFault(tx.from.institutionId);
+      const debitApplied = state.appliedLegs.get(transactionId)?.has("DEBIT") ?? false;
+      const stillFaulted = consumeMatchingFault(tx.from.institutionId, "RESOLVE_REVERSAL");
       if (stillFaulted?.type === "TIMEOUT") {
         events.push({
-          at: step(5),
+          ...step(5),
           kind: "FAULT_INJECTED",
           stage: "RESOLUTION",
           target: tx.from.institutionId,
           faultId: stillFaulted.faultId,
         });
         events.push({
-          at: step(110),
+          ...step(110),
           kind: "OUTBOUND_CALL",
           stage: "RESOLUTION",
           target: tx.from.institutionId,
@@ -618,17 +721,48 @@ export const demoEngine = {
         return tx;
       }
 
+      if (debitApplied) {
+        const amountNum = Number(tx.money.amount);
+        const fromKey = accountKey(tx.from.institutionId, tx.from.accountReference);
+        const fromBal = state.balances.get(fromKey) ?? 1000.0;
+        state.balances.set(fromKey, Number((fromBal + amountNum).toFixed(2)));
+        state.appliedLegs.get(transactionId)?.delete("DEBIT");
+
+        events.push({
+          ...step(24),
+          kind: "OUTBOUND_CALL",
+          stage: "RESOLUTION",
+          target: tx.from.institutionId,
+          request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=DEBIT` },
+          response: {
+            status: 200,
+            paymentStatus: "COMPLETED",
+            message: "Source confirmed DEBIT applied; issuing reversal",
+          },
+          durationMs: 24,
+        });
+        events.push({
+          ...step(26),
+          kind: "OUTBOUND_CALL",
+          stage: "RESOLUTION",
+          target: tx.from.institutionId,
+          request: { method: "POST", path: `/finsim/v1/payments/${transactionId}/reverse` },
+          response: { status: "REVERSED", leg: "DEBIT" },
+          durationMs: 26,
+        });
+      } else {
+        events.push({
+          ...step(24),
+          kind: "OUTBOUND_CALL",
+          stage: "RESOLUTION",
+          target: tx.from.institutionId,
+          request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=DEBIT` },
+          response: { status: 404, message: "Leg not found at source; nothing applied" },
+          durationMs: 24,
+        });
+      }
       events.push({
-        at: step(24),
-        kind: "OUTBOUND_CALL",
-        stage: "RESOLUTION",
-        target: tx.from.institutionId,
-        request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=DEBIT` },
-        response: { status: 404, message: "Leg not found at source; nothing applied" },
-        durationMs: 24,
-      });
-      events.push({
-        at: step(3),
+        ...step(3),
         kind: "STATE_CHANGE",
         stage: "RESOLUTION",
         fromState: "UNKNOWN",
@@ -647,7 +781,9 @@ export const demoEngine = {
             stage: "RESOLUTION",
             outcome: "REJECTED",
             at: nowIso(t),
-            details: "Source confirmed DEBIT not applied (404); marked REJECTED (FINSIM_TIMEOUT)",
+            details: debitApplied
+              ? "Source confirmed DEBIT applied; reversed cleanly and marked REJECTED (FINSIM_TIMEOUT)"
+              : "Source confirmed DEBIT not applied (404); marked REJECTED (FINSIM_TIMEOUT)",
           },
         ],
       };
@@ -655,18 +791,18 @@ export const demoEngine = {
       return updated;
     }
 
-    // Case 2: CREDIT leg timed out -> query destination -> 404 -> forward recovery re-send CREDIT with same Idempotency-Key
-    const destFault = consumeMatchingFault(tx.to.institutionId);
+    // Case 2: CREDIT leg timed out -> query destination -> COMPLETED (lost ACK) or 404 -> retry CREDIT
+    const destFault = consumeMatchingFault(tx.to.institutionId, "RESOLVE_CREDIT");
     if (destFault?.type === "TIMEOUT") {
       events.push({
-        at: step(5),
+        ...step(5),
         kind: "FAULT_INJECTED",
         stage: "RESOLUTION",
         target: tx.to.institutionId,
         faultId: destFault.faultId,
       });
       events.push({
-        at: step(120),
+        ...step(120),
         kind: "OUTBOUND_CALL",
         stage: "RESOLUTION",
         target: tx.to.institutionId,
@@ -677,39 +813,59 @@ export const demoEngine = {
       return tx;
     }
 
-    events.push({
-      at: step(22),
-      kind: "OUTBOUND_CALL",
-      stage: "RESOLUTION",
-      target: tx.to.institutionId,
-      request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
-      response: { status: 404, message: "Credit leg never arrived; safe to retry with same Idempotency-Key" },
-      durationMs: 22,
-    });
+    const creditAlreadyApplied = state.appliedLegs.get(transactionId)?.has("CREDIT") ?? false;
+    if (creditAlreadyApplied) {
+      events.push({
+        ...step(22),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: tx.to.institutionId,
+        request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
+        response: {
+          status: 200,
+          paymentStatus: "COMPLETED",
+          leg: "CREDIT",
+          message: "Credit already applied at participant (RESPONSE_LOST_AFTER_PROCESSING); reconciled without duplicate credit",
+        },
+        durationMs: 22,
+      });
+    } else {
+      events.push({
+        ...step(22),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: tx.to.institutionId,
+        request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
+        response: { status: 404, message: "Credit leg never arrived; safe to retry with same Idempotency-Key" },
+        durationMs: 22,
+      });
 
-    const amountNum = Number(tx.money.amount);
-    const toKey = accountKey(tx.to.institutionId, tx.to.accountReference);
-    const toBal = state.balances.get(toKey) ?? 500.0;
-    state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+      const amountNum = Number(tx.money.amount);
+      const toKey = accountKey(tx.to.institutionId, tx.to.accountReference);
+      const toBal = state.balances.get(toKey) ?? 500.0;
+      state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+      markLegApplied(transactionId, "CREDIT");
+
+      events.push({
+        ...step(34),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: tx.to.institutionId,
+        request: {
+          transactionId,
+          leg: "CREDIT",
+          accountReference: tx.to.accountReference,
+          money: tx.money,
+          reference: tx.reference,
+          retry: true,
+        },
+        response: { status: "COMPLETED", leg: "CREDIT", forwardRecovery: true },
+        durationMs: 34,
+      });
+    }
 
     events.push({
-      at: step(34),
-      kind: "OUTBOUND_CALL",
-      stage: "RESOLUTION",
-      target: tx.to.institutionId,
-      request: {
-        transactionId,
-        leg: "CREDIT",
-        accountReference: tx.to.accountReference,
-        money: tx.money,
-        reference: tx.reference,
-        retry: true,
-      },
-      response: { status: "COMPLETED", leg: "CREDIT", forwardRecovery: true },
-      durationMs: 34,
-    });
-    events.push({
-      at: step(3),
+      ...step(3),
       kind: "STATE_CHANGE",
       stage: "RESOLUTION",
       fromState: "UNKNOWN",
@@ -727,7 +883,9 @@ export const demoEngine = {
           stage: "RESOLUTION",
           outcome: "COMPLETED",
           at: nowIso(t),
-          details: `Forward-recovered CREDIT at ${tx.to.institutionId} per ADR 0001`,
+          details: creditAlreadyApplied
+            ? `Status query confirmed CREDIT already completed at ${tx.to.institutionId}; reconciled without duplicate credit`
+            : `Forward-recovered CREDIT at ${tx.to.institutionId} per ADR 0001`,
         },
       ],
     };

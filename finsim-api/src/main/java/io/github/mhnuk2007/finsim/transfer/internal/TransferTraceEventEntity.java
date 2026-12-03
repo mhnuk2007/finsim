@@ -49,6 +49,9 @@ public class TransferTraceEventEntity {
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
+  @Column(name = "virtual_at")
+  private Instant virtualAt;
+
   protected TransferTraceEventEntity() {}
 
   public static TransferTraceEventEntity of(
@@ -63,6 +66,34 @@ public class TransferTraceEventEntity {
       String fromState,
       String toState,
       Instant createdAt) {
+    return of(
+        transferId,
+        kind,
+        stage,
+        target,
+        requestPayload,
+        responsePayload,
+        durationMs,
+        faultId,
+        fromState,
+        toState,
+        createdAt,
+        null);
+  }
+
+  public static TransferTraceEventEntity of(
+      String transferId,
+      String kind,
+      String stage,
+      String target,
+      String requestPayload,
+      String responsePayload,
+      Long durationMs,
+      String faultId,
+      String fromState,
+      String toState,
+      Instant createdAt,
+      Instant virtualAt) {
     TransferTraceEventEntity entity = new TransferTraceEventEntity();
     entity.transferId = transferId;
     entity.kind = kind;
@@ -75,6 +106,7 @@ public class TransferTraceEventEntity {
     entity.fromState = fromState;
     entity.toState = toState;
     entity.createdAt = createdAt != null ? createdAt : Instant.now();
+    entity.virtualAt = virtualAt;
     return entity;
   }
 
@@ -124,5 +156,9 @@ public class TransferTraceEventEntity {
 
   public Instant getCreatedAt() {
     return createdAt;
+  }
+
+  public Instant getVirtualAt() {
+    return virtualAt;
   }
 }

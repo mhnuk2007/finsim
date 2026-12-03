@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Clock,
   Copy,
   Download,
+  FastForward,
   RefreshCw,
   ShieldAlert,
   X,
@@ -127,6 +129,11 @@ export function TraceWaterfall({
       .map((e, idx) => (e.request !== undefined || e.response !== undefined ? idx : -1))
       .filter((idx) => idx !== -1);
   }, [events]);
+
+  const hasVirtualClocks = useMemo(
+    () => events.some((e) => Boolean(e.virtualAt) || e.kind === "TIME_ADVANCED"),
+    [events],
+  );
 
   const allExpanded =
     expandableIndices.length > 0 &&
@@ -272,8 +279,17 @@ export function TraceWaterfall({
       {/* Trace Timeline Waterfall */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-500">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span>Execution Trace ({events.length} events)</span>
+            {hasVirtualClocks && (
+              <span
+                className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium normal-case tracking-normal text-indigo-600 dark:text-indigo-300"
+                title="Events include both Wall Clock (at) and deterministic Virtual Clock (virtualAt) timestamps"
+              >
+                <Clock className="h-3 w-3" />
+                Two-Clocks (Wall + Virtual)
+              </span>
+            )}
             {expandableIndices.length > 0 && (
               <button
                 type="button"
@@ -318,6 +334,37 @@ export function TraceWaterfall({
   );
 }
 
+export function formatTimeAdvancedLabel(event: TraceEventDto): string {
+  const req =
+    event.request && typeof event.request === "object"
+      ? (event.request as Record<string, unknown>)
+      : undefined;
+  const res =
+    event.response && typeof event.response === "object"
+      ? (event.response as Record<string, unknown>)
+      : undefined;
+
+  const advanceBy = typeof req?.advanceBy === "string" ? req.advanceBy : undefined;
+  const advanceTo = typeof req?.advanceTo === "string" ? req.advanceTo : undefined;
+  const virtualNow =
+    typeof res?.virtualNow === "string"
+      ? res.virtualNow
+      : typeof req?.virtualNow === "string"
+        ? req.virtualNow
+        : event.virtualAt;
+  const firedEvents =
+    typeof res?.firedEvents === "number"
+      ? res.firedEvents
+      : typeof req?.firedScheduledEvents === "number"
+        ? req.firedScheduledEvents
+        : undefined;
+
+  const delta = advanceBy ? `+${advanceBy}` : advanceTo ? `→ ${advanceTo}` : "advanced";
+  const targetClock = virtualNow ? `→ ${virtualNow}` : "";
+  const firedSuffix = firedEvents !== undefined && firedEvents > 0 ? ` (${firedEvents} fired)` : "";
+  return `${event.target ?? "virtual-clock"} ${delta} ${targetClock}${firedSuffix}`.trim();
+}
+
 function TraceRow({
   event,
   elapsedMs,
@@ -335,6 +382,7 @@ function TraceRow({
   const barPct = event.durationMs
     ? Math.max(8, Math.round((event.durationMs / maxDuration) * 100))
     : 0;
+  const isTimeAdvanced = event.kind === "TIME_ADVANCED";
 
   return (
     <div className="text-xs">
@@ -343,18 +391,30 @@ function TraceRow({
         disabled={!hasPayload}
         onClick={onToggle}
         className={cn(
-          "grid w-full grid-cols-[105px_125px_1fr_110px] items-center gap-2 px-3 py-2 text-left transition",
+          "grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition sm:grid-cols-[132px_138px_1fr_110px] sm:items-center sm:gap-2",
           hasPayload && "hover:bg-slate-50 dark:hover:bg-slate-800/60",
           event.kind === "FAULT_INJECTED" && "bg-rose-500/5",
+          isTimeAdvanced && "border-y border-indigo-500/20 bg-indigo-500/5",
         )}
       >
-        <div className="flex flex-col text-left">
+        <div className="flex flex-wrap items-baseline gap-x-2 sm:flex-col sm:gap-x-0 text-left">
           <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
             +{elapsedMs}ms
           </span>
-          <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
-            {formatTimestamp(event.at)}
+          <span
+            className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500"
+            title={`Wall Clock: ${event.at}`}
+          >
+            W {formatTimestamp(event.at)}
           </span>
+          {event.virtualAt && (
+            <span
+              className="font-mono text-[9px] tabular-nums text-indigo-600 dark:text-indigo-400"
+              title={`Virtual Clock: ${event.virtualAt}`}
+            >
+              V {formatTimestamp(event.virtualAt)}
+            </span>
+          )}
         </div>
 
         <span className="flex items-center gap-1 font-mono text-[11px] font-semibold">
@@ -373,6 +433,7 @@ function TraceRow({
               event.kind === "OUTBOUND_CALL" && "text-sky-500",
               event.kind === "STATE_CHANGE" && "text-emerald-500",
               event.kind === "STAGE" && "text-slate-500 dark:text-slate-400",
+              isTimeAdvanced && "text-indigo-600 dark:text-indigo-400",
             )}
           >
             {event.kind}
@@ -398,6 +459,15 @@ function TraceRow({
             </span>
           )}
           {event.kind === "STAGE" && <span>{event.stage}</span>}
+          {isTimeAdvanced && (
+            <span
+              className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300"
+              title={formatTimeAdvancedLabel(event)}
+            >
+              <FastForward className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{formatTimeAdvancedLabel(event)}</span>
+            </span>
+          )}
         </span>
 
         <div className="flex items-center justify-end gap-2">

@@ -619,7 +619,11 @@ components:
       required: [at, kind]
       properties:
         at: { type: string, format: date-time }
-        kind: { type: string, enum: [STAGE, OUTBOUND_CALL, FAULT_INJECTED, STATE_CHANGE] }
+        virtualAt:
+          type: string
+          format: date-time
+          description: Optional deterministic virtual clock timestamp when executed under VirtualClock.
+        kind: { type: string, enum: [STAGE, OUTBOUND_CALL, FAULT_INJECTED, STATE_CHANGE, TIME_ADVANCED] }
         stage: { type: string }
         target: { type: string, description: Institution called. }
         request: { type: object, additionalProperties: true }

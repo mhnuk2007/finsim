@@ -1,4 +1,4 @@
-import type { FaultType, TransferState } from "@/api/types";
+import type { FaultBehavior, FaultStage, FaultType, TransferState } from "@/api/types";
 import { cn } from "@/lib/utils";
 
 const STATE_STYLES: Record<TransferState, string> = {
@@ -55,20 +55,30 @@ const FAULT_STYLES: Record<FaultType, string> = {
 
 export function FaultBadge({
   type,
+  stage,
+  behavior,
   className,
 }: {
   type: FaultType;
+  stage?: FaultStage | string | null;
+  behavior?: FaultBehavior | null;
   className?: string;
 }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium",
+        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium",
         FAULT_STYLES[type],
         className,
       )}
     >
-      {type}
+      <span>{type}</span>
+      {stage && <span className="opacity-80">@{stage}</span>}
+      {behavior === "RESPONSE_LOST_AFTER_PROCESSING" && (
+        <span className="rounded bg-rose-500/20 px-1 text-[10px] font-semibold">
+          LOST_ACK
+        </span>
+      )}
     </span>
   );
 }

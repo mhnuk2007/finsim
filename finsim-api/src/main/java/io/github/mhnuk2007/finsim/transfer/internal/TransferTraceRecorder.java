@@ -35,14 +35,30 @@ public class TransferTraceRecorder {
 
   @Transactional(propagation = Propagation.REQUIRED)
   public void recordStage(String transferId, String stage, Instant at) {
+    recordStage(transferId, stage, at, null);
+  }
+
+  @Transactional(propagation = Propagation.REQUIRED)
+  public void recordStage(String transferId, String stage, Instant at, Instant virtualAt) {
     repository.save(
         TransferTraceEventEntity.of(
-            transferId, "STAGE", stage, null, null, null, null, null, null, null, at));
+            transferId, "STAGE", stage, null, null, null, null, null, null, null, at, virtualAt));
   }
 
   @Transactional(propagation = Propagation.REQUIRED)
   public void recordStateChange(
       String transferId, String stage, TransferState fromState, TransferState toState, Instant at) {
+    recordStateChange(transferId, stage, fromState, toState, at, null);
+  }
+
+  @Transactional(propagation = Propagation.REQUIRED)
+  public void recordStateChange(
+      String transferId,
+      String stage,
+      TransferState fromState,
+      TransferState toState,
+      Instant at,
+      Instant virtualAt) {
     repository.save(
         TransferTraceEventEntity.of(
             transferId,
@@ -55,12 +71,24 @@ public class TransferTraceRecorder {
             null,
             fromState != null ? fromState.name() : null,
             toState != null ? toState.name() : null,
-            at));
+            at,
+            virtualAt));
   }
 
   @Transactional(propagation = Propagation.REQUIRED)
   public void recordFaultInjected(
       String transferId, String stage, String target, String faultId, Instant at) {
+    recordFaultInjected(transferId, stage, target, faultId, at, null);
+  }
+
+  @Transactional(propagation = Propagation.REQUIRED)
+  public void recordFaultInjected(
+      String transferId,
+      String stage,
+      String target,
+      String faultId,
+      Instant at,
+      Instant virtualAt) {
     repository.save(
         TransferTraceEventEntity.of(
             transferId,
@@ -73,7 +101,8 @@ public class TransferTraceRecorder {
             faultId,
             null,
             null,
-            at));
+            at,
+            virtualAt));
   }
 
   @Transactional(propagation = Propagation.REQUIRED)
@@ -85,6 +114,19 @@ public class TransferTraceRecorder {
       Object response,
       Long durationMs,
       Instant at) {
+    recordOutboundCall(transferId, stage, target, request, response, durationMs, at, null);
+  }
+
+  @Transactional(propagation = Propagation.REQUIRED)
+  public void recordOutboundCall(
+      String transferId,
+      String stage,
+      String target,
+      Object request,
+      Object response,
+      Long durationMs,
+      Instant at,
+      Instant virtualAt) {
     String requestJson = toJson(request);
     String responseJson = toJson(response);
     repository.save(
@@ -99,7 +141,36 @@ public class TransferTraceRecorder {
             null,
             null,
             null,
-            at));
+            at,
+            virtualAt));
+  }
+
+  @Transactional(propagation = Propagation.REQUIRED)
+  public void recordTimeAdvanced(
+      String transferId,
+      String stage,
+      String target,
+      Object request,
+      Object response,
+      Long durationMs,
+      Instant at,
+      Instant virtualAt) {
+    String requestJson = toJson(request);
+    String responseJson = toJson(response);
+    repository.save(
+        TransferTraceEventEntity.of(
+            transferId,
+            "TIME_ADVANCED",
+            stage,
+            target,
+            requestJson,
+            responseJson,
+            durationMs,
+            null,
+            null,
+            null,
+            at,
+            virtualAt));
   }
 
   @Transactional(readOnly = true)
@@ -115,6 +186,7 @@ public class TransferTraceRecorder {
     Object resObj = fromJson(entity.getResponsePayload());
     return new TraceEventDto(
         entity.getCreatedAt(),
+        entity.getVirtualAt(),
         entity.getKind(),
         entity.getStage(),
         entity.getTarget(),
