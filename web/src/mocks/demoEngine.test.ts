@@ -212,4 +212,82 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
       }),
     ).toThrow(DemoApiError);
   });
+
+  it("canonical CREDIT matches RESOLVE_CREDIT when times > 1 while concrete CREDIT_DESTINATION stays exact", () => {
+    demoEngine.addFault({
+      target: "bank-b",
+      type: "TIMEOUT",
+      stage: "CREDIT",
+      times: 2,
+      probability: 1.0,
+    });
+
+    const tx = demoEngine.createTransfer("sandbox", "key-alias-credit", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "20.00", currency: "USD" },
+      reference: "ALIAS-CREDIT",
+    });
+    expect(tx.state).toBe("UNKNOWN");
+
+    // Second invocation hits RESOLVE_CREDIT alias of canonical CREDIT, so it stays UNKNOWN
+    const stillUnknown = demoEngine.resolveTransfer(tx.transactionId);
+    expect(stillUnknown.state).toBe("UNKNOWN");
+    expect(demoEngine.listFaults()).toHaveLength(0);
+
+    // Concrete stage CREDIT_DESTINATION (times=2) only intercepts CREDIT_DESTINATION, not RESOLVE_CREDIT
+    resetDemoEngine();
+    demoEngine.addFault({
+      target: "bank-b",
+      type: "TIMEOUT",
+      stage: "CREDIT_DESTINATION",
+      times: 2,
+      probability: 1.0,
+    });
+    const tx2 = demoEngine.createTransfer("sandbox", "key-exact-dest", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "20.00", currency: "USD" },
+      reference: "EXACT-DEST",
+    });
+    expect(tx2.state).toBe("UNKNOWN");
+    const recovered = demoEngine.resolveTransfer(tx2.transactionId);
+    expect(recovered.state).toBe("COMPLETED");
+    expect(demoEngine.listFaults()).toHaveLength(1);
+  });
+
+  it("canonical REVERSAL matches RESOLVE_REVERSAL during debit timeout resolution", () => {
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "DEBIT_SOURCE",
+      times: 1,
+      probability: 1.0,
+    });
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "REVERSAL",
+      times: 1,
+      probability: 1.0,
+    });
+
+    const tx = demoEngine.createTransfer("sandbox", "key-alias-reversal", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "30.00", currency: "USD" },
+      reference: "ALIAS-REVERSAL",
+    });
+    expect(tx.state).toBe("UNKNOWN");
+    expect(tx.currentStage).toBe("DEBIT_LEG");
+
+    // First resolve hits canonical REVERSAL -> RESOLVE_REVERSAL alias and remains UNKNOWN
+    const stillUnknown = demoEngine.resolveTransfer(tx.transactionId);
+    expect(stillUnknown.state).toBe("UNKNOWN");
+    expect(demoEngine.listFaults()).toHaveLength(0);
+
+    // Second resolve completes cleanly
+    const rejected = demoEngine.resolveTransfer(tx.transactionId);
+    expect(rejected.state).toBe("REJECTED");
+  });
 });

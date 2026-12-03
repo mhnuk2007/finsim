@@ -22,7 +22,22 @@ const SUPPORTED_FAULT_STAGES = new Set<string>([
   "RESOLVE_REVERSAL",
 ]);
 
-type DemoExecutionStage = "DEBIT" | "CREDIT" | "RESOLVE_CREDIT" | "REVERSAL" | "RESOLVE_REVERSAL";
+const STAGE_ALIASES: Record<string, "DEBIT" | "CREDIT" | "REVERSAL"> = {
+  DEBIT: "DEBIT",
+  DEBIT_SOURCE: "DEBIT",
+  CREDIT: "CREDIT",
+  CREDIT_DESTINATION: "CREDIT",
+  RESOLVE_CREDIT: "CREDIT",
+  REVERSAL: "REVERSAL",
+  RESOLVE_REVERSAL: "REVERSAL",
+};
+
+type DemoExecutionStage =
+  | "DEBIT_SOURCE"
+  | "CREDIT_DESTINATION"
+  | "RESOLVE_CREDIT"
+  | "REVERSAL"
+  | "RESOLVE_REVERSAL";
 const DEMO_VIRTUAL_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 
 export class DemoApiError extends Error {
@@ -140,19 +155,26 @@ function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT"): void {
 
 function stageMatches(
   ruleStage: FaultStage | string | null | undefined,
-  executionStage: DemoExecutionStage,
+  callStage: DemoExecutionStage,
 ): boolean {
   if (!ruleStage || !ruleStage.trim()) {
     return true;
   }
-  const normalized = ruleStage.trim().toUpperCase();
-  if (normalized === "DEBIT" || normalized === "DEBIT_SOURCE") {
-    return executionStage === "DEBIT";
+  const normalizedRule = ruleStage.trim().toUpperCase();
+  const normalizedCall = callStage.trim().toUpperCase();
+  if (normalizedRule === normalizedCall) {
+    return true;
   }
-  if (normalized === "CREDIT" || normalized === "CREDIT_DESTINATION") {
-    return executionStage === "CREDIT";
+  // Canonical aliases mirror FaultEvaluator.STAGE_ALIASES so DEBIT/CREDIT/REVERSAL match
+  // both primary leg stages and their resolution sub-stages, while concrete stages stay exact.
+  if (
+    normalizedRule === "DEBIT" ||
+    normalizedRule === "CREDIT" ||
+    normalizedRule === "REVERSAL"
+  ) {
+    return STAGE_ALIASES[normalizedCall] === normalizedRule;
   }
-  return normalized === executionStage;
+  return false;
 }
 
 function consumeMatchingFault(
@@ -365,7 +387,7 @@ export const demoEngine = {
     events.push({ ...step(2), kind: "STAGE", stage: "DEBIT_LEG" });
 
     // Evaluate DEBIT fault on source
-    const debitFault = consumeMatchingFault(req.from.institutionId, "DEBIT");
+    const debitFault = consumeMatchingFault(req.from.institutionId, "DEBIT_SOURCE");
     const debitReqPayload = {
       transactionId: txId,
       leg: "DEBIT",
@@ -522,7 +544,7 @@ export const demoEngine = {
 
     // CREDIT leg
     events.push({ ...step(3), kind: "STAGE", stage: "CREDIT_LEG" });
-    const creditFault = consumeMatchingFault(req.to.institutionId, "CREDIT");
+    const creditFault = consumeMatchingFault(req.to.institutionId, "CREDIT_DESTINATION");
     const creditReqPayload = {
       transactionId: txId,
       leg: "CREDIT",
