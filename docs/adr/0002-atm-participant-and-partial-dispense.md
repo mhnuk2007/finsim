@@ -116,7 +116,7 @@ To satisfy `transfer_trace_events.transfer_id REFERENCES transfers(id) ON DELETE
 ### 6. Fault simulation, Compose stacks, and SSRF allowlists
 
 - Seed deterministic ATM fault injection rules via `finsim-sim` covering all 9 required failure scenarios: full dispense, mechanical jam partial dispense, pre-dispense failure, power loss after partial dispense, timeout after full dispense, lost ack after dispense, duplicate dispense confirmation, delayed notification, and cassette depletion.
-- Package the sample ATM participant (`atm-01`, port `9005`) as an independent Docker container in **both** root `docker-compose.yml` and `deploy/docker-compose.yml`.
+- Package the sample ATM participant (`atm-01`, port `9005`) as an independent Docker container in root `docker-compose.yml` (under an optional profile or default Compose stack, as `deploy/docker-compose.yml` was consolidated in [#247](https://github.com/mhnuk2007/finsim/pull/247)).
 - Include the ATM service hostname (`atm-01`) in `finsim.registry.internal-hosts` / `FINSIM_REGISTRY_INTERNAL_HOSTS` (`application-docker.yml`, `docker-compose.prod.yml`, `.env.example`) so `BaseUrlValidator` and `ParticipantClient` permit internal Docker bridge routing when `allow-private-addresses=false`.
 
 ## Alternatives considered
@@ -135,7 +135,7 @@ To satisfy `transfer_trace_events.transfer_id REFERENCES transfers(id) ON DELETE
 
 - **Easier:** Existing 4-endpoint `/finsim/v1/*` banks participate as ATM issuing banks with zero changes; traces, `/resolve`, SSRF checks, and Cockpit trace waterfalls work out-of-the-box.
 - **Harder:** Introduces a `V8+` Flyway migration touching `registry_institutions` and `registry_institution_capabilities` plus `atm_withdrawals`, two new `PendingAction` enum values, dedicated ATM `ReasonCode` constants, and a new `CASH_DISPENSE` contract surface under `/finsim/v1/atm/*`.
-- **Migration & governance:** Implementation updates `contract/finsim-v1.openapi.yaml` (consolidating inline `$ref`s), `InstitutionType`, `Capability`, `PendingAction`, `ReasonCode`, `POST /api/v1/networks/{networkId}/atm/withdrawals`, `finsim-sim`, `finsim-api`, `samples/`, and both Compose files after this ADR's 7-day comment period.
+- **Migration & governance:** Implementation updates `contract/finsim-v1.openapi.yaml` (consolidating inline `$ref`s), `InstitutionType`, `Capability`, `PendingAction`, `ReasonCode`, `POST /api/v1/networks/{networkId}/atm/withdrawals`, `finsim-sim`, `finsim-api`, `samples/`, and root `docker-compose.yml` (`deploy/docker-compose.yml` consolidated in [#247](https://github.com/mhnuk2007/finsim/pull/247)).
 - **Locked rules touched:** Enforces Locked Rule #1 (adapter-only isolation, separate cassette state), #2 (capability routing via `CASH_DISPENSE`), #3 (deterministic compensation keys), and #4 (`UNKNOWN` reconciliation before resolution).
 
 ## Verification

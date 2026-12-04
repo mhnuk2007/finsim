@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 const AVAILABLE_M1 = [
   "Versioned finsim/v1 HTTP/JSON participant contract (contract/finsim-v1.openapi.yaml)",
-  "Four sample banks: Java 21 (Spring Boot), Python (FastAPI), Node.js/TypeScript (Express), and Go (net/http)",
+  "Four sample banks: Java 21 (Spring Boot), Python (FastAPI), Node.js/TypeScript (Fastify), and Go (net/http)",
   "Transfer orchestration, idempotency, and UNKNOWN reconciliation (ADR 0001)",
   "Deterministic fault injection (DELAY, TIMEOUT, DUPLICATE_DELIVERY, RESPONSE_LOST_AFTER_PROCESSING) with seeded PRNG",
   "Declarative Scenario DSL (finsim/scenario/v1) and --verify-replay",
@@ -26,7 +26,7 @@ const IN_REVIEW_M2 = [
     label: "ATM participant and partial-dispense simulation",
     href: `${REPO_ISSUES}/33`,
     refText: "#33",
-    extra: { label: "ADR 0002 in PR #178", href: `${REPO_PULLS}/178` },
+    extra: { label: "ADR 0002 accepted (#178)", href: `${REPO_BLOB}/docs/adr/0002-atm-participant-and-partial-dispense.md` },
   },
   {
     label: "Virtual clock HTTP API and control guard (core DiscreteVirtualClock shipped in #185)",

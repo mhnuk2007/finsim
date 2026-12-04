@@ -137,7 +137,7 @@ const SAMPLE_BANKS: Record<
   node: {
     label: "Node.js",
     path: "samples/bank-node/",
-    framework: "Node.js 20+, TypeScript, Express",
+    framework: "Node.js 20+, TypeScript, Fastify",
     wiring: "Standalone participant server",
     cmd: "finsim verify --url http://localhost:9012",
   },

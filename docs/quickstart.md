@@ -81,7 +81,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-On startup, Flyway automatically runs database migrations (`V1__baseline.sql`, `V2__registry.sql`, `V3__widen_transfer_amount_scale.sql`, `V4__add_fault_rule_seed.sql`, `V5__add_transfer_trace_events.sql`, `V6__add_fault_rule_stage_and_behavior.sql`), creates the `sandbox` network (USD), and seeds member institutions `bank-a` and `bank-b`.
+On startup, Flyway automatically runs database migrations (`V1__baseline.sql`, `V2__registry.sql`, `V3__widen_transfer_amount_scale.sql`, `V4__add_fault_rule_seed.sql`, `V5__add_transfer_trace_events.sql`, `V6__add_fault_rule_stage_and_behavior.sql`, `V7__add_trace_virtual_at.sql`), creates the `sandbox` network (USD), and seeds member institutions `bank-a` and `bank-b`.
 
 ---
 
