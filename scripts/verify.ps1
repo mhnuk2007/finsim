@@ -47,21 +47,24 @@ if (-not $signedOff) {
 Write-Host "DCO sign-off present."
 
 Write-Host "== [4/4] Web Cockpit checks (web/) =="
-$npmCmd = Get-Command npm -ErrorAction SilentlyContinue
+$npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if (-not $npmCmd) {
+    $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
+}
 if (-not $npmCmd) {
     Write-Host "Skipping web/ checks: npm is not installed (install Node.js 22+ to run Cockpit checks locally)." -ForegroundColor Yellow
 } elseif (Test-Path (Join-Path $RepoRoot "web\package.json")) {
     Push-Location (Join-Path $RepoRoot "web")
     try {
         if (-not (Test-Path "node_modules")) {
-            & npm ci
+            & $npmCmd.Source ci
             if ($LASTEXITCODE -ne 0) { exit 1 }
         }
-        & npm run typecheck
+        & $npmCmd.Source run typecheck
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        & npm run test
+        & $npmCmd.Source run test
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        & npm run build
+        & $npmCmd.Source run build
         if ($LASTEXITCODE -ne 0) { exit 1 }
     } finally {
         Pop-Location
