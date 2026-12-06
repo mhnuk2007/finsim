@@ -44,6 +44,8 @@ FinSim never reads or writes your database. It only knows what your institution 
 | `GET /api/v1/networks/{networkId}` | Inspect a network and its member institutions |
 | `GET /api/v1/networks/{networkId}/directory` | Dynamic participant directory discovery (active members, base URLs, declared capabilities) |
 | `POST /api/v1/networks/{networkId}/members` | Join an institution to a network |
+| `GET /api/v1/clock` | Inspect virtual clock state (`virtualNow`, `baseline`, `pendingEvents`, `controlEnabled`) |
+| `POST /api/v1/clock/advance` | Deterministically advance virtual business time (`advanceBy` XOR `advanceTo`; `403 SIMULATION_CONTROL_DISABLED` when disabled in `prod`) |
 
 ## Rules that always apply
 
@@ -52,7 +54,7 @@ FinSim never reads or writes your database. It only knows what your institution 
 3. **Money is a decimal string plus a currency** (`"100.00"`, `"USD"`), never a floating-point number.
 4. **Participants report only what they know.** A leg status is `ACCEPTED`, `COMPLETED`, or `REJECTED`. A participant never reports `UNKNOWN`.
 5. **`UNKNOWN` belongs to FinSim.** When a call to a participant times out, FinSim marks the transfer `UNKNOWN` (never `REJECTED`). It then blocks retries (`409 RECONCILIATION_REQUIRED`) until `resolve` has asked each institution what actually happened.
-6. **Rejection reason codes vs. API error codes.** A transfer rejected during orchestration is not an HTTP error: it is returned as a `Transfer` with `state: REJECTED` and a domain `reasonCode` (using ISO 20022 reason codes like `AC04`, `AM04`, `DUPL`, or FinSim platform codes like `FINSIM_TIMEOUT`), with `emittedBy` specifying `FINSIM`, `SOURCE`, or `DESTINATION`. Conversely, HTTP 4xx/5xx responses return the `Error` schema with machine-readable API error codes (`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `IDEMPOTENCY_CONFLICT`, `RECONCILIATION_REQUIRED`, `TRANSFER_NOT_RESOLVABLE`, `NOT_FOUND`, `NETWORK_NOT_FOUND`, `NETWORK_ALREADY_EXISTS`, `INVALID_INSTITUTION`, `INSTITUTION_NOT_FOUND`, `INSTITUTION_ALREADY_EXISTS`, `NOT_A_MEMBER`, `INSTITUTION_SUSPENDED`, `CAPABILITY_NOT_SUPPORTED`). `CAPABILITY_NOT_SUPPORTED` is also a transfer `reasonCode`: as an HTTP error it comes from the registry (422); as a `reasonCode` it is a rejection, not an HTTP error.
+6. **Rejection reason codes vs. API error codes.** A transfer rejected during orchestration is not an HTTP error: it is returned as a `Transfer` with `state: REJECTED` and a domain `reasonCode` (using ISO 20022 reason codes like `AC04`, `AM04`, `DUPL`, or FinSim platform codes like `FINSIM_TIMEOUT`), with `emittedBy` specifying `FINSIM`, `SOURCE`, or `DESTINATION`. Conversely, HTTP 4xx/5xx responses return the `Error` schema with machine-readable API error codes (`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `IDEMPOTENCY_CONFLICT`, `RECONCILIATION_REQUIRED`, `TRANSFER_NOT_RESOLVABLE`, `NOT_FOUND`, `NETWORK_NOT_FOUND`, `NETWORK_ALREADY_EXISTS`, `INVALID_INSTITUTION`, `INSTITUTION_NOT_FOUND`, `INSTITUTION_ALREADY_EXISTS`, `NOT_A_MEMBER`, `INSTITUTION_SUSPENDED`, `CAPABILITY_NOT_SUPPORTED`, `SIMULATION_CONTROL_DISABLED`). `CAPABILITY_NOT_SUPPORTED` is also a transfer `reasonCode`: as an HTTP error it comes from the registry (422); as a `reasonCode` it is a rejection, not an HTTP error.
 7. **Everything is `SYNTHETIC`.** Requests and responses carry `"provenance": "SYNTHETIC"`.
 
 ## Transfer states

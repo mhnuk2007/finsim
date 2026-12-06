@@ -33,7 +33,7 @@ Internet ─────────► │  [ Ports 80 & 443: Caddy Reverse Pro
 - **Automated TLS:** Caddy terminates TLS and negotiates certificates automatically via Let's Encrypt / ZeroSSL with zero manual renewal needed (`ACME_EMAIL` in `.env` sets the global Caddy `email` directive automatically).
 
 > [!WARNING]
-> **Public exposure boundary:** Per [SECURITY.md](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have no authentication. While `allow-private-addresses: false` blocks SSRF into private networks and cloud metadata, any visitor who can reach Caddy's `/api/*` routes on a public IP can register public institutions, inject faults, or execute synthetic transfers on the shared sandbox. Until [#177](https://github.com/mhnuk2007/finsim/issues/177) lands the `prod` mutating-endpoint guard, restrict public demos to isolated sandboxes or firewall/IP-allowlist port 80/443 to trusted operators.
+> **Public exposure boundary:** Per [SECURITY.md](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have no authentication. While `allow-private-addresses: false` blocks SSRF into private networks and cloud metadata and `FINSIM_SIMULATION_CONTROL_ENABLED=false` ([#173](https://github.com/mhnuk2007/finsim/issues/173)/[#256](https://github.com/mhnuk2007/finsim/pull/256)) disables virtual-clock/simulation-control mutations by default in `prod`, any visitor who can reach Caddy's `/api/*` routes on a public IP can still register public institutions, inject faults, or execute synthetic transfers on the shared sandbox. Until [#177](https://github.com/mhnuk2007/finsim/issues/177) lands the `prod` mutating-endpoint guard, restrict public demos to isolated sandboxes or firewall/IP-allowlist port 80/443 to trusted operators.
 
 ---
 

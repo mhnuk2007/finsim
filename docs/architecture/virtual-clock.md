@@ -104,8 +104,8 @@ network requests and exits with usage error (`ExitCode.USAGE`) if a scenario con
   the Web Simulation Cockpit `TraceWaterfall` displays Wall (`W`) and Virtual (`V`) timestamps
   alongside `TIME_ADVANCED` timeline rows (closed [#209](https://github.com/mhnuk2007/finsim/issues/209)
   in [#241](https://github.com/mhnuk2007/finsim/pull/241); [ADR 0003](../adr/0003-virtual-clock-api-and-control-guard.md)
-  accepted in [#186](https://github.com/mhnuk2007/finsim/pull/186), unblocking HTTP `VirtualClock`
-  wiring in [#173](https://github.com/mhnuk2007/finsim/issues/173)).
+  accepted in [#186](https://github.com/mhnuk2007/finsim/pull/186) and implemented in
+  [#173](https://github.com/mhnuk2007/finsim/issues/173) / [#256](https://github.com/mhnuk2007/finsim/pull/256)).
 
 ## 5. Snapshot, Restore, Reset & Spring Wiring Hooks
 
@@ -118,6 +118,8 @@ To support future deterministic fault-injection checkpoints and interactive simu
 - `VirtualClockSnapshot snapshot()`, `restore(VirtualClockSnapshot)`, `reset(Instant)`, and
   `pendingEventCount()` capture and restore current time, baseline, monotonic sequence counter, and
   pending scheduled events.
+- `VirtualClockFixtures` exports `DEFAULT_BASELINE`, `createDeterministic()`, `createAt(String)`,
+  and `EventExecutionLog` for reuse across modules.
 
 ---
 
@@ -131,5 +133,3 @@ To support future deterministic fault-injection checkpoints and interactive simu
 | `POST /api/v1/clock/advance` | Lock-serialized advance requiring strict `advanceBy` XOR `advanceTo` (`400 INVALID_REQUEST` on missing/both/non-positive/backward inputs); gated by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` when disabled) |
 
 - **Shared Control Guard (`finsim.simulation.control-enabled` / `FINSIM_SIMULATION_CONTROL_ENABLED`):** defaults to `true` in `application.yml` and `false` in `application-prod.yml`, protecting both `/api/v1/clock/advance` and reusable mutating simulation-control routes (`#32`) on hosted public deployments.
-- `VirtualClockFixtures` exports `DEFAULT_BASELINE`, `createDeterministic()`, `createAt(String)`,
-  and `EventExecutionLog` for reuse across modules.

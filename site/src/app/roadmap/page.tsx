@@ -35,6 +35,12 @@ const AVAILABLE_M2 = [
     extra: { label: "Virtual Clock architecture", href: `${REPO_BLOB}/docs/architecture/virtual-clock.md` },
   },
   {
+    label: "Virtual clock HTTP API (/api/v1/clock) and shared prod SimulationControlGuard",
+    href: `${REPO_PULLS}/256`,
+    refText: "#173 / #256",
+    extra: { label: "ADR 0003 (#186)", href: `${REPO_BLOB}/docs/adr/0003-virtual-clock-api-and-control-guard.md` },
+  },
+  {
     label: "Custom network creation API (POST /api/v1/networks) and CLI (finsim networks create)",
     href: `${REPO_PULLS}/252`,
     refText: "#205 / #252",
@@ -44,16 +50,15 @@ const AVAILABLE_M2 = [
 
 const IN_REVIEW_M2 = [
   {
-    label: "Virtual clock HTTP API and control guard (unblocked for implementation)",
-    href: `${REPO_ISSUES}/173`,
-    refText: "#173",
-    extra: { label: "ADR 0003 accepted (#186)", href: `${REPO_BLOB}/docs/adr/0003-virtual-clock-api-and-control-guard.md` },
+    label: "Simulation state snapshot, reset, and fixture restore engine",
+    href: `${REPO_ISSUES}/32`,
+    refText: "#32",
+    extra: { label: "ADR 0005 in PR #255", href: `${REPO_PULLS}/255` },
   },
 ];
 
 const PLANNED_M2 = [
   { label: "Immutable double-entry ledger & /api/v1/ledger/* APIs", href: `${REPO_ISSUES}/28`, refText: "#28 / #172" },
-  { label: "Simulation state snapshot and reset engine", href: `${REPO_ISSUES}/32`, refText: "#32" },
   { label: "Paginated transfer history (GET /api/v1/transfers)", href: `${REPO_ISSUES}/170`, refText: "#170" },
   { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
