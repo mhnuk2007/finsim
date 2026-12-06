@@ -1,9 +1,11 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -14,12 +16,20 @@ import java.util.Objects;
  * 0002).
  */
 @Entity
-@Table(name = "atm_withdrawals")
+@Table(
+    name = "atm_withdrawals",
+    uniqueConstraints =
+        @UniqueConstraint(
+            name = "uk_atm_withdrawals_run_adj_key",
+            columnNames = {"simulation_run_id", "adjustment_idempotency_key"}))
 public class AtmWithdrawalEntity {
 
   @Id
   @Column(name = "transfer_id", length = 64)
   private String transferId;
+
+  @Column(name = "simulation_run_id", nullable = false, length = 64)
+  private String simulationRunId = LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;
 
   @Column(name = "terminal_id", nullable = false, length = 64)
   private String terminalId;
@@ -122,6 +132,10 @@ public class AtmWithdrawalEntity {
 
   public String getTransferId() {
     return transferId;
+  }
+
+  public String getSimulationRunId() {
+    return simulationRunId;
   }
 
   public String getTerminalId() {

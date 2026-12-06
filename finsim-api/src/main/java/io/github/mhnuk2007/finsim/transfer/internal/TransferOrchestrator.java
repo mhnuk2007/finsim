@@ -2,13 +2,20 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Emitter;
+import io.github.mhnuk2007.finsim.core.JournalEntryType;
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
+import io.github.mhnuk2007.finsim.core.PostingDirection;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
 import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.JournalEntryView;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
+import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.Institution;
 import io.github.mhnuk2007.finsim.registry.Network;
@@ -24,6 +31,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPaylo
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -41,6 +49,7 @@ public class TransferOrchestrator {
   private final TransferPersistenceHelper persistenceHelper;
   private final TransferTraceRecorder traceRecorder;
   private final FaultService faultService;
+  private final LedgerService ledgerService;
   private final Clock clock;
 
   @Autowired
@@ -50,13 +59,25 @@ public class TransferOrchestrator {
       TransferPersistenceHelper persistenceHelper,
       TransferTraceRecorder traceRecorder,
       FaultService faultService,
+      LedgerService ledgerService,
       Clock clock) {
     this.registry = registry;
     this.participantClient = participantClient;
     this.persistenceHelper = persistenceHelper;
     this.traceRecorder = traceRecorder;
     this.faultService = faultService;
+    this.ledgerService = ledgerService;
     this.clock = clock;
+  }
+
+  public TransferOrchestrator(
+      Registry registry,
+      ParticipantClient participantClient,
+      TransferPersistenceHelper persistenceHelper,
+      TransferTraceRecorder traceRecorder,
+      FaultService faultService,
+      Clock clock) {
+    this(registry, participantClient, persistenceHelper, traceRecorder, faultService, null, clock);
   }
 
   public TransferOrchestrator(
@@ -254,7 +275,8 @@ public class TransferOrchestrator {
         return transfer;
       }
       case COMPLETED -> {
-        // Debit succeeded; proceed to CREDIT
+        // Defer ledger posting until credit outcome is known so happy-path transfers emit a single
+        // direct entry without using FINSIM_CLEARING.
       }
     }
 
@@ -284,6 +306,14 @@ public class TransferOrchestrator {
 
     switch (creditOutcome.status()) {
       case COMPLETED -> {
+        recordLedgerLeg(
+            transfer,
+            "settle",
+            JournalEntryType.STANDARD,
+            null,
+            from,
+            to,
+            "Transfer settled from " + fromInst.id() + " to " + toInst.id());
         transfer.complete("credit_destination", clock.instant());
         if (traceRecorder != null) {
           traceRecorder.recordStateChange(
@@ -295,6 +325,14 @@ public class TransferOrchestrator {
         }
       }
       case TIMED_OUT -> {
+        recordLedgerLeg(
+            transfer,
+            "debit",
+            JournalEntryType.STANDARD,
+            null,
+            from,
+            LedgerService.TRANSFER_CLEARING,
+            "Transfer debit committed at " + fromInst.id());
         // A timeout on credit moves the transfer to UNKNOWN (never REJECTED!)
         transfer.markUnknown(
             "credit_destination",
@@ -312,6 +350,14 @@ public class TransferOrchestrator {
         }
       }
       case REJECTED -> {
+        recordLedgerLeg(
+            transfer,
+            "debit",
+            JournalEntryType.STANDARD,
+            null,
+            from,
+            LedgerService.TRANSFER_CLEARING,
+            "Transfer debit committed at " + fromInst.id());
         // Destination definitively rejected credit after debit succeeded.
         // Move to UNKNOWN with REVERSE_DEBIT so compensating reversal can be safely executed.
         String destReason = normalizeRejectionReason(creditOutcome.reasonCode());
@@ -475,6 +521,14 @@ public class TransferOrchestrator {
     }
 
     // 2. Debit is COMPLETED. Query credit leg at destination institution
+    recordLedgerLeg(
+        transfer,
+        "debit",
+        JournalEntryType.STANDARD,
+        null,
+        transfer.getFrom(),
+        LedgerService.TRANSFER_CLEARING,
+        "Transfer debit confirmed at " + fromInst.id());
     if (traceRecorder != null) {
       traceRecorder.recordStage(transfer.getId(), "query_credit", clock.instant());
     }
@@ -516,6 +570,14 @@ public class TransferOrchestrator {
 
     // Row 3: Destination credit is COMPLETED -> Both legs applied -> COMPLETED
     if (creditLegOpt.isPresent() && "COMPLETED".equalsIgnoreCase(creditLegOpt.get().status())) {
+      recordLedgerLeg(
+          transfer,
+          "credit",
+          JournalEntryType.STANDARD,
+          null,
+          LedgerService.TRANSFER_CLEARING,
+          transfer.getTo(),
+          "Transfer credit confirmed at " + toInst.id());
       transfer.complete("resolve", clock.instant());
       if (traceRecorder != null) {
         traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
@@ -572,6 +634,14 @@ public class TransferOrchestrator {
 
       switch (creditOutcome.status()) {
         case COMPLETED -> {
+          recordLedgerLeg(
+              transfer,
+              "credit",
+              JournalEntryType.STANDARD,
+              null,
+              LedgerService.TRANSFER_CLEARING,
+              transfer.getTo(),
+              "Transfer credit resolved at " + toInst.id());
           transfer.complete("resolve_credit", clock.instant());
           if (traceRecorder != null) {
             traceRecorder.recordStateChange(
@@ -663,6 +733,7 @@ public class TransferOrchestrator {
     if (revLegOpt.isPresent()) {
       ParticipantClient.LegResponsePayload revLeg = revLegOpt.get();
       if ("COMPLETED".equalsIgnoreCase(revLeg.status())) {
+        recordLedgerReversal(transfer, fromInst);
         transfer.reject(
             "resolve_reversal",
             destReason,
@@ -736,6 +807,7 @@ public class TransferOrchestrator {
     switch (revOutcome.status()) {
       case COMPLETED -> {
         // Reversal succeeded: terminal REJECTED state with destination's reason code
+        recordLedgerReversal(transfer, fromInst);
         transfer.reject(
             "resolve_reversal",
             destReason,
@@ -917,5 +989,54 @@ public class TransferOrchestrator {
 
   public void persistTransfer(Transfer transfer) {
     persistenceHelper.persistTransfer(transfer);
+  }
+
+  private void recordLedgerReversal(Transfer transfer, Institution fromInst) {
+    if (ledgerService == null) {
+      return;
+    }
+    String debitKey = transfer.getId() + ":debit";
+    String debitEntryId =
+        ledgerService
+            .listEntriesForTransaction(LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, transfer.getId())
+            .stream()
+            .filter(e -> debitKey.equals(e.idempotencyKey()))
+            .map(JournalEntryView::id)
+            .findFirst()
+            .orElse(null);
+    recordLedgerLeg(
+        transfer,
+        "reversal",
+        JournalEntryType.REVERSAL,
+        debitEntryId,
+        LedgerService.TRANSFER_CLEARING,
+        transfer.getFrom(),
+        "Transfer debit reversal committed at " + fromInst.id());
+  }
+
+  private void recordLedgerLeg(
+      Transfer transfer,
+      String suffix,
+      JournalEntryType entryType,
+      String reversesEntryId,
+      AccountRef debitAccount,
+      AccountRef creditAccount,
+      String description) {
+    if (ledgerService == null) {
+      return;
+    }
+    ledgerService.postEntry(
+        new PostJournalCommand(
+            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID,
+            transfer.getId(),
+            transfer.getId() + ":" + suffix,
+            entryType,
+            reversesEntryId,
+            null,
+            null,
+            description,
+            List.of(
+                new PostingLine(debitAccount, PostingDirection.DEBIT, transfer.getMoney()),
+                new PostingLine(creditAccount, PostingDirection.CREDIT, transfer.getMoney()))));
   }
 }

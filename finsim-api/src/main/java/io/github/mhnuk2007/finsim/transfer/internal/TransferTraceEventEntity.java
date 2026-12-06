@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -15,6 +16,9 @@ public class TransferTraceEventEntity {
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
+
+  @Column(name = "simulation_run_id", nullable = false, length = 64)
+  private String simulationRunId = LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;
 
   @Column(name = "transfer_id", nullable = false)
   private String transferId;
@@ -112,6 +116,10 @@ public class TransferTraceEventEntity {
 
   public Long getId() {
     return id;
+  }
+
+  public String getSimulationRunId() {
+    return simulationRunId;
   }
 
   public String getTransferId() {

@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.transfer;
 
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.CreateTransferRequest;
@@ -91,8 +92,10 @@ public class TransferService {
     validateIdempotencyKey(idempotencyKey);
     validateRequest(networkId, request);
 
-    // 1. Check if an execution with this idempotency key already exists
-    Optional<TransferEntity> existingOpt = transferRepository.findByIdempotencyKey(idempotencyKey);
+    // 1. Check if an execution with this idempotency key already exists in the active run
+    Optional<TransferEntity> existingOpt =
+        transferRepository.findBySimulationRunIdAndIdempotencyKey(
+            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey);
     if (existingOpt.isPresent()) {
       return handleExisting(existingOpt.get(), networkId, request);
     }
@@ -106,7 +109,8 @@ public class TransferService {
     } catch (org.springframework.dao.DataIntegrityViolationException ex) {
       // In case of concurrent request with the same idempotency key
       return transferRepository
-          .findByIdempotencyKey(idempotencyKey)
+          .findBySimulationRunIdAndIdempotencyKey(
+              LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey)
           .map(existing -> handleExisting(existing, networkId, request))
           .orElseThrow(() -> ex);
     }

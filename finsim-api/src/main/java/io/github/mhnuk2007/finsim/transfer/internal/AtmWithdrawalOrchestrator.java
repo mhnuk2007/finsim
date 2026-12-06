@@ -4,13 +4,19 @@ import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.Emitter;
+import io.github.mhnuk2007.finsim.core.JournalEntryType;
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
+import io.github.mhnuk2007.finsim.core.PostingDirection;
 import io.github.mhnuk2007.finsim.core.ReasonCode;
 import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
+import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.Institution;
 import io.github.mhnuk2007.finsim.registry.InstitutionType;
@@ -34,6 +40,7 @@ import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCal
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -57,6 +64,7 @@ public class AtmWithdrawalOrchestrator {
   private final AtmWithdrawalRepository withdrawalRepository;
   private final TransferTraceRecorder traceRecorder;
   private final FaultService faultService;
+  private final LedgerService ledgerService;
   private final Clock clock;
 
   @Autowired
@@ -67,6 +75,7 @@ public class AtmWithdrawalOrchestrator {
       AtmWithdrawalRepository withdrawalRepository,
       TransferTraceRecorder traceRecorder,
       FaultService faultService,
+      LedgerService ledgerService,
       Clock clock) {
     this.registry = registry;
     this.participantClient = participantClient;
@@ -74,7 +83,27 @@ public class AtmWithdrawalOrchestrator {
     this.withdrawalRepository = withdrawalRepository;
     this.traceRecorder = traceRecorder;
     this.faultService = faultService;
+    this.ledgerService = ledgerService;
     this.clock = clock;
+  }
+
+  public AtmWithdrawalOrchestrator(
+      Registry registry,
+      ParticipantClient participantClient,
+      TransferPersistenceHelper persistenceHelper,
+      AtmWithdrawalRepository withdrawalRepository,
+      TransferTraceRecorder traceRecorder,
+      FaultService faultService,
+      Clock clock) {
+    this(
+        registry,
+        participantClient,
+        persistenceHelper,
+        withdrawalRepository,
+        traceRecorder,
+        faultService,
+        null,
+        clock);
   }
 
   public Transfer orchestrate(
@@ -236,6 +265,14 @@ public class AtmWithdrawalOrchestrator {
         return transfer;
       }
       case COMPLETED -> {
+        recordAtmLedgerLeg(
+            transfer,
+            "debit",
+            JournalEntryType.STANDARD,
+            from,
+            LedgerService.ATM_CLEARING,
+            money.amount(),
+            "ATM withdrawal debit committed at " + fromInst.id());
         if (traceRecorder != null) {
           traceRecorder.recordStage(transactionId, "DEBIT_COMMITTED", clock.instant());
         }
@@ -338,6 +375,14 @@ public class AtmWithdrawalOrchestrator {
     if ("COMPLETED".equalsIgnoreCase(debitOpt.get().status())) {
       // Debit actually completed at issuing bank -> query ATM status without ever resending
       // dispense!
+      recordAtmLedgerLeg(
+          transfer,
+          "debit",
+          JournalEntryType.STANDARD,
+          transfer.getFrom(),
+          LedgerService.ATM_CLEARING,
+          transfer.getMoney().amount(),
+          "ATM withdrawal debit confirmed at " + fromInst.id());
       if (traceRecorder != null) {
         traceRecorder.recordStage(transfer.getId(), "DEBIT_COMMITTED", clock.instant());
       }
@@ -653,6 +698,17 @@ public class AtmWithdrawalOrchestrator {
         clock.instant());
     withdrawalRepository.save(withdrawal);
 
+    if (validated.dispensedAmount().signum() > 0) {
+      recordAtmLedgerLeg(
+          transfer,
+          "dispense",
+          JournalEntryType.STANDARD,
+          LedgerService.ATM_CLEARING,
+          transfer.getTo(),
+          validated.dispensedAmount(),
+          "ATM physical cash dispense confirmed at " + withdrawal.getTerminalId());
+    }
+
     if (traceRecorder != null) {
       traceRecorder.recordStage(transfer.getId(), "DISPENSE_STATUS_CONFIRMED", clock.instant());
     }
@@ -795,6 +851,14 @@ public class AtmWithdrawalOrchestrator {
     TransferState prev = transfer.getState();
     switch (outcome.status()) {
       case COMPLETED -> {
+        recordAtmLedgerLeg(
+            transfer,
+            "adjustment",
+            JournalEntryType.ADJUSTMENT,
+            LedgerService.ATM_CLEARING,
+            transfer.getFrom(),
+            withdrawal.getUnfulfilledAmount(),
+            "ATM unfulfilled amount compensating credit");
         if (traceRecorder != null) {
           traceRecorder.recordStage(
               transfer.getId(), "COMPENSATING_CREDIT_POSTED", clock.instant());
@@ -1149,6 +1213,38 @@ public class AtmWithdrawalOrchestrator {
 
   private void persistTransfer(Transfer transfer) {
     persistenceHelper.persistTransfer(transfer);
+  }
+
+  private void recordAtmLedgerLeg(
+      Transfer transfer,
+      String suffix,
+      JournalEntryType entryType,
+      AccountRef debitAccount,
+      AccountRef creditAccount,
+      BigDecimal amount,
+      String description) {
+    if (ledgerService == null || amount == null || amount.signum() <= 0) {
+      return;
+    }
+    ledgerService.postEntry(
+        new PostJournalCommand(
+            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID,
+            transfer.getId(),
+            transfer.getId() + ":" + suffix,
+            entryType,
+            null,
+            null,
+            null,
+            description,
+            List.of(
+                new PostingLine(
+                    debitAccount,
+                    PostingDirection.DEBIT,
+                    new Money(amount, transfer.getMoney().currency())),
+                new PostingLine(
+                    creditAccount,
+                    PostingDirection.CREDIT,
+                    new Money(amount, transfer.getMoney().currency())))));
   }
 
   private static void sleepQuietly(long delayMs) {

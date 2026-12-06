@@ -40,6 +40,9 @@ class DatabaseMigrationTests {
               "transfer_stages",
               "transfer_trace_events",
               "atm_withdrawals",
+              "accounts",
+              "journal_entries",
+              "journal_postings",
               "fault_rules",
               "flyway_schema_history");
 

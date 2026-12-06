@@ -2,6 +2,7 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Emitter;
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
 import io.github.mhnuk2007.finsim.core.Provenance;
@@ -15,6 +16,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,17 +24,25 @@ import java.util.List;
 import java.util.Objects;
 
 @Entity
-@Table(name = "transfers")
+@Table(
+    name = "transfers",
+    uniqueConstraints =
+        @UniqueConstraint(
+            name = "uk_transfers_run_idempotency",
+            columnNames = {"simulation_run_id", "idempotency_key"}))
 public class TransferEntity {
 
   @Id
   @Column(name = "id", length = 64)
   private String id;
 
+  @Column(name = "simulation_run_id", nullable = false, length = 64)
+  private String simulationRunId = LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;
+
   @Column(name = "network_id", nullable = false, length = 64)
   private String networkId;
 
-  @Column(name = "idempotency_key", nullable = false, unique = true, length = 128)
+  @Column(name = "idempotency_key", nullable = false, length = 128)
   private String idempotencyKey;
 
   @Enumerated(EnumType.STRING)
@@ -189,6 +199,10 @@ public class TransferEntity {
 
   public String getId() {
     return id;
+  }
+
+  public String getSimulationRunId() {
+    return simulationRunId;
   }
 
   public String getNetworkId() {

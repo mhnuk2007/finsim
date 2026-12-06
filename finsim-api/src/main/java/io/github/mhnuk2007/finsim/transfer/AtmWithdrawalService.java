@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.transfer;
 
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
@@ -59,7 +60,9 @@ public class AtmWithdrawalService {
     validateIdempotencyKey(idempotencyKey);
     validateRequest(networkId, request);
 
-    Optional<TransferEntity> existingOpt = transferRepository.findByIdempotencyKey(idempotencyKey);
+    Optional<TransferEntity> existingOpt =
+        transferRepository.findBySimulationRunIdAndIdempotencyKey(
+            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey);
     if (existingOpt.isPresent()) {
       return handleExisting(existingOpt.get(), networkId, request);
     }
@@ -72,7 +75,8 @@ public class AtmWithdrawalService {
       return new TransferExecutionResult(transfer, false);
     } catch (org.springframework.dao.DataIntegrityViolationException ex) {
       return transferRepository
-          .findByIdempotencyKey(idempotencyKey)
+          .findBySimulationRunIdAndIdempotencyKey(
+              LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey)
           .map(existing -> handleExisting(existing, networkId, request))
           .orElseThrow(() -> ex);
     }
