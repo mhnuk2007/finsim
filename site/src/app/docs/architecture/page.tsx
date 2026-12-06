@@ -30,7 +30,7 @@ export default function ArchitectureDocsPage() {
                 <td className="py-3 pr-4 font-mono">finsim-core</td>
                 <td className="py-3">
                   Transfer aggregate root, state machine transitions, idempotency, ADR 0001
-                  resolution, and ISO 20022 reason codes.
+                  resolution, ISO 20022 reason codes, and double-entry ledger invariants.
                 </td>
               </tr>
               <tr>
@@ -50,8 +50,8 @@ export default function ArchitectureDocsPage() {
               <tr>
                 <td className="py-3 pr-4 font-mono">finsim-api</td>
                 <td className="py-3">
-                  Spring Boot HTTP controllers, PostgreSQL 17 + Flyway persistence, and execution
-                  trace queries.
+                  Spring Boot HTTP controllers, PostgreSQL 17 + Flyway persistence, double-entry
+                  ledger accounting, and execution trace queries.
                 </td>
               </tr>
               <tr>
@@ -80,7 +80,8 @@ export default function ArchitectureDocsPage() {
         <h2 className="type-heading">Persistence and local Compose</h2>
         <p className="mt-2 text-[var(--muted)]">
           PostgreSQL 17 stores transfers, append-only state history, registry records, fault rules,
-          trace events, and ATM withdrawal records via Flyway migrations. Running{" "}
+          trace events, ATM withdrawal records, and immutable double-entry ledger accounts, journal
+          entries, and postings via Flyway migrations. Running{" "}
           <code className="font-mono">docker compose up -d</code> boots PostgreSQL 17, the FinSim
           API, two Java sample banks (<code className="font-mono">bank-a</code> and{" "}
           <code className="font-mono">bank-b</code>), and the Java ATM participant (

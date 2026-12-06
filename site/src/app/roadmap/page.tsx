@@ -41,6 +41,12 @@ const AVAILABLE_M2 = [
     extra: { label: "ADR 0003 (#186)", href: `${REPO_BLOB}/docs/adr/0003-virtual-clock-api-and-control-guard.md` },
   },
   {
+    label: "Immutable double-entry ledger, V9 immutability rules, hold reservations, and run-scoped projections",
+    href: `${REPO_PULLS}/258`,
+    refText: "#28 / #258",
+    extra: { label: "Ledger architecture", href: `${REPO_BLOB}/docs/architecture/ledger.md` },
+  },
+  {
     label: "Custom network creation API (POST /api/v1/networks) and CLI (finsim networks create)",
     href: `${REPO_PULLS}/252`,
     refText: "#205 / #252",
@@ -58,11 +64,11 @@ const IN_REVIEW_M2 = [
 ];
 
 const PLANNED_M2 = [
-  { label: "Immutable double-entry ledger & /api/v1/ledger/* APIs", href: `${REPO_ISSUES}/28`, refText: "#28 / #172" },
+  { label: "Read-only Double-Entry Ledger HTTP APIs (/api/v1/ledger/*, unblocked by #258)", href: `${REPO_ISSUES}/172`, refText: "#172" },
   { label: "Paginated transfer history (GET /api/v1/transfers)", href: `${REPO_ISSUES}/170`, refText: "#170" },
   { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
-  { label: "Card authorization, capture, void, expiry, and refund model", href: `${REPO_ISSUES}/204`, refText: "#204" },
+  { label: "Card authorization, capture, void, expiry, and refund model (unblocked on ledger holds & clock by #258/#256)", href: `${REPO_ISSUES}/204`, refText: "#204" },
   { label: "Hosted production mutating-endpoint hardening", href: `${REPO_ISSUES}/177`, refText: "#177" },
 ];
 

@@ -1,6 +1,6 @@
 # Double-Entry Ledger Architecture
 
-FinSim implements an append-only, immutable double-entry ledger (`io.github.mhnuk2007.finsim.core.ledger` in `finsim-core`, persisted by `io.github.mhnuk2007.finsim.ledger` in `finsim-api`) satisfying **Roadmap Locked Rules 5, 6, 7, and 9** ([roadmap.md](../roadmap.md#7-locked-rules)) and coordinated with **ADR 0005** run-scoped lineage (`simulation_run_id`).
+FinSim implements an append-only, immutable double-entry ledger (`io.github.mhnuk2007.finsim.core` in `finsim-core`, persisted by `io.github.mhnuk2007.finsim.ledger` in `finsim-api`) satisfying **Roadmap Locked Rules 5, 6, 7, and 9** ([roadmap.md](../roadmap.md#7-locked-rules)) and coordinated with **ADR 0005** run-scoped lineage (`simulation_run_id`).
 
 ## 1. Core Accounting Model
 

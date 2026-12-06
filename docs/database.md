@@ -16,7 +16,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V6__add_fault_rule_stage_and_behavior.sql`: adds `stage` and `behavior` columns to `fault_rules` so stage-targeted rules and `RESPONSE_LOST_AFTER_PROCESSING` persist cleanly (closed #189 in #239).
   - `finsim-api/src/main/resources/db/migration/V7__add_trace_virtual_at.sql`: adds nullable `virtual_at` column (`TIMESTAMPTZ`) to `transfer_trace_events` for Two-Clocks trace persistence (closed #209 in #241).
   - `finsim-api/src/main/resources/db/migration/V8__add_atm_withdrawals_and_registry_expansion.sql`: expands registry `institution_type` (`ATM`) and `capability` (`CASH_DISPENSE`) constraints and creates `atm_withdrawals` table (#33 / ADR 0002).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V9__double_entry_ledger.sql`: adds `simulation_run_id` run-scoping across `transfers`, `transfer_trace_events`, and `atm_withdrawals`, and creates `accounts`, append-only `journal_entries` & `journal_postings`, immutability rules, and deferred per-currency balance trigger `chk_journal_postings_balanced` (closed #28 in #258; see [architecture/ledger.md](architecture/ledger.md)).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -29,7 +30,7 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
 
 ## 2. Table Definitions
 
-### Platform Foundation (`V1__baseline.sql`, `V3__widen_transfer_amount_scale.sql`, `V4__add_fault_rule_seed.sql`)
+### Platform Foundation (`V1__baseline.sql`, `V3`–`V9`)
 
 #### `transfers`
 The central aggregate root for payment transfers.
@@ -37,8 +38,9 @@ The central aggregate root for payment transfers.
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | `VARCHAR(64)` | `PRIMARY KEY` | Transfer transaction identifier (e.g. `tx-01...`) |
+| `simulation_run_id` | `VARCHAR(64)` | `NOT NULL DEFAULT 'default-run'` | Simulation run scope added in `V9` for replay/reset isolation |
 | `network_id` | `VARCHAR(64)` | `NOT NULL` | The network where this transfer executes (e.g. `sandbox`) |
-| `idempotency_key` | `VARCHAR(128)` | `NOT NULL UNIQUE` | Client-provided idempotency key for network API mutations |
+| `idempotency_key` | `VARCHAR(128)` | `NOT NULL` | Client-provided idempotency key (unique per `(simulation_run_id, idempotency_key)` since `V9`) |
 | `state` | `VARCHAR(32)` | `NOT NULL` | Aggregate state (`CREATED`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `REJECTED`, `UNKNOWN`) |
 | `current_stage` | `VARCHAR(64)` | Nullable | Current stage name (e.g. `DEBIT_SOURCE`, `CREDIT_DESTINATION`) |
 | `from_institution` | `VARCHAR(64)` | `NOT NULL` | Debited institution slug (`bank-a`) |
@@ -56,6 +58,8 @@ The central aggregate root for payment transfers.
 | `version` | `BIGINT` | `NOT NULL DEFAULT 0` | Optimistic locking version |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Record creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last updated timestamp |
+
+*Constraints & Indexes*: `uk_transfers_run_idempotency` on `(simulation_run_id, idempotency_key)`; `idx_transfers_run_created` on `(simulation_run_id, created_at DESC)`.
 
 #### `transfer_stages`
 Append-only log of every state transition and workflow stage executed for a transfer.
@@ -78,6 +82,7 @@ Chronological execution events (`STAGE`, `STATE_CHANGE`, `OUTBOUND_CALL`, `FAULT
 |---|---|---|---|
 | `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | Sequential event identifier |
 | `transfer_id` | `VARCHAR(64)` | `NOT NULL REFERENCES transfers(id) ON DELETE CASCADE` | Associated transfer |
+| `simulation_run_id` | `VARCHAR(64)` | `NOT NULL DEFAULT 'default-run'` | Simulation run scope added in `V9` |
 | `kind` | `VARCHAR(32)` | `NOT NULL` | Event discriminator (`STAGE`, `STATE_CHANGE`, `OUTBOUND_CALL`, `FAULT_INJECTED`, `TIME_ADVANCED`) |
 | `stage` | `VARCHAR(64)` | Nullable | Transfer workflow stage during event |
 | `target` | `VARCHAR(64)` | Nullable | Target participant institution identifier |
@@ -90,7 +95,7 @@ Chronological execution events (`STAGE`, `STATE_CHANGE`, `OUTBOUND_CALL`, `FAULT
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Wall-clock event timestamp |
 | `virtual_at` | `TIMESTAMPTZ` | Nullable | Virtual clock simulation timestamp (when executed under `VirtualClock`) |
 
-*Index*: `idx_transfer_trace_events_transfer_id` on `transfer_id`.
+*Indexes*: `idx_transfer_trace_events_transfer_id` on `transfer_id`; `idx_transfer_trace_events_run_transfer` on `(simulation_run_id, transfer_id)`.
 
 #### `fault_rules`
 Simulation rules injected dynamically to simulate real-world network anomalies.
@@ -116,6 +121,7 @@ Simulation rules injected dynamically to simulate real-world network anomalies.
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `transfer_id` | `VARCHAR(64)` | `PRIMARY KEY REFERENCES transfers(id) ON DELETE CASCADE` | Backing transfer ID (`tx-...`, `<= 60` chars) |
+| `simulation_run_id` | `VARCHAR(64)` | `NOT NULL DEFAULT 'default-run'` | Simulation run scope added in `V9` |
 | `terminal_id` | `VARCHAR(64)` | `NOT NULL` | ATM terminal institution slug (e.g. `atm-01`) |
 | `requested_amount` | `NUMERIC(22, 8)` | `NOT NULL` | Requested withdrawal amount |
 | `dispensed_amount` | `NUMERIC(22, 8)` | Nullable | Physically dispensed amount once confirmed |
@@ -124,12 +130,76 @@ Simulation rules injected dynamically to simulate real-world network anomalies.
 | `hardware_state` | `VARCHAR(32)` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `NOT_ATTEMPTED`, `UNKNOWN`, `DIAGNOSTICS_PENDING`, `DISPENSED`, `PARTIALLY_DISPENSED`, or `NOT_DISPENSED` |
 | `reason_code` | `VARCHAR(32)` | Nullable | ATM hardware or conflicting outcome reason code |
 | `adjustment_transaction_id` | `VARCHAR(64)` | `NOT NULL` | Deterministic adjustment ID (`<transfer_id>-adj`) |
-| `adjustment_idempotency_key` | `VARCHAR(128)` | `NOT NULL` | Deterministic adjustment key (`finsim:adjustment:<transfer_id>:reversal`) |
+| `adjustment_idempotency_key` | `VARCHAR(128)` | `NOT NULL` | Deterministic adjustment key (`finsim:adjustment:<transfer_id>:reversal`; unique per `(simulation_run_id, adjustment_idempotency_key)` since `V9`) |
 | `conflicting_event_detected` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | True if conflicting physical outcomes were observed |
 | `provenance` | `VARCHAR(32)` | `NOT NULL DEFAULT 'SYNTHETIC' CHECK (provenance = 'SYNTHETIC')` | Synthetic verification marker |
 | `version` | `BIGINT` | `NOT NULL DEFAULT 0` | Optimistic locking version |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last updated timestamp |
+
+*Constraints & Indexes*: `uk_atm_withdrawals_run_adj_key` on `(simulation_run_id, adjustment_idempotency_key)`; `idx_atm_withdrawals_run_id` on `simulation_run_id`.
+
+---
+
+### Double-Entry Ledger (`V9__double_entry_ledger.sql`)
+
+Added in Issue [#28](https://github.com/mhnuk2007/finsim/issues/28) / PR [#258](https://github.com/mhnuk2007/finsim/pull/258) (see [architecture/ledger.md](architecture/ledger.md) for accounting invariants, clearing accounts, and hold lifecycle).
+
+#### `accounts`
+Materialized run-scoped balance projections addressed by `(simulation_run_id, institution_id, account_reference, currency)`.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | `VARCHAR(64)` | `PRIMARY KEY` | Internal account projection identifier |
+| `simulation_run_id` | `VARCHAR(64)` | `NOT NULL DEFAULT 'default-run'` | Simulation run scope |
+| `institution_id` | `VARCHAR(64)` | `NOT NULL` | Owning institution or synthetic ledger namespace (e.g. `bank-a`, `FINSIM_CLEARING`, `FIXTURE_EQUITY`) |
+| `account_reference` | `VARCHAR(64)` | `NOT NULL` | Account reference (`ACC-1`, `IN_FLIGHT`, `ATM_DISPENSE`, `OPENING_BALANCE`) |
+| `currency` | `VARCHAR(3)` | `NOT NULL` | ISO 4217 currency code |
+| `settled_balance` | `NUMERIC(22, 8)` | `NOT NULL DEFAULT 0.00000000` | Settled ledger balance |
+| `reserved_balance` | `NUMERIC(22, 8)` | `NOT NULL DEFAULT 0.00000000 CHECK (reserved_balance >= 0)` | Active reservation/hold amount (`available = settled_balance - reserved_balance`) |
+| `provenance` | `VARCHAR(32)` | `NOT NULL DEFAULT 'SYNTHETIC' CHECK (provenance = 'SYNTHETIC')` | Synthetic verification marker |
+| `version` | `BIGINT` | `NOT NULL DEFAULT 0` | Optimistic locking version |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last update timestamp |
+
+*Constraints & Indexes*: `uk_accounts_run_composite` on `(simulation_run_id, institution_id, account_reference, currency)`; `idx_accounts_run_institution` on `(simulation_run_id, institution_id, account_reference)`.
+
+#### `journal_entries`
+Append-only header records for balanced double-entry transactions (intentionally omits `updated_at` and `version`; protected by PostgreSQL `DO INSTEAD NOTHING` update/delete rules).
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | `VARCHAR(64)` | `PRIMARY KEY` | Unique journal entry identifier |
+| `simulation_run_id` | `VARCHAR(64)` | `NOT NULL DEFAULT 'default-run'` | Simulation run scope |
+| `transaction_id` | `VARCHAR(64)` | `NOT NULL` | Correlated transfer, ATM, or authorization ID |
+| `idempotency_key` | `VARCHAR(128)` | `NOT NULL` | Run-scoped journal idempotency key (`uk_journal_entries_run_idempotency`) |
+| `entry_type` | `VARCHAR(32)` | `NOT NULL CHECK (entry_type IN ('STANDARD', 'OPENING', 'ADJUSTMENT', 'REVERSAL', 'HOLD_CAPTURE'))` | Journal entry classification |
+| `reverses_entry_id` | `VARCHAR(64)` | `REFERENCES journal_entries(id)` (Nullable) | Optional prior entry reversed by a `REVERSAL` entry |
+| `scenario_seed` | `BIGINT` | Nullable | Optional deterministic scenario seed |
+| `virtual_timestamp` | `TIMESTAMPTZ` | `NOT NULL` | Virtual clock business instant of the posting |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Wall-clock creation timestamp |
+| `description` | `TEXT` | `NOT NULL` | Human-readable ledger entry description |
+| `provenance` | `VARCHAR(32)` | `NOT NULL DEFAULT 'SYNTHETIC' CHECK (provenance = 'SYNTHETIC')` | Synthetic verification marker |
+
+*Indexes*: `idx_journal_entries_run_tx` on `(simulation_run_id, transaction_id)`; `idx_journal_entries_reverses` on `reverses_entry_id`.
+
+#### `journal_postings`
+Append-only debit/credit posting lines (the sole source of financial truth), protected by PostgreSQL `DO INSTEAD NOTHING` update/delete rules and the `DEFERRABLE INITIALLY DEFERRED` constraint trigger `chk_journal_postings_balanced` enforcing per-currency zero-sum balance (`SUM(DEBIT) - SUM(CREDIT) = 0`).
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | `VARCHAR(64)` | `PRIMARY KEY` | Unique posting line identifier |
+| `simulation_run_id` | `VARCHAR(64)` | `NOT NULL DEFAULT 'default-run'` | Simulation run scope |
+| `journal_entry_id` | `VARCHAR(64)` | `NOT NULL REFERENCES journal_entries(id)` | Parent journal entry |
+| `account_id` | `VARCHAR(64)` | `NOT NULL REFERENCES accounts(id)` | Target account projection |
+| `direction` | `VARCHAR(6)` | `NOT NULL CHECK (direction IN ('DEBIT', 'CREDIT'))` | Posting side |
+| `amount` | `NUMERIC(22, 8)` | `NOT NULL CHECK (amount > 0)` | Strictly positive monetary amount |
+| `currency` | `VARCHAR(3)` | `NOT NULL` | ISO 4217 currency code |
+| `sequence_num` | `INT` | `NOT NULL` | Ordering within entry (`uk_posting_sequence` on `(journal_entry_id, sequence_num)`) |
+| `provenance` | `VARCHAR(32)` | `NOT NULL DEFAULT 'SYNTHETIC' CHECK (provenance = 'SYNTHETIC')` | Synthetic verification marker |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Wall-clock creation timestamp |
+
+*Indexes*: `idx_postings_account` on `(account_id, currency)`; `idx_postings_run_account` on `(simulation_run_id, account_id, currency)`.
 
 ---
 
@@ -224,7 +294,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V8`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V9`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:

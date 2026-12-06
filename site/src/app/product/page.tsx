@@ -182,7 +182,18 @@ export default function ProductPage() {
                 </tr>
                 <tr>
                   <td className="py-3.5 pr-4 font-medium">
-                    Double-entry ledger, card auth, and snapshot/reset (ADR 0005 in review)
+                    Immutable double-entry ledger, balance conservation, and hold reservations (V9)
+                  </td>
+                  <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
+                  <td className="py-3.5">
+                    <Link href="/roadmap" className="text-[var(--accent)] hover:underline">
+                      Ledger / Roadmap
+                    </Link>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-3.5 pr-4 font-medium">
+                    Ledger HTTP read APIs (/api/v1/ledger/*), card auth, and snapshot/reset (ADR 0005 in review)
                   </td>
                   <td className="py-3.5 pr-4 font-mono text-[var(--amber)]">In Review / Planned (M2)</td>
                   <td className="py-3.5">
