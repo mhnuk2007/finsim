@@ -34,14 +34,20 @@ const AVAILABLE_M2 = [
     refText: "#185 / #235",
     extra: { label: "Virtual Clock architecture", href: `${REPO_BLOB}/docs/architecture/virtual-clock.md` },
   },
+  {
+    label: "Custom network creation API (POST /api/v1/networks) and CLI (finsim networks create)",
+    href: `${REPO_PULLS}/252`,
+    refText: "#205 / #252",
+    extra: { label: "Registry guide", href: `${REPO_BLOB}/docs/registry.md` },
+  },
 ];
 
 const IN_REVIEW_M2 = [
   {
-    label: "Virtual clock HTTP API and control guard",
+    label: "Virtual clock HTTP API and control guard (unblocked for implementation)",
     href: `${REPO_ISSUES}/173`,
     refText: "#173",
-    extra: { label: "ADR 0003 in PR #186", href: `${REPO_PULLS}/186` },
+    extra: { label: "ADR 0003 accepted (#186)", href: `${REPO_BLOB}/docs/adr/0003-virtual-clock-api-and-control-guard.md` },
   },
 ];
 

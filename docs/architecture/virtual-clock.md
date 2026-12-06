@@ -103,8 +103,9 @@ network requests and exits with usage error (`ExitCode.USAGE`) if a scenario con
   `virtualAt` plus `TIME_ADVANCED` events on `GET /api/v1/transfers/{transactionId}/trace`, while
   the Web Simulation Cockpit `TraceWaterfall` displays Wall (`W`) and Virtual (`V`) timestamps
   alongside `TIME_ADVANCED` timeline rows (closed [#209](https://github.com/mhnuk2007/finsim/issues/209)
-  in [#241](https://github.com/mhnuk2007/finsim/pull/241); live HTTP `VirtualClock` wiring tracked in
-  [#173](https://github.com/mhnuk2007/finsim/issues/173)).
+  in [#241](https://github.com/mhnuk2007/finsim/pull/241); [ADR 0003](../adr/0003-virtual-clock-api-and-control-guard.md)
+  accepted in [#186](https://github.com/mhnuk2007/finsim/pull/186), unblocking HTTP `VirtualClock`
+  wiring in [#173](https://github.com/mhnuk2007/finsim/issues/173)).
 
 ## 5. Snapshot, Restore, Reset & Spring Wiring Hooks
 

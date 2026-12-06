@@ -220,9 +220,12 @@ finsim networks --id sandbox
 finsim directory --network sandbox
 ```
 
-### Register and Join a Custom Institution
+### Register and Join a Custom Institution or Network
 
 ```bash
+# Optional: create a custom multi-currency network (idempotent by id)
+finsim networks create --id custom-net --name "Custom Network" --currencies USD,EUR
+
 # Register a custom merchant service
 finsim register --id merchant-x --name "Merchant X" --base-url http://localhost:9100 \
   --capabilities ACCOUNT_CREDIT
