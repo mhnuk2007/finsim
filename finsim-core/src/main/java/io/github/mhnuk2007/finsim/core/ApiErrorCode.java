@@ -41,7 +41,10 @@ public enum ApiErrorCode {
       "An institution with this id already exists with a different definition"),
   NOT_A_MEMBER("NOT_A_MEMBER", "The institution is not a member of the network"),
   INSTITUTION_SUSPENDED(
-      "INSTITUTION_SUSPENDED", "The institution is suspended and cannot process transactions");
+      "INSTITUTION_SUSPENDED", "The institution is suspended and cannot process transactions"),
+  SIMULATION_CONTROL_DISABLED(
+      "SIMULATION_CONTROL_DISABLED",
+      "Simulation-control mutation endpoint is disabled in this environment");
 
   private static final Map<String, ApiErrorCode> BY_CODE =
       Collections.unmodifiableMap(

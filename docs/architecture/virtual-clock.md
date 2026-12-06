@@ -118,5 +118,18 @@ To support future deterministic fault-injection checkpoints and interactive simu
 - `VirtualClockSnapshot snapshot()`, `restore(VirtualClockSnapshot)`, `reset(Instant)`, and
   `pendingEventCount()` capture and restore current time, baseline, monotonic sequence counter, and
   pending scheduled events.
+
+---
+
+## 6. HTTP Control API & Shared Production Guard (`#173`, ADR 0003)
+
+`finsim-api` exposes the shared `VirtualClock` in a dedicated top-level Spring Modulith module (`io.github.mhnuk2007.finsim.simulation`) separated from `transfer.internal`'s wall-clock `Clock` bean:
+
+| Endpoint | Behavior & Guard |
+|---|---|
+| `GET /api/v1/clock` | Read-only status returning `{ virtualNow, baseline, pendingEvents, controlEnabled }` |
+| `POST /api/v1/clock/advance` | Lock-serialized advance requiring strict `advanceBy` XOR `advanceTo` (`400 INVALID_REQUEST` on missing/both/non-positive/backward inputs); gated by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` when disabled) |
+
+- **Shared Control Guard (`finsim.simulation.control-enabled` / `FINSIM_SIMULATION_CONTROL_ENABLED`):** defaults to `true` in `application.yml` and `false` in `application-prod.yml`, protecting both `/api/v1/clock/advance` and reusable mutating simulation-control routes (`#32`) on hosted public deployments.
 - `VirtualClockFixtures` exports `DEFAULT_BASELINE`, `createDeterministic()`, `createAt(String)`,
   and `EventExecutionLog` for reuse across modules.

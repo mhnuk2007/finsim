@@ -468,4 +468,34 @@ class VirtualClockTest {
     assertThat(restoredEvtCount.get()).isZero();
     assertThat(clock.pendingEventCount()).isEqualTo(1);
   }
+
+  @Test
+  void restoreValidatesOwnershipBeforeMutatingAndCancelsEvictedHandles() {
+    Instant t0 = Instant.parse("2026-07-01T00:00:00Z");
+    VirtualClock clock = VirtualClock.at(t0);
+    clock.scheduleAfter(Duration.ofSeconds(10), 0, "snap-evt", () -> {});
+    VirtualClockSnapshot snap = clock.snapshot();
+
+    ScheduledEventHandle postSnapHandle =
+        clock.scheduleAfter(Duration.ofSeconds(20), 0, "post-snap-evt", () -> {});
+    clock.advanceBy(Duration.ofSeconds(5));
+
+    // Attempting to restore a foreign snapshot must reject BEFORE mutating target state or queue
+    VirtualClock foreign = VirtualClock.at(Instant.parse("2026-01-01T00:00:00Z"));
+    foreign.scheduleAfter(Duration.ofSeconds(1), 0, "foreign-evt", () -> {});
+    VirtualClockSnapshot foreignSnap = foreign.snapshot();
+
+    assertThatThrownBy(() -> clock.restore(foreignSnap))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("different VirtualClock");
+    assertThat(clock.now()).isEqualTo(t0.plusSeconds(5));
+    assertThat(clock.pendingEventCount()).isEqualTo(2);
+    assertThat(postSnapHandle.isCancelled()).isFalse();
+
+    // Valid restore marks evicted post-snapshot handles as cancelled
+    clock.restore(snap);
+    assertThat(clock.now()).isEqualTo(t0);
+    assertThat(clock.pendingEventCount()).isEqualTo(1);
+    assertThat(postSnapHandle.isCancelled()).isTrue();
+  }
 }

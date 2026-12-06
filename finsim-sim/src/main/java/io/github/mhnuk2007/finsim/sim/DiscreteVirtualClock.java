@@ -185,6 +185,14 @@ public final class DiscreteVirtualClock implements VirtualClock {
     Objects.requireNonNull(snapshot, "snapshot must not be null");
     lock.lock();
     try {
+      for (ScheduledEntrySnapshot saved : snapshot.entries()) {
+        if (saved.entry().owner != this) {
+          throw new IllegalArgumentException("Snapshot belongs to a different VirtualClock.");
+        }
+      }
+      for (ScheduledEntry evicted : queue) {
+        evicted.cancelled = true;
+      }
       queue.clear();
       this.resetGeneration++;
       this.currentNow = snapshot.now();
@@ -192,9 +200,6 @@ public final class DiscreteVirtualClock implements VirtualClock {
       this.sequenceCounter = snapshot.nextSequence();
       for (ScheduledEntrySnapshot saved : snapshot.entries()) {
         ScheduledEntry entry = saved.entry();
-        if (entry.owner != this) {
-          throw new IllegalArgumentException("Snapshot belongs to a different VirtualClock.");
-        }
         entry.cancelled = saved.cancelled();
         entry.executed = saved.executed();
         if (!entry.cancelled && !entry.executed) {

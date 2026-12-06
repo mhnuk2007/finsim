@@ -46,4 +46,6 @@ finsim:
           type: BANK
           base-url: ${FINSIM_BANK_B_URL:http://localhost:9002}
           capabilities: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY]
+  simulation:
+    control-enabled: ${FINSIM_SIMULATION_CONTROL_ENABLED:true}
 

@@ -12,3 +12,5 @@ finsim:
     allow-private-addresses: ${FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES:false}
     seed:
       enabled: ${FINSIM_SEED_ENABLED:true}
+  simulation:
+    control-enabled: ${FINSIM_SIMULATION_CONTROL_ENABLED:false}

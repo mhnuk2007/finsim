@@ -24,6 +24,8 @@ tags:
     description: Implemented by institutions; called by FinSim.
   - name: Network API
     description: Implemented by FinSim; called by developers and the CLI.
+  - name: Simulation Control
+    description: Implemented by FinSim; inspects or controls synthetic virtual clock state (guarded by finsim.simulation.control-enabled).
 
 paths:
   /finsim/v1/institution/health:
@@ -627,6 +629,49 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/v1/clock:
+    get:
+      tags: [Simulation Control]
+      operationId: getVirtualClock
+      summary: Inspect current virtual clock state.
+      description: |
+        Read-only view of current virtual business time (`virtualNow`), baseline `T0`, count of
+        pending scheduled callbacks, and whether mutating simulation controls are enabled (`controlEnabled`).
+      responses:
+        "200":
+          description: Current virtual clock state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VirtualClockState" }
+
+  /api/v1/clock/advance:
+    post:
+      tags: [Simulation Control]
+      operationId: advanceVirtualClock
+      summary: Advance simulated virtual business time.
+      description: |
+        Advances the shared virtual clock by ISO-8601 `advanceBy` duration OR to `advanceTo`
+        timestamp (strictly XOR), draining due scheduled callbacks deterministically behind the
+        clock lock. Blocked with 403 `SIMULATION_CONTROL_DISABLED` when `finsim.simulation.control-enabled=false`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdvanceClockRequest" }
+      responses:
+        "200":
+          description: Virtual clock advanced cleanly.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdvanceClockResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
 components:
   parameters:
     IdempotencyKey:
@@ -1045,7 +1090,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, CAPABILITY_NOT_SUPPORTED]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED]
         message: { type: string }
         stage: { type: string }
         emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
@@ -1077,4 +1122,28 @@ components:
           items: { $ref: "#/components/schemas/Capability" }
         status: { type: string, enum: [ACTIVE, SUSPENDED] }
         provenance: { $ref: "#/components/schemas/Provenance" }
+
+    VirtualClockState:
+      type: object
+      required: [virtualNow, baseline, pendingEvents, controlEnabled]
+      properties:
+        virtualNow: { type: string, format: date-time, description: Current virtual business timestamp. }
+        baseline: { type: string, format: date-time, description: Baseline timestamp T0. }
+        pendingEvents: { type: integer, minimum: 0, description: Pending scheduled virtual-clock callbacks. }
+        controlEnabled: { type: boolean, description: Whether mutating simulation-control endpoints are permitted. }
+
+    AdvanceClockRequest:
+      type: object
+      description: Mutually exclusive advance specification; supply exactly one of advanceBy or advanceTo.
+      properties:
+        advanceBy: { type: string, description: Strictly positive ISO-8601 duration (e.g. "PT24H")., examples: ["PT24H"] }
+        advanceTo: { type: string, format: date-time, description: Target ISO-8601 timestamp (>= virtualNow)., examples: ["2026-01-02T00:00:00Z"] }
+
+    AdvanceClockResponse:
+      type: object
+      required: [previousVirtualTime, virtualNow, drainedEvents]
+      properties:
+        previousVirtualTime: { type: string, format: date-time }
+        virtualNow: { type: string, format: date-time }
+        drainedEvents: { type: integer, minimum: 0 }
 
