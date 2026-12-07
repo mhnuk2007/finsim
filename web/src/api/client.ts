@@ -182,6 +182,14 @@ export function createFinSimApi(mode: ConnectionMode, baseUrlOverride?: string) 
           });
     },
 
+    clearFaults(): Promise<void> {
+      return isDemo
+        ? wrapDemo(() => demoEngine.clearFaults())
+        : requestJson<void>("/api/v1/faults", {
+            method: "DELETE",
+          });
+    },
+
     createTransfer(
       networkId: string,
       idempotencyKey: string,

@@ -70,14 +70,7 @@ export function FaultsView({ mode }: FaultsViewProps) {
   });
 
   const clearAllMutation = useMutation({
-    mutationFn: async () => {
-      const current = faultsQuery.data ?? [];
-      for (const f of current) {
-        if (f.faultId) {
-          await api.deleteFault(f.faultId);
-        }
-      }
-    },
+    mutationFn: () => api.clearFaults(),
     onSuccess: () => {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ["faults", mode] });

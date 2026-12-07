@@ -517,7 +517,7 @@ public class FinSimCli implements Runnable {
       name = "fault",
       mixinStandardHelpOptions = true,
       description = "Manage simulation fault injection rules.",
-      subcommands = {Fault.Add.class, Fault.ListCmd.class, Fault.Remove.class})
+      subcommands = {Fault.Add.class, Fault.ListCmd.class, Fault.Remove.class, Fault.Clear.class})
   static class Fault implements Runnable {
     @Override
     public void run() {
@@ -630,6 +630,17 @@ public class FinSimCli implements Runnable {
               "Fault rule ID is required via --id or positional argument.");
         }
         return client.delete("/api/v1/faults/" + FinSimClient.encodePathSegment(targetId));
+      }
+    }
+
+    @Command(
+        name = "clear",
+        mixinStandardHelpOptions = true,
+        description = "Clear all active fault rules atomically.")
+    static class Clear extends ApiCommand {
+      @Override
+      FinSimClient.Response execute(FinSimClient client) throws IOException, InterruptedException {
+        return client.delete("/api/v1/faults");
       }
     }
   }

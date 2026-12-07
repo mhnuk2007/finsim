@@ -382,6 +382,10 @@ export const demoEngine = {
     state.faults.splice(idx, 1);
   },
 
+  clearFaults(): void {
+    state.faults = [];
+  },
+
   createTransfer(
     networkId: string,
     idempotencyKey: string,

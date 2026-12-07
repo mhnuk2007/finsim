@@ -319,4 +319,17 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     resetDemoEngine();
     expect(demoEngine.getClock().virtualNow).toBe("2026-01-01T00:00:00.000Z");
   });
+
+  it("clears all faults atomically and idempotently via clearFaults()", () => {
+    demoEngine.addFault({ target: "bank-a", type: "TIMEOUT", times: 1 });
+    demoEngine.addFault({ target: "bank-b", type: "DELAY", delayMs: 50 });
+    expect(demoEngine.listFaults()).toHaveLength(2);
+
+    demoEngine.clearFaults();
+    expect(demoEngine.listFaults()).toHaveLength(0);
+
+    // Idempotent when already empty
+    demoEngine.clearFaults();
+    expect(demoEngine.listFaults()).toHaveLength(0);
+  });
 });

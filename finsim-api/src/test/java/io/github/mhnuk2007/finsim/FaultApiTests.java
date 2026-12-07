@@ -294,6 +294,39 @@ class FaultApiTests {
   }
 
   @Test
+  @DisplayName(
+      "Issue #193: DELETE /api/v1/faults clears multiple rules atomically and is idempotent when empty")
+  void atomicClearAllFaultRulesAndIdempotentEmptyClear() throws Exception {
+    postFault(
+        """
+        {"target": "bank-a", "type": "TIMEOUT", "probability": 0.5, "seed": 42}
+        """);
+    postFault(
+        """
+        {"target": "bank-b", "type": "DELAY", "delayMs": 100, "times": 1}
+        """);
+    assertThat(JsonPath.<List<Object>>read(getFaults().body(), "$")).hasSize(2);
+
+    HttpResponse<String> clearRes =
+        http.send(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/faults"))
+                .DELETE()
+                .build(),
+            BodyHandlers.ofString());
+    assertThat(clearRes.statusCode()).isEqualTo(204);
+    assertThat(JsonPath.<List<Object>>read(getFaults().body(), "$")).isEmpty();
+
+    // Idempotent 204 when zero rules remain
+    HttpResponse<String> secondClearRes =
+        http.send(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/faults"))
+                .DELETE()
+                .build(),
+            BodyHandlers.ofString());
+    assertThat(secondClearRes.statusCode()).isEqualTo(204);
+  }
+
+  @Test
   @DisplayName("Injected TIMEOUT on destination moves transfer to UNKNOWN (RETRY_CREDIT)")
   void injectedTimeoutOnDestinationMovesTransferToUnknown() throws Exception {
     postFault(

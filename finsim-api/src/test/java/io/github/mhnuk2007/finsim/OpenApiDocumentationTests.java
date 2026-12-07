@@ -83,6 +83,8 @@ class OpenApiDocumentationTests {
     assertThat(JsonPath.<Object>read(response.body(), "$.paths['/api/v1/clock']")).isNotNull();
     assertThat(JsonPath.<Object>read(response.body(), "$.paths['/api/v1/clock/advance']"))
         .isNotNull();
+    assertThat(JsonPath.<Object>read(response.body(), "$.paths['/api/v1/faults'].delete"))
+        .isNotNull();
   }
 
   @Test

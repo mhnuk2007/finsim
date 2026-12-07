@@ -434,6 +434,14 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/FaultRule" }
+    delete:
+      tags: [Network API]
+      operationId: clearFaults
+      summary: Clear all active fault rules.
+      description: Atomically removes all active fault injection rules and resets evaluator state. Idempotent (returns 204 even when zero rules are active).
+      responses:
+        "204":
+          description: All active fault rules cleared.
 
   /api/v1/faults/{faultId}:
     delete:

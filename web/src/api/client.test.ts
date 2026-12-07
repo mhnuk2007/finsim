@@ -203,4 +203,19 @@ describe("createFinSimApi error handling", () => {
     const after = await api.getClock();
     expect(after.virtualNow).toBe("2026-01-01T00:15:00.000Z");
   });
+
+  it("dispatches atomic DELETE /api/v1/faults via clearFaults() in live mode", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const api = createFinSimApi("live", "https://finsim.example.com");
+    await expect(api.clearFaults()).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://finsim.example.com/api/v1/faults",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
 });

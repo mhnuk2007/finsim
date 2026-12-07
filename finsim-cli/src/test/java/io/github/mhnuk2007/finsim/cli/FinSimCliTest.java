@@ -700,6 +700,21 @@ class FinSimCliTest {
   }
 
   @Test
+  void faultClearDispatchesDeleteToFaultsAndHelpWorks() throws Exception {
+    String url = stubFinSim(204, "");
+
+    Result result = run("fault", "clear", "--finsim", url);
+
+    assertThat(result.exit()).isZero();
+    assertThat(lastMethod.get()).isEqualTo("DELETE");
+    assertThat(lastPath.get()).isEqualTo("/api/v1/faults");
+
+    Result help = run("fault", "clear", "--help");
+    assertThat(help.exit()).isZero();
+    assertThat(help.out()).contains("finsim fault clear");
+  }
+
+  @Test
   void scenarioRunAndVerifyReplayPassesForValidYaml(@org.junit.jupiter.api.io.TempDir Path tmpDir)
       throws Exception {
     Path scenario = tmpDir.resolve("scenario.yaml");

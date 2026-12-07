@@ -36,6 +36,12 @@ public class FaultController {
     return faultService.listActive();
   }
 
+  @DeleteMapping
+  public ResponseEntity<Void> clearFaults() {
+    faultService.clearAll();
+    return ResponseEntity.noContent().build();
+  }
+
   @DeleteMapping("/{faultId}")
   public ResponseEntity<Void> removeFault(@PathVariable String faultId) {
     boolean deleted = faultService.delete(faultId);
