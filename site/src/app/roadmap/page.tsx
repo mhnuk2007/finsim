@@ -52,6 +52,12 @@ const AVAILABLE_M2 = [
     refText: "#205 / #252",
     extra: { label: "Registry guide", href: `${REPO_BLOB}/docs/registry.md` },
   },
+  {
+    label: "Institution status lifecycle (ACTIVE/SUSPENDED), member removal, and prod admin guard",
+    href: `${REPO_PULLS}/271`,
+    refText: "#194 / #271",
+    extra: { label: "ADR 0007", href: `${REPO_BLOB}/docs/adr/0007-registry-lifecycle-api.md` },
+  },
 ];
 
 const IN_REVIEW_M2 = [
@@ -68,8 +74,9 @@ const PLANNED_M2 = [
   { label: "Paginated transfer history (GET /api/v1/transfers)", href: `${REPO_ISSUES}/170`, refText: "#170" },
   { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
+  { label: "Cockpit NetworkView controls for network creation, status, and member removal (unblocked by #271)", href: `${REPO_ISSUES}/212`, refText: "#212" },
   { label: "Card authorization, capture, void, expiry, and refund model (unblocked on ledger holds & clock by #258/#256)", href: `${REPO_ISSUES}/204`, refText: "#204" },
-  { label: "Hosted production mutating-endpoint hardening", href: `${REPO_ISSUES}/177`, refText: "#177" },
+  { label: "Hosted production fault-injection guard & optional operator bearer-token hardening", href: `${REPO_ISSUES}/177`, refText: "#177" },
 ];
 
 export default function RoadmapPage() {

@@ -235,6 +235,11 @@ finsim join --network sandbox --institution merchant-x
 
 # Verify updated network membership
 finsim networks --id sandbox
+
+# Suspend or reactivate an institution, or remove a network member
+finsim institutions status --id merchant-x --status SUSPENDED
+finsim institutions status --id merchant-x --status ACTIVE
+finsim networks remove-member --network sandbox --institution merchant-x
 ```
 
 ### Validate Participant Compliance

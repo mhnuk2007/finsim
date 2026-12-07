@@ -33,7 +33,7 @@ Internet ─────────► │  [ Ports 80 & 443: Caddy Reverse Pro
 - **Automated TLS:** Caddy terminates TLS and negotiates certificates automatically via Let's Encrypt / ZeroSSL with zero manual renewal needed (`ACME_EMAIL` in `.env` sets the global Caddy `email` directive automatically).
 
 > [!WARNING]
-> **Public exposure boundary:** Per [SECURITY.md](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have no authentication. While `allow-private-addresses: false` blocks SSRF into private networks and cloud metadata and `FINSIM_SIMULATION_CONTROL_ENABLED=false` ([#173](https://github.com/mhnuk2007/finsim/issues/173)/[#256](https://github.com/mhnuk2007/finsim/pull/256)) disables virtual-clock/simulation-control mutations by default in `prod`, any visitor who can reach Caddy's `/api/*` routes on a public IP can still register public institutions, inject faults, or execute synthetic transfers on the shared sandbox. Until [#177](https://github.com/mhnuk2007/finsim/issues/177) lands the `prod` mutating-endpoint guard, restrict public demos to isolated sandboxes or firewall/IP-allowlist port 80/443 to trusted operators.
+> **Public exposure boundary:** Per [SECURITY.md](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have no authentication. While `allow-private-addresses: false` blocks SSRF into private networks and cloud metadata, `FINSIM_SIMULATION_CONTROL_ENABLED=false` ([#173](https://github.com/mhnuk2007/finsim/issues/173)/[#256](https://github.com/mhnuk2007/finsim/pull/256)) disables virtual-clock/simulation-control mutations, and `FINSIM_PLATFORM_ADMIN_ENABLED=false` ([#194](https://github.com/mhnuk2007/finsim/issues/194)/[#271](https://github.com/mhnuk2007/finsim/pull/271)) disables registry mutations (`403 ADMIN_DISABLED`) by default in `prod`, any visitor who can reach Caddy's `/api/*` routes on a public IP can still inject faults or execute synthetic transfers on the shared sandbox. Until [#177](https://github.com/mhnuk2007/finsim/issues/177) lands full `prod` mutating-endpoint hardening (including fault-rule guards and optional operator bearer-token auth), restrict public demos to isolated sandboxes or firewall/IP-allowlist port 80/443 to trusted operators.
 
 ---
 
@@ -154,6 +154,10 @@ docker compose version
    # Registry SSRF policy (blocks private addresses while allowing internal container hosts bank-a,bank-b)
    FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false
    FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b
+
+   # Production mutation guards (keep false on public instances)
+   FINSIM_SIMULATION_CONTROL_ENABLED=false
+   FINSIM_PLATFORM_ADMIN_ENABLED=false
    ```
 
 > [!TIP]

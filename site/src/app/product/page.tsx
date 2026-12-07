@@ -193,6 +193,17 @@ export default function ProductPage() {
                 </tr>
                 <tr>
                   <td className="py-3.5 pr-4 font-medium">
+                    Custom networks, institution status lifecycle (ACTIVE/SUSPENDED), member removal, and prod admin guard
+                  </td>
+                  <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
+                  <td className="py-3.5">
+                    <Link href="/roadmap" className="text-[var(--accent)] hover:underline">
+                      ADR 0007 / Roadmap
+                    </Link>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-3.5 pr-4 font-medium">
                     Ledger HTTP read APIs (/api/v1/ledger/*), card auth, and snapshot/reset (ADR 0005 in review)
                   </td>
                   <td className="py-3.5 pr-4 font-mono text-[var(--amber)]">In Review / Planned (M2)</td>
