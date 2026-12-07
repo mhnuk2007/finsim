@@ -10,7 +10,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Cockpit starts in **Demo Mode** with a stateful in-browser FinSim engine (seeded with `bank-a`, `bank-b`, and `sandbox`), so you can test the full `TIMEOUT → UNKNOWN → Resolve` loop immediately without Java or Docker. Transfer history is persisted in `localStorage` per mode and API base URL.
+Open `http://localhost:3000`. The Cockpit starts in **Demo Mode** with a stateful in-browser FinSim engine (`10^-8` fixed-point balances, deterministic seeded PRNG, and seeded `bank-a`/`bank-b` accounts including `ACC-1`, `ACC-2`, `ACC-CLOSED` for `AC04`, and `ACC-EUR` for `AM03` on `sandbox`), so you can test the full `TIMEOUT → UNKNOWN → Resolve` loop and rejection paths immediately without Java or Docker. Transfer history is persisted in `localStorage` per mode and API base URL.
 
 ## Connecting to Live `finsim-api`
 
