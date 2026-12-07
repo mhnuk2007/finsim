@@ -3,6 +3,7 @@ import { createFinSimApi } from "../api/client";
 import {
   DemoApiError,
   demoEngine,
+  getDemoAccounts,
   getDemoBalances,
   resetDemoEngine,
 } from "./demoEngine";
@@ -15,7 +16,7 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
   it("conserves total balance on a normal transfer", () => {
     const before = Object.values(getDemoBalances()).reduce((a, b) => a + b, 0);
 
-    const tx = demoEngine.createTransfer("sandbox", "key-1", {
+    const tx = demoEngine.createTransfer("sandbox", "key-happy-001", {
       from: { institutionId: "bank-a", accountReference: "ACC-1" },
       to: { institutionId: "bank-b", accountReference: "ACC-2" },
       money: { amount: "100.00", currency: "USD" },
@@ -82,7 +83,7 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
       probability: 1.0,
     });
 
-    const tx = demoEngine.createTransfer("sandbox", "key-dup", {
+    const tx = demoEngine.createTransfer("sandbox", "key-dup-001", {
       from: { institutionId: "bank-a", accountReference: "ACC-1" },
       to: { institutionId: "bank-b", accountReference: "ACC-2" },
       money: { amount: "25.00", currency: "USD" },
@@ -331,5 +332,327 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     // Idempotent when already empty
     demoEngine.clearFaults();
     expect(demoEngine.listFaults()).toHaveLength(0);
+  });
+
+  it("enforces Idempotency-Key bounds (400 MISSING_IDEMPOTENCY_KEY) and numerical replay matching", () => {
+    const req = {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "100", currency: "USD" },
+      reference: "NUM-MATCH",
+    };
+
+    for (const badKey of ["", "   ", "short", "k".repeat(129)]) {
+      expect(() => demoEngine.createTransfer("sandbox", badKey, req)).toThrowError(
+        expect.objectContaining({ status: 400, code: "MISSING_IDEMPOTENCY_KEY" }),
+      );
+    }
+
+    const first = demoEngine.createTransfer("sandbox", "key-num-match-01", req);
+    const replay = demoEngine.createTransfer("sandbox", "key-num-match-01", {
+      ...req,
+      money: { amount: "100.00000000", currency: "USD" },
+    });
+    expect(replay.transactionId).toBe(first.transactionId);
+
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-num-match-01", {
+        ...req,
+        money: { amount: "100.01", currency: "USD" },
+      }),
+    ).toThrowError(expect.objectContaining({ status: 409, code: "IDEMPOTENCY_CONFLICT" }));
+  });
+
+  it("enforces ^\\d+(\\.\\d{1,8})?$ validation, NUMERIC(22, 8) precision/bounds, currency format, and same-account rejection", () => {
+    const invalidPayloads = [
+      { amount: "Infinity", currency: "USD", desc: "Infinity" },
+      { amount: "-Infinity", currency: "USD", desc: "-Infinity" },
+      { amount: "NaN", currency: "USD", desc: "NaN" },
+      { amount: "1e309", currency: "USD", desc: "scientific overflow" },
+      { amount: "1e5", currency: "USD", desc: "scientific notation" },
+      { amount: "-10.00", currency: "USD", desc: "negative" },
+      { amount: "0", currency: "USD", desc: "zero" },
+      { amount: "0.00000000", currency: "USD", desc: "zero 8 decimals" },
+      { amount: "10.123456789", currency: "USD", desc: "scale > 8" },
+      { amount: " 10.00", currency: "USD", desc: "leading space" },
+      { amount: ".50", currency: "USD", desc: "missing leading digit" },
+      { amount: "100000000000000", currency: "USD", desc: "exceeds 14 integer digits" },
+      { amount: "10.00", currency: "usd", desc: "lowercase currency" },
+      { amount: "10.00", currency: "US", desc: "2-letter currency" },
+    ];
+
+    invalidPayloads.forEach((p, idx) => {
+      expect(
+        () =>
+          demoEngine.createTransfer("sandbox", `key-invalid-${String(idx).padStart(3, "0")}`, {
+            from: { institutionId: "bank-a", accountReference: "ACC-1" },
+            to: { institutionId: "bank-b", accountReference: "ACC-2" },
+            money: { amount: p.amount, currency: p.currency },
+            reference: `BAD-${p.desc}`,
+          }),
+        p.desc,
+      ).toThrowError(expect.objectContaining({ status: 400, code: "INVALID_REQUEST" }));
+    });
+
+    // Balances must remain uncorrupted
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(1000);
+    expect(getDemoBalances()["bank-b:ACC-2"]).toBe(500);
+
+    // Same-account transfer is rejected with 400 INVALID_REQUEST
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-same-account-01", {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-a", accountReference: "ACC-1" },
+        money: { amount: "10.00", currency: "USD" },
+        reference: "SAME-ACC",
+      }),
+    ).toThrowError(expect.objectContaining({ status: 400, code: "INVALID_REQUEST" }));
+
+    // Identifier length > 64 and blank / > 140 reference are rejected
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-long-id-0001", {
+        from: { institutionId: "bank-a", accountReference: "A".repeat(65) },
+        to: { institutionId: "bank-b", accountReference: "ACC-2" },
+        money: { amount: "10.00", currency: "USD" },
+        reference: "LONG-ID",
+      }),
+    ).toThrowError(expect.objectContaining({ status: 400, code: "INVALID_REQUEST" }));
+
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-long-ref-001", {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-b", accountReference: "ACC-2" },
+        money: { amount: "10.00", currency: "USD" },
+        reference: "R".repeat(141),
+      }),
+    ).toThrowError(expect.objectContaining({ status: 400, code: "INVALID_REQUEST" }));
+
+    // 8-decimal precision is preserved without rounding sub-cent amounts to 0.00
+    const microTx = demoEngine.createTransfer("sandbox", "key-micro-000001", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "0.00000001", currency: "USD" },
+      reference: "MICRO-SATOSHI",
+    });
+    expect(microTx.state).toBe("COMPLETED");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("999.99999999");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("500.00000001");
+  });
+
+  it("rejects unknown (AC01), closed (AC04), and unsupported currency (AM03) accounts on both legs and reverses destination rejections", () => {
+    const initialTotal = Object.values(getDemoBalances()).reduce((a, b) => a + b, 0);
+
+    // 1. Source unknown account -> AC01
+    const srcUnknown = demoEngine.createTransfer("sandbox", "key-src-ac01-001", {
+      from: { institutionId: "bank-a", accountReference: "DOES-NOT-EXIST" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "25.00", currency: "USD" },
+      reference: "SRC-AC01",
+    });
+    expect(srcUnknown.state).toBe("REJECTED");
+    expect(srcUnknown.reasonCode).toBe("AC01");
+    expect(srcUnknown.emittedBy).toBe("SOURCE");
+
+    // 2. Destination unknown account -> debits source then reverses -> AC01 DESTINATION
+    const dstUnknown = demoEngine.createTransfer("sandbox", "key-dst-ac01-001", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "DOES-NOT-EXIST" },
+      money: { amount: "25.00", currency: "USD" },
+      reference: "DST-AC01",
+    });
+    expect(dstUnknown.state).toBe("REJECTED");
+    expect(dstUnknown.reasonCode).toBe("AC01");
+    expect(dstUnknown.emittedBy).toBe("DESTINATION");
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(1000);
+
+    // 3. Source closed account -> AC04
+    const srcClosed = demoEngine.createTransfer("sandbox", "key-src-ac04-001", {
+      from: { institutionId: "bank-a", accountReference: "ACC-CLOSED" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "10.00", currency: "USD" },
+      reference: "SRC-AC04",
+    });
+    expect(srcClosed.state).toBe("REJECTED");
+    expect(srcClosed.reasonCode).toBe("AC04");
+    expect(srcClosed.emittedBy).toBe("SOURCE");
+
+    // 4. Destination closed account -> reverses debit -> AC04 DESTINATION
+    const dstClosed = demoEngine.createTransfer("sandbox", "key-dst-ac04-001", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "10.00", currency: "USD" },
+      reference: "DST-AC04",
+    });
+    expect(dstClosed.state).toBe("REJECTED");
+    expect(dstClosed.reasonCode).toBe("AC04");
+    expect(dstClosed.emittedBy).toBe("DESTINATION");
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(1000);
+
+    // 5. Unsupported currency on account -> AM03 (source & destination)
+    const srcAm03 = demoEngine.createTransfer("sandbox", "key-src-am03-001", {
+      from: { institutionId: "bank-a", accountReference: "ACC-EUR" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "10.00", currency: "USD" },
+      reference: "SRC-AM03",
+    });
+    expect(srcAm03.state).toBe("REJECTED");
+    expect(srcAm03.reasonCode).toBe("AM03");
+    expect(srcAm03.emittedBy).toBe("SOURCE");
+
+    const dstAm03 = demoEngine.createTransfer("sandbox", "key-dst-am03-001", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-EUR" },
+      money: { amount: "10.00", currency: "USD" },
+      reference: "DST-AM03",
+    });
+    expect(dstAm03.state).toBe("REJECTED");
+    expect(dstAm03.reasonCode).toBe("AM03");
+    expect(dstAm03.emittedBy).toBe("DESTINATION");
+
+    // 6. Destination timeout followed by resolveTransfer hitting AC04 reverses debit cleanly
+    demoEngine.addFault({ target: "bank-b", type: "TIMEOUT", stage: "CREDIT", times: 1 });
+    const timedOutClosed = demoEngine.createTransfer("sandbox", "key-dst-timeout-ac04", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "50.00", currency: "USD" },
+      reference: "TIMEOUT-THEN-AC04",
+    });
+    expect(timedOutClosed.state).toBe("UNKNOWN");
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(950);
+
+    const resolvedClosed = demoEngine.resolveTransfer(timedOutClosed.transactionId);
+    expect(resolvedClosed.state).toBe("REJECTED");
+    expect(resolvedClosed.reasonCode).toBe("AC04");
+    expect(resolvedClosed.emittedBy).toBe("DESTINATION");
+    expect(resolvedClosed.pendingAction).toBe("NONE");
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(1000);
+
+    expect(Object.values(getDemoBalances()).reduce((a, b) => a + b, 0)).toBe(initialTotal);
+  });
+
+  it("validates network existence, membership, capabilities, network currency, and institution registration idempotency", () => {
+    // Unknown network -> 404 NETWORK_NOT_FOUND
+    expect(() =>
+      demoEngine.createTransfer("unknown-net", "key-bad-net-0001", {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-b", accountReference: "ACC-2" },
+        money: { amount: "10.00", currency: "USD" },
+        reference: "NO-NET",
+      }),
+    ).toThrowError(expect.objectContaining({ status: 404, code: "NETWORK_NOT_FOUND" }));
+
+    // Network currency mismatch -> 422 ROUTING_ERROR
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-bad-curr-001", {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-b", accountReference: "ACC-2" },
+        money: { amount: "10.00", currency: "EUR" },
+        reference: "BAD-NET-CURR",
+      }),
+    ).toThrowError(expect.objectContaining({ status: 422, code: "ROUTING_ERROR" }));
+
+    // Register institution with trailing slash & unsorted capabilities -> idempotent replay matches
+    const created = demoEngine.registerInstitution({
+      id: "bank-c",
+      name: "Bank C",
+      type: "BANK",
+      baseUrl: "http://localhost:9003/",
+      capabilities: ["STATUS_QUERY", "ACCOUNT_DEBIT"],
+    });
+    const replayed = demoEngine.registerInstitution({
+      id: "bank-c",
+      name: "  Bank C  ",
+      type: "BANK",
+      baseUrl: "http://localhost:9003",
+      capabilities: ["ACCOUNT_DEBIT", "STATUS_QUERY"],
+    });
+    expect(replayed).toEqual(created);
+
+    // Conflict when type or capabilities differ -> 409 INSTITUTION_ALREADY_EXISTS
+    expect(() =>
+      demoEngine.registerInstitution({
+        id: "bank-c",
+        name: "Bank C",
+        type: "MERCHANT",
+        baseUrl: "http://localhost:9003",
+        capabilities: ["ACCOUNT_DEBIT", "STATUS_QUERY"],
+      }),
+    ).toThrowError(expect.objectContaining({ status: 409, code: "INSTITUTION_ALREADY_EXISTS" }));
+
+    expect(() =>
+      demoEngine.registerInstitution({
+        id: "bank-c",
+        name: "Bank C",
+        type: "BANK",
+        baseUrl: "http://localhost:9003",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT"],
+      }),
+    ).toThrowError(expect.objectContaining({ status: 409, code: "INSTITUTION_ALREADY_EXISTS" }));
+
+    // Registered but not yet a member of sandbox -> 422 NOT_A_MEMBER
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-non-member-1", {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-c", accountReference: "ACC-1" },
+        money: { amount: "10.00", currency: "USD" },
+        reference: "NOT-MEMBER",
+      }),
+    ).toThrowError(expect.objectContaining({ status: 422, code: "NOT_A_MEMBER" }));
+
+    // Join sandbox, but lacks ACCOUNT_CREDIT capability -> 422 CAPABILITY_NOT_SUPPORTED
+    demoEngine.addNetworkMember("sandbox", "bank-c");
+    expect(() =>
+      demoEngine.createTransfer("sandbox", "key-no-cap-00001", {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-c", accountReference: "ACC-1" },
+        money: { amount: "10.00", currency: "USD" },
+        reference: "NO-CREDIT-CAP",
+      }),
+    ).toThrowError(expect.objectContaining({ status: 422, code: "CAPABILITY_NOT_SUPPORTED" }));
+  });
+
+  it("evaluates probabilistic faults deterministically when rule.seed is specified and cleans PRNG state on delete/clear/reset", () => {
+    const runSeededSequence = (seed: number): string[] => {
+      resetDemoEngine();
+      demoEngine.addFault({
+        target: "bank-b",
+        type: "TIMEOUT",
+        probability: 0.5,
+        seed,
+      });
+
+      const states: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const tx = demoEngine.createTransfer("sandbox", `key-seed-${seed}-${String(i).padStart(3, "0")}`, {
+          from: { institutionId: "bank-a", accountReference: "ACC-1" },
+          to: { institutionId: "bank-b", accountReference: "ACC-2" },
+          money: { amount: "1.00", currency: "USD" },
+          reference: `SEED-${i}`,
+        });
+        states.push(tx.state);
+      }
+      return states;
+    };
+
+    const run1 = runSeededSequence(42);
+    const run2 = runSeededSequence(42);
+    expect(run1).toEqual(run2);
+    // Non-trivial 50% trigger mix across 12 trials
+    expect(run1.some((s) => s === "UNKNOWN")).toBe(true);
+    expect(run1.some((s) => s === "COMPLETED")).toBe(true);
+
+    // Seed 0 must also be deterministic (not skipped as falsy)
+    expect(runSeededSequence(0)).toEqual(runSeededSequence(0));
+
+    // Deleting / clearing resets rules cleanly without leaking stale faults
+    demoEngine.clearFaults();
+    expect(demoEngine.listFaults()).toHaveLength(0);
+
+    const added = demoEngine.addFault({ target: "bank-a", type: "DELAY", delayMs: 10, seed: 7 });
+    demoEngine.deleteFault(added.faultId!);
+    expect(demoEngine.listFaults()).toHaveLength(0);
+    expect(() =>
+      demoEngine.addFault({ target: "bank-a", type: "TIMEOUT", probability: 1.5 }),
+    ).toThrowError(expect.objectContaining({ status: 400, code: "INVALID_REQUEST" }));
   });
 });

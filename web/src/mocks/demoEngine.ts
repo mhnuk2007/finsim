@@ -1,11 +1,13 @@
 import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
+  Capability,
   CreateTransferRequest,
   FaultBehavior,
   FaultRuleDto,
   FaultStage,
   Institution,
+  InstitutionType,
   Network,
   NetworkDirectory,
   RegisterInstitutionRequest,
@@ -36,12 +38,47 @@ const STAGE_ALIASES: Record<string, "DEBIT" | "CREDIT" | "REVERSAL"> = {
   RESOLVE_REVERSAL: "REVERSAL",
 };
 
+const SUPPORTED_INSTITUTION_TYPES = new Set<InstitutionType>([
+  "BANK",
+  "MERCHANT",
+  "PAYMENT_GATEWAY",
+  "CUSTOM",
+]);
+
+const SUPPORTED_CAPABILITIES = new Set<Capability>([
+  "ACCOUNT_DEBIT",
+  "ACCOUNT_CREDIT",
+  "STATUS_QUERY",
+]);
+
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
+const CURRENCY_PATTERN = /^[A-Z]{3}$/;
+const AMOUNT_PATTERN = /^\d+(\.\d{1,8})?$/;
+const SCALE = 8;
+const SCALE_FACTOR = 100_000_000n;
+const MAX_EXCLUSIVE_AMOUNT_SCALED = 100_000_000_000_000n * SCALE_FACTOR; // < 10^14 (NUMERIC(22, 8))
+const MAX_IDENTIFIER_LENGTH = 64;
+const MAX_REFERENCE_LENGTH = 140;
+
 type DemoExecutionStage =
   | "DEBIT_SOURCE"
   | "CREDIT_DESTINATION"
   | "RESOLVE_CREDIT"
   | "REVERSAL"
   | "RESOLVE_REVERSAL";
+
+export interface DemoAccount {
+  balanceScaled: bigint;
+  currency: string;
+  closed: boolean;
+}
+
+export interface DemoAccountView {
+  balance: string;
+  currency: string;
+  closed: boolean;
+}
+
 const DEMO_VIRTUAL_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 
 export class DemoApiError extends Error {
@@ -59,11 +96,13 @@ interface DemoState {
   institutions: Institution[];
   networks: Network[];
   faults: FaultRuleDto[];
+  prngs: Map<string, () => number>;
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
   appliedLegs: Map<string, Set<"DEBIT" | "CREDIT">>;
+  pendingRejectionReasons: Map<string, string>;
   idempotencyIndex: Map<string, { fingerprint: string; transactionId: string }>;
-  balances: Map<string, number>;
+  accounts: Map<string, DemoAccount>;
   seq: number;
   faultSeq: number;
   virtualOffsetMs: number;
@@ -102,22 +141,28 @@ function createInitialState(): DemoState {
     },
   ];
 
-  const balances = new Map<string, number>([
-    ["bank-a:ACC-1", 1000.0],
-    ["bank-a:ACC-2", 500.0],
-    ["bank-b:ACC-1", 1000.0],
-    ["bank-b:ACC-2", 500.0],
+  const accounts = new Map<string, DemoAccount>([
+    ["bank-a:ACC-1", { balanceScaled: 1000n * SCALE_FACTOR, currency: "USD", closed: false }],
+    ["bank-a:ACC-2", { balanceScaled: 500n * SCALE_FACTOR, currency: "USD", closed: false }],
+    ["bank-a:ACC-CLOSED", { balanceScaled: 0n, currency: "USD", closed: true }],
+    ["bank-a:ACC-EUR", { balanceScaled: 0n, currency: "EUR", closed: false }],
+    ["bank-b:ACC-1", { balanceScaled: 1000n * SCALE_FACTOR, currency: "USD", closed: false }],
+    ["bank-b:ACC-2", { balanceScaled: 500n * SCALE_FACTOR, currency: "USD", closed: false }],
+    ["bank-b:ACC-CLOSED", { balanceScaled: 0n, currency: "USD", closed: true }],
+    ["bank-b:ACC-EUR", { balanceScaled: 0n, currency: "EUR", closed: false }],
   ]);
 
   return {
     institutions,
     networks,
     faults: [],
+    prngs: new Map(),
     transfers: new Map(),
     traces: new Map(),
     appliedLegs: new Map(),
+    pendingRejectionReasons: new Map(),
     idempotencyIndex: new Map(),
-    balances,
+    accounts,
     seq: 1,
     faultSeq: 1,
     virtualOffsetMs: 0,
@@ -131,7 +176,25 @@ export function resetDemoEngine(): void {
 }
 
 export function getDemoBalances(): Record<string, number> {
-  return Object.fromEntries(state.balances.entries());
+  const balances: Record<string, number> = {};
+  for (const [key, acct] of state.accounts.entries()) {
+    if (!acct.closed && acct.currency === "USD") {
+      balances[key] = scaledToNumber(acct.balanceScaled);
+    }
+  }
+  return balances;
+}
+
+export function getDemoAccounts(): Record<string, DemoAccountView> {
+  const result: Record<string, DemoAccountView> = {};
+  for (const [key, acct] of state.accounts.entries()) {
+    result[key] = {
+      balance: formatScaled(acct.balanceScaled),
+      currency: acct.currency,
+      closed: acct.closed,
+    };
+  }
+  return result;
 }
 
 export function listDemoTransfers(): TransferResponse[] {
@@ -149,6 +212,79 @@ function nowIso(offsetMs = 0): string {
 function nextVirtualIso(deltaMs: number): string {
   state.virtualOffsetMs += deltaMs;
   return new Date(DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs).toISOString();
+}
+
+function parsePositiveScaledAmount(amountText: unknown): bigint {
+  if (typeof amountText !== "string" || !AMOUNT_PATTERN.test(amountText)) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `amount must be a decimal string with up to ${SCALE} decimal places: ${String(amountText)}`,
+    );
+  }
+  const [intPart, fracPart = ""] = amountText.split(".");
+  const scaled = BigInt(intPart) * SCALE_FACTOR + BigInt(fracPart.padEnd(SCALE, "0"));
+  if (scaled <= 0n) {
+    throw new DemoApiError(400, "INVALID_REQUEST", "Transfer amount must be strictly positive.");
+  }
+  if (scaled >= MAX_EXCLUSIVE_AMOUNT_SCALED) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `amount exceeds maximum supported value (14 integer digits): ${amountText}`,
+    );
+  }
+  return scaled;
+}
+
+function formatScaled(scaled: bigint): string {
+  const sign = scaled < 0n ? "-" : "";
+  const abs = scaled < 0n ? -scaled : scaled;
+  const whole = abs / SCALE_FACTOR;
+  const frac = (abs % SCALE_FACTOR).toString().padStart(SCALE, "0").replace(/0+$/, "");
+  return `${sign}${whole}.${frac.padEnd(2, "0")}`;
+}
+
+function scaledToNumber(scaled: bigint): number {
+  return Number(scaled) / Number(SCALE_FACTOR);
+}
+
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+function normalizeCapabilities(capabilities: Capability[]): Capability[] {
+  return Array.from(new Set(capabilities)).sort();
+}
+
+function createSeededPrng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shouldTriggerFault(rule: FaultRuleDto): boolean {
+  const prob = rule.probability ?? 1.0;
+  if (prob >= 1.0) {
+    return true;
+  }
+  if (prob <= 0.0) {
+    return false;
+  }
+  if (rule.seed !== undefined && rule.seed !== null) {
+    const key = rule.faultId ?? "";
+    let prng = state.prngs.get(key);
+    if (!prng) {
+      prng = createSeededPrng(rule.seed);
+      state.prngs.set(key, prng);
+    }
+    return prng() < prob;
+  }
+  return Math.random() < prob;
 }
 
 function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT"): void {
@@ -185,25 +321,366 @@ function consumeMatchingFault(
   target: string,
   executionStage: DemoExecutionStage,
 ): FaultRuleDto | null {
-  const idx = state.faults.findIndex(
-    (f) => f.target === target && stageMatches(f.stage, executionStage),
-  );
-  if (idx === -1) return null;
-
-  const rule = state.faults[idx];
-  const prob = rule.probability ?? 1.0;
-  if (prob < 1.0 && Math.random() > prob) {
-    return null;
-  }
-
-  if (rule.times !== undefined && rule.times !== null) {
-    if (rule.times <= 1) {
-      state.faults.splice(idx, 1);
-    } else {
-      state.faults[idx] = { ...rule, times: rule.times - 1 };
+  for (let idx = 0; idx < state.faults.length; idx++) {
+    const rule = state.faults[idx];
+    if (
+      rule.target.toLowerCase() !== target.toLowerCase() ||
+      !stageMatches(rule.stage, executionStage)
+    ) {
+      continue;
     }
+    if (!shouldTriggerFault(rule)) {
+      continue;
+    }
+
+    if (rule.times !== undefined && rule.times !== null) {
+      if (rule.times <= 1) {
+        state.faults.splice(idx, 1);
+        if (rule.faultId) {
+          state.prngs.delete(rule.faultId);
+        }
+      } else {
+        state.faults[idx] = { ...rule, times: rule.times - 1 };
+      }
+    }
+    return rule;
   }
-  return rule;
+  return null;
+}
+
+function validateIdempotencyKey(idempotencyKey: string): void {
+  if (
+    typeof idempotencyKey !== "string" ||
+    !idempotencyKey.trim() ||
+    idempotencyKey.length < 8 ||
+    idempotencyKey.length > 128
+  ) {
+    throw new DemoApiError(
+      400,
+      "MISSING_IDEMPOTENCY_KEY",
+      "Missing or invalid Idempotency-Key header: length must be between 8 and 128 characters.",
+    );
+  }
+}
+
+function validateAccountRef(
+  label: "from" | "to",
+  ref: CreateTransferRequest["from"] | undefined,
+): void {
+  if (
+    !ref ||
+    typeof ref.institutionId !== "string" ||
+    !ref.institutionId.trim() ||
+    typeof ref.accountReference !== "string" ||
+    !ref.accountReference.trim()
+  ) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `'${label}' institutionId and accountReference are required and must not be blank.`,
+    );
+  }
+  if (ref.institutionId.length > MAX_IDENTIFIER_LENGTH) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `'${label}' institutionId must not exceed ${MAX_IDENTIFIER_LENGTH} characters.`,
+    );
+  }
+  if (ref.accountReference.length > MAX_IDENTIFIER_LENGTH) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `'${label}' accountReference must not exceed ${MAX_IDENTIFIER_LENGTH} characters.`,
+    );
+  }
+}
+
+function validateTransferRequest(networkId: string, req: CreateTransferRequest): bigint {
+  if (typeof networkId !== "string" || !networkId.trim()) {
+    throw new DemoApiError(400, "INVALID_REQUEST", "networkId must not be blank.");
+  }
+  if (!req || typeof req !== "object") {
+    throw new DemoApiError(400, "INVALID_REQUEST", "Transfer request body is required.");
+  }
+  validateAccountRef("from", req.from);
+  validateAccountRef("to", req.to);
+
+  if (
+    req.from.institutionId === req.to.institutionId &&
+    req.from.accountReference === req.to.accountReference
+  ) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      "Source and destination accounts must not be identical.",
+    );
+  }
+
+  if (
+    !req.money ||
+    typeof req.money.amount !== "string" ||
+    !req.money.amount.trim() ||
+    typeof req.money.currency !== "string" ||
+    !req.money.currency.trim()
+  ) {
+    throw new DemoApiError(400, "INVALID_REQUEST", "'money' amount and currency are required.");
+  }
+  if (!CURRENCY_PATTERN.test(req.money.currency)) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `currency must be three uppercase letters: ${req.money.currency}`,
+    );
+  }
+
+  const amountScaled = parsePositiveScaledAmount(req.money.amount);
+
+  if (typeof req.reference !== "string" || !req.reference.trim()) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      "'reference' is required and must not be blank.",
+    );
+  }
+  if (req.reference.length > MAX_REFERENCE_LENGTH) {
+    throw new DemoApiError(
+      400,
+      "INVALID_REQUEST",
+      `reference must not exceed ${MAX_REFERENCE_LENGTH} characters.`,
+    );
+  }
+
+  return amountScaled;
+}
+
+function buildTransferFingerprint(
+  networkId: string,
+  req: CreateTransferRequest,
+  amountScaled: bigint,
+): string {
+  return JSON.stringify({
+    networkId,
+    from: {
+      institutionId: req.from.institutionId,
+      accountReference: req.from.accountReference,
+    },
+    to: {
+      institutionId: req.to.institutionId,
+      accountReference: req.to.accountReference,
+    },
+    amountScaled: amountScaled.toString(),
+    currency: req.money.currency.toUpperCase(),
+    reference: req.reference,
+  });
+}
+
+function requireRoutableParticipant(
+  network: Network,
+  institutionId: string,
+  capability: Capability,
+): Institution {
+  if (!network.memberIds.includes(institutionId)) {
+    throw new DemoApiError(
+      422,
+      "NOT_A_MEMBER",
+      `Institution '${institutionId}' is not a member of network '${network.id}'.`,
+    );
+  }
+  const inst = state.institutions.find((i) => i.id === institutionId);
+  if (!inst) {
+    throw new DemoApiError(
+      422,
+      "NOT_A_MEMBER",
+      `Institution '${institutionId}' is not a member of network '${network.id}'.`,
+    );
+  }
+  if (inst.status !== "ACTIVE") {
+    throw new DemoApiError(
+      422,
+      "INSTITUTION_SUSPENDED",
+      `Institution '${institutionId}' is suspended and cannot process transactions.`,
+    );
+  }
+  if (!inst.capabilities.includes(capability)) {
+    throw new DemoApiError(
+      422,
+      "CAPABILITY_NOT_SUPPORTED",
+      `Institution '${institutionId}' has not declared capability ${capability}.`,
+    );
+  }
+  return inst;
+}
+
+function validateTransferRouting(networkId: string, req: CreateTransferRequest): void {
+  const network = state.networks.find((n) => n.id === networkId);
+  if (!network) {
+    throw new DemoApiError(404, "NETWORK_NOT_FOUND", `No network with id '${networkId}'.`);
+  }
+  requireRoutableParticipant(network, req.from.institutionId, "ACCOUNT_DEBIT");
+  requireRoutableParticipant(network, req.to.institutionId, "ACCOUNT_CREDIT");
+  if (!network.currencies.includes(req.money.currency)) {
+    throw new DemoApiError(
+      422,
+      "ROUTING_ERROR",
+      `Currency '${req.money.currency}' is not supported on network '${networkId}'.`,
+    );
+  }
+}
+
+type LegCheckResult =
+  | { ok: true; account: DemoAccount }
+  | { ok: false; reasonCode: "AC01" | "AC04" | "AM03" | "AM04"; message: string };
+
+function evaluateAccountLeg(
+  institutionId: string,
+  accountReference: string,
+  currency: string,
+  direction: "DEBIT" | "CREDIT",
+  amountScaled: bigint,
+): LegCheckResult {
+  const account = state.accounts.get(accountKey(institutionId, accountReference));
+  if (!account) {
+    return { ok: false, reasonCode: "AC01", message: "Account does not exist." };
+  }
+  if (account.closed) {
+    return { ok: false, reasonCode: "AC04", message: "Account is closed." };
+  }
+  if (account.currency !== currency) {
+    return {
+      ok: false,
+      reasonCode: "AM03",
+      message: `Currency '${currency}' is not supported by account '${institutionId}:${accountReference}' (${account.currency}).`,
+    };
+  }
+  if (direction === "DEBIT" && account.balanceScaled < amountScaled) {
+    return { ok: false, reasonCode: "AM04", message: "Insufficient funds." };
+  }
+  return { ok: true, account };
+}
+
+function reverseAppliedDebitAndReject(
+  txId: string,
+  transfer: TransferResponse,
+  amountScaled: bigint,
+  reasonCode: string,
+  emitter: "FINSIM" | "DESTINATION",
+  details: string,
+  events: TraceEventDto[],
+  stages: TransferResponse["stageHistory"],
+  step: (ms: number) => { at: string; virtualAt: string },
+  reversalStage: DemoExecutionStage,
+): TransferResponse {
+  const reversalFault = consumeMatchingFault(transfer.from.institutionId, reversalStage);
+  if (reversalFault?.type === "TIMEOUT") {
+    events.push({
+      ...step(5),
+      kind: "FAULT_INJECTED",
+      stage: "RESOLUTION",
+      target: transfer.from.institutionId,
+      faultId: reversalFault.faultId,
+    });
+    events.push({
+      ...step(110),
+      kind: "OUTBOUND_CALL",
+      stage: "RESOLUTION",
+      target: transfer.from.institutionId,
+      request: {
+        method: "POST",
+        path: "/finsim/v1/payments",
+        reversalOf: txId,
+      },
+      response: {
+        error: "SOCKET_TIMEOUT",
+        message: "Compensating reversal timed out; remains UNKNOWN (REVERSE_DEBIT)",
+      },
+      durationMs: 110,
+    });
+    if (transfer.state !== "UNKNOWN") {
+      events.push({
+        ...step(2),
+        kind: "STATE_CHANGE",
+        stage: reversalStage,
+        fromState: transfer.state,
+        toState: "UNKNOWN",
+      });
+    }
+    state.pendingRejectionReasons.set(txId, reasonCode);
+    const updated: TransferResponse = {
+      ...transfer,
+      state: "UNKNOWN",
+      currentStage: "REVERSAL",
+      reasonCode: null,
+      emittedBy: null,
+      pendingAction: "REVERSE_DEBIT",
+      stageHistory: [
+        ...stages,
+        {
+          stage: "CREDIT_LEG",
+          outcome: "UNKNOWN",
+          at: step(0).at,
+          details: `${details}; compensating debit reversal timed out`,
+        },
+      ],
+    };
+    state.transfers.set(txId, updated);
+    state.traces.set(txId, events);
+    return updated;
+  }
+
+  const fromAcct = state.accounts.get(
+    accountKey(transfer.from.institutionId, transfer.from.accountReference),
+  );
+  if (fromAcct && (state.appliedLegs.get(txId)?.has("DEBIT") ?? false)) {
+    fromAcct.balanceScaled += amountScaled;
+    state.appliedLegs.get(txId)?.delete("DEBIT");
+  }
+
+  events.push({
+    ...step(26),
+    kind: "OUTBOUND_CALL",
+    stage: "REVERSAL",
+    target: transfer.from.institutionId,
+    request: {
+      transactionId: `${txId}-rev`,
+      leg: "CREDIT",
+      reversalOf: txId,
+      accountReference: transfer.from.accountReference,
+      money: transfer.money,
+      provenance: "SYNTHETIC",
+    },
+    response: { status: "COMPLETED", leg: "CREDIT", reversalOf: txId },
+    durationMs: 26,
+  });
+  events.push({
+    ...step(3),
+    kind: "STATE_CHANGE",
+    stage: "REVERSAL",
+    fromState: transfer.state,
+    toState: "REJECTED",
+  });
+
+  state.pendingRejectionReasons.delete(txId);
+  const updated: TransferResponse = {
+    ...transfer,
+    state: "REJECTED",
+    currentStage: "REVERSAL",
+    reasonCode,
+    emittedBy: emitter,
+    pendingAction: "NONE",
+    stageHistory: [
+      ...stages,
+      {
+        stage: "REVERSAL",
+        outcome: "REJECTED",
+        at: step(0).at,
+        details,
+      },
+    ],
+  };
+  state.transfers.set(txId, updated);
+  state.traces.set(txId, events);
+  return updated;
 }
 
 export const demoEngine = {
@@ -212,26 +689,72 @@ export const demoEngine = {
   },
 
   registerInstitution(req: RegisterInstitutionRequest): Institution {
-    if (!req.id.trim() || !req.name.trim() || !req.baseUrl.trim()) {
-      throw new DemoApiError(400, "BAD_REQUEST", "id, name, and baseUrl are required.");
+    if (
+      !req ||
+      typeof req.id !== "string" ||
+      !SLUG_PATTERN.test(req.id) ||
+      typeof req.name !== "string" ||
+      !req.name.trim() ||
+      req.name.length > 100 ||
+      typeof req.baseUrl !== "string" ||
+      !req.baseUrl.trim()
+    ) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        "id (2-63 lowercase/digit/hyphen), name (1-100 chars), and baseUrl are required.",
+      );
     }
+    if (!SUPPORTED_INSTITUTION_TYPES.has(req.type)) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        `Unsupported institution type '${String(req.type)}'.`,
+      );
+    }
+    if (
+      !Array.isArray(req.capabilities) ||
+      req.capabilities.length === 0 ||
+      req.capabilities.some((cap) => !SUPPORTED_CAPABILITIES.has(cap))
+    ) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        "At least one valid capability must be declared.",
+      );
+    }
+
+    const trimmedName = req.name.trim();
+    const normalizedUrl = normalizeBaseUrl(req.baseUrl);
+    const normalizedCaps = normalizeCapabilities(req.capabilities);
+
     const existing = state.institutions.find((i) => i.id === req.id);
     if (existing) {
-      if (existing.baseUrl === req.baseUrl && existing.name === req.name) {
+      const existingCaps = normalizeCapabilities(existing.capabilities);
+      const sameCaps =
+        existingCaps.length === normalizedCaps.length &&
+        existingCaps.every((cap, i) => cap === normalizedCaps[i]);
+      if (
+        normalizeBaseUrl(existing.baseUrl) === normalizedUrl &&
+        existing.name.trim() === trimmedName &&
+        existing.type === req.type &&
+        sameCaps
+      ) {
         return existing;
       }
       throw new DemoApiError(
         409,
-        "INSTITUTION_CONFLICT",
-        `Institution '${req.id}' already exists with a different definition.`,
+        "INSTITUTION_ALREADY_EXISTS",
+        `An institution with id '${req.id}' already exists with a different definition.`,
       );
     }
+
     const created: Institution = {
-      id: req.id.trim(),
-      name: req.name.trim(),
+      id: req.id,
+      name: trimmedName,
       type: req.type,
-      baseUrl: req.baseUrl.trim(),
-      capabilities: req.capabilities,
+      baseUrl: normalizedUrl,
+      capabilities: normalizedCaps,
       status: "ACTIVE",
       provenance: "SYNTHETIC",
     };
@@ -246,7 +769,7 @@ export const demoEngine = {
   getNetworkDirectory(networkId: string): NetworkDirectory {
     const net = state.networks.find((n) => n.id === networkId);
     if (!net) {
-      throw new DemoApiError(404, "NOT_FOUND", `Network '${networkId}' not found.`);
+      throw new DemoApiError(404, "NETWORK_NOT_FOUND", `No network with id '${networkId}'.`);
     }
     const participants = state.institutions.filter(
       (i) => net.memberIds.includes(i.id) && i.status === "ACTIVE",
@@ -262,14 +785,22 @@ export const demoEngine = {
   addNetworkMember(networkId: string, institutionId: string): Network {
     const net = state.networks.find((n) => n.id === networkId);
     if (!net) {
-      throw new DemoApiError(404, "NOT_FOUND", `Network '${networkId}' not found.`);
+      throw new DemoApiError(404, "NETWORK_NOT_FOUND", `No network with id '${networkId}'.`);
     }
-    const inst = state.institutions.find((i) => i.id === institutionId);
+    if (typeof institutionId !== "string" || !institutionId.trim()) {
+      throw new DemoApiError(400, "INVALID_INSTITUTION", "institutionId must not be blank.");
+    }
+    const trimmedInstId = institutionId.trim();
+    const inst = state.institutions.find((i) => i.id === trimmedInstId);
     if (!inst) {
-      throw new DemoApiError(404, "NOT_FOUND", `Institution '${institutionId}' not found.`);
+      throw new DemoApiError(
+        404,
+        "INSTITUTION_NOT_FOUND",
+        `No institution with id '${trimmedInstId}'.`,
+      );
     }
-    if (!net.memberIds.includes(institutionId)) {
-      net.memberIds = [...net.memberIds, institutionId];
+    if (!net.memberIds.includes(trimmedInstId)) {
+      net.memberIds = [...net.memberIds, trimmedInstId];
     }
     return { ...net };
   },
@@ -342,8 +873,58 @@ export const demoEngine = {
   },
 
   addFault(rule: FaultRuleDto): FaultRuleDto {
-    if (!rule.target.trim()) {
-      throw new DemoApiError(400, "BAD_REQUEST", "target institution is required.");
+    if (!rule || typeof rule.target !== "string" || !rule.target.trim()) {
+      throw new DemoApiError(400, "INVALID_REQUEST", "Target institution is required.");
+    }
+    const trimmedTarget = rule.target.trim();
+    if (trimmedTarget.length > MAX_IDENTIFIER_LENGTH) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        `Target institution must be at most ${MAX_IDENTIFIER_LENGTH} characters.`,
+      );
+    }
+    if (rule.type === "DELAY") {
+      if (
+        rule.delayMs !== undefined &&
+        rule.delayMs !== null &&
+        (!Number.isFinite(rule.delayMs) || rule.delayMs < 0)
+      ) {
+        throw new DemoApiError(
+          400,
+          "INVALID_REQUEST",
+          "delayMs must be non-negative for DELAY fault type.",
+        );
+      }
+    }
+    if (
+      rule.probability !== undefined &&
+      rule.probability !== null &&
+      (!Number.isFinite(rule.probability) || rule.probability < 0.0 || rule.probability > 1.0)
+    ) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        "probability must be between 0.0 and 1.0 inclusive.",
+      );
+    }
+    if (
+      rule.times !== undefined &&
+      rule.times !== null &&
+      (!Number.isInteger(rule.times) || rule.times <= 0)
+    ) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        "times must be greater than 0 if specified.",
+      );
+    }
+    if (
+      rule.seed !== undefined &&
+      rule.seed !== null &&
+      !Number.isSafeInteger(rule.seed)
+    ) {
+      throw new DemoApiError(400, "INVALID_REQUEST", "seed must be an integer if specified.");
     }
     const normalizedStage = rule.stage?.trim()
       ? (rule.stage.trim().toUpperCase() as FaultStage)
@@ -351,7 +932,7 @@ export const demoEngine = {
     if (normalizedStage && !SUPPORTED_FAULT_STAGES.has(normalizedStage)) {
       throw new DemoApiError(
         400,
-        "BAD_REQUEST",
+        "INVALID_REQUEST",
         `Unsupported fault stage '${rule.stage}'. Supported stages: DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL, RESOLVE_REVERSAL.`,
       );
     }
@@ -359,18 +940,21 @@ export const demoEngine = {
     if (behavior === "RESPONSE_LOST_AFTER_PROCESSING" && rule.type !== "TIMEOUT") {
       throw new DemoApiError(
         400,
-        "BAD_REQUEST",
+        "INVALID_REQUEST",
         "RESPONSE_LOST_AFTER_PROCESSING behavior is only supported for TIMEOUT faults.",
       );
     }
+    const faultId = `flt-${String(state.faultSeq++).padStart(4, "0")}`;
     const created: FaultRuleDto = {
       ...rule,
+      target: trimmedTarget,
       stage: normalizedStage ?? null,
       behavior,
-      faultId: `flt-${String(state.faultSeq++).padStart(4, "0")}`,
+      faultId,
       probability: rule.probability ?? 1.0,
     };
     state.faults.push(created);
+    state.prngs.delete(faultId);
     return created;
   },
 
@@ -380,10 +964,12 @@ export const demoEngine = {
       throw new DemoApiError(404, "NOT_FOUND", `Fault '${faultId}' not found.`);
     }
     state.faults.splice(idx, 1);
+    state.prngs.delete(faultId);
   },
 
   clearFaults(): void {
     state.faults = [];
+    state.prngs.clear();
   },
 
   createTransfer(
@@ -391,18 +977,10 @@ export const demoEngine = {
     idempotencyKey: string,
     req: CreateTransferRequest,
   ): TransferResponse {
-    if (!idempotencyKey.trim()) {
-      throw new DemoApiError(400, "BAD_REQUEST", "Idempotency-Key header is required.");
-    }
-    if (!req.reference.trim()) {
-      throw new DemoApiError(400, "BAD_REQUEST", "reference must not be blank.");
-    }
-    const amountNum = Number(req.money.amount);
-    if (Number.isNaN(amountNum) || amountNum <= 0) {
-      throw new DemoApiError(400, "BAD_REQUEST", "amount must be a positive decimal string.");
-    }
+    validateIdempotencyKey(idempotencyKey);
+    const amountScaled = validateTransferRequest(networkId, req);
 
-    const fingerprint = JSON.stringify({ networkId, req });
+    const fingerprint = buildTransferFingerprint(networkId, req, amountScaled);
     const prev = state.idempotencyIndex.get(idempotencyKey);
     if (prev) {
       if (prev.fingerprint !== fingerprint) {
@@ -422,6 +1000,8 @@ export const demoEngine = {
       }
       return existing;
     }
+
+    validateTransferRouting(networkId, req);
 
     const txId = `tx-${String(state.seq++).padStart(5, "0")}`;
     const events: TraceEventDto[] = [];
@@ -478,14 +1058,19 @@ export const demoEngine = {
       });
     }
 
-    const fromKey = accountKey(req.from.institutionId, req.from.accountReference);
-    const fromBal = state.balances.get(fromKey) ?? 1000.0;
+    const debitCheck = evaluateAccountLeg(
+      req.from.institutionId,
+      req.from.accountReference,
+      req.money.currency,
+      "DEBIT",
+      amountScaled,
+    );
 
     if (debitFault?.type === "TIMEOUT") {
       const lostAckAfterProcessing =
-        debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && fromBal >= amountNum;
+        debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && debitCheck.ok;
       if (lostAckAfterProcessing) {
-        state.balances.set(fromKey, Number((fromBal - amountNum).toFixed(2)));
+        debitCheck.account.balanceScaled -= amountScaled;
         markLegApplied(txId, "DEBIT");
       }
       events.push({
@@ -539,14 +1124,18 @@ export const demoEngine = {
 
     const debitDelay = debitFault?.type === "DELAY" ? debitFault.delayMs ?? 350 : 28;
 
-    if (fromBal < amountNum) {
+    if (!debitCheck.ok) {
       events.push({
         ...step(debitDelay),
         kind: "OUTBOUND_CALL",
         stage: "DEBIT_LEG",
         target: req.from.institutionId,
         request: debitReqPayload,
-        response: { status: "REJECTED", reasonCode: "AM04", message: "Insufficient funds" },
+        response: {
+          status: "REJECTED",
+          reasonCode: debitCheck.reasonCode,
+          message: debitCheck.message,
+        },
         durationMs: debitDelay,
       });
       events.push({
@@ -560,13 +1149,13 @@ export const demoEngine = {
         stage: "DEBIT_LEG",
         outcome: "REJECTED",
         at: nowIso(t),
-        details: `Source rejected debit with AM04 (balance ${fromBal.toFixed(2)})`,
+        details: `Source rejected debit with ${debitCheck.reasonCode}: ${debitCheck.message}`,
       });
       const transfer: TransferResponse = {
         transactionId: txId,
         state: "REJECTED",
         currentStage: "DEBIT_LEG",
-        reasonCode: "AM04",
+        reasonCode: debitCheck.reasonCode,
         emittedBy: "SOURCE",
         pendingAction: "NONE",
         needsManualReview: false,
@@ -584,7 +1173,7 @@ export const demoEngine = {
     }
 
     // Apply debit
-    state.balances.set(fromKey, Number((fromBal - amountNum).toFixed(2)));
+    debitCheck.account.balanceScaled -= amountScaled;
     markLegApplied(txId, "DEBIT");
     events.push({
       ...step(debitDelay),
@@ -635,14 +1224,19 @@ export const demoEngine = {
       });
     }
 
-    const toKey = accountKey(req.to.institutionId, req.to.accountReference);
-    const toBal = state.balances.get(toKey) ?? 500.0;
+    const creditCheck = evaluateAccountLeg(
+      req.to.institutionId,
+      req.to.accountReference,
+      req.money.currency,
+      "CREDIT",
+      amountScaled,
+    );
 
     if (creditFault?.type === "TIMEOUT") {
       const lostAckAfterProcessing =
-        creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
+        creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && creditCheck.ok;
       if (lostAckAfterProcessing) {
-        state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+        creditCheck.account.balanceScaled += amountScaled;
         markLegApplied(txId, "CREDIT");
       }
       events.push({
@@ -697,7 +1291,59 @@ export const demoEngine = {
     }
 
     const creditDelay = creditFault?.type === "DELAY" ? creditFault.delayMs ?? 350 : 32;
-    state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+
+    if (!creditCheck.ok) {
+      events.push({
+        ...step(creditDelay),
+        kind: "OUTBOUND_CALL",
+        stage: "CREDIT_LEG",
+        target: req.to.institutionId,
+        request: creditReqPayload,
+        response: {
+          status: "REJECTED",
+          reasonCode: creditCheck.reasonCode,
+          message: creditCheck.message,
+        },
+        durationMs: creditDelay,
+      });
+      stages.push({
+        stage: "CREDIT_LEG",
+        outcome: "REJECTED",
+        at: nowIso(t),
+        details: `Destination rejected credit with ${creditCheck.reasonCode}: ${creditCheck.message}`,
+      });
+      const baseTransfer: TransferResponse = {
+        transactionId: txId,
+        state: "IN_PROGRESS",
+        currentStage: "CREDIT_LEG",
+        reasonCode: null,
+        emittedBy: null,
+        pendingAction: "NONE",
+        needsManualReview: false,
+        from: req.from,
+        to: req.to,
+        money: req.money,
+        reference: req.reference,
+        stageHistory: stages,
+        provenance: "SYNTHETIC",
+      };
+      const result = reverseAppliedDebitAndReject(
+        txId,
+        baseTransfer,
+        amountScaled,
+        creditCheck.reasonCode,
+        "DESTINATION",
+        `Destination rejected credit (${creditCheck.reasonCode}); reversed source debit cleanly`,
+        events,
+        stages,
+        step,
+        "REVERSAL",
+      );
+      state.idempotencyIndex.set(idempotencyKey, { fingerprint, transactionId: txId });
+      return result;
+    }
+
+    creditCheck.account.balanceScaled += amountScaled;
     markLegApplied(txId, "CREDIT");
 
     events.push({
@@ -777,10 +1423,18 @@ export const demoEngine = {
     if (!tx) {
       throw new DemoApiError(404, "NOT_FOUND", `Transfer '${transactionId}' not found.`);
     }
-    if (tx.state !== "UNKNOWN") {
+    if (tx.state === "COMPLETED" || tx.state === "REJECTED") {
       return tx;
     }
+    if (tx.state !== "UNKNOWN") {
+      throw new DemoApiError(
+        409,
+        "TRANSFER_NOT_RESOLVABLE",
+        `Transfer '${transactionId}' is in state '${tx.state}' and cannot be resolved.`,
+      );
+    }
 
+    const amountScaled = parsePositiveScaledAmount(tx.money.amount);
     const events = state.traces.get(transactionId) ?? [];
     let t = 0;
     const step = (ms: number) => {
@@ -789,6 +1443,23 @@ export const demoEngine = {
     };
 
     events.push({ ...step(0), kind: "STAGE", stage: "RESOLUTION" });
+
+    // Case 0: Destination credit definitively rejected earlier; complete pending reversal
+    if (tx.pendingAction === "REVERSE_DEBIT") {
+      const pendingReason = state.pendingRejectionReasons.get(transactionId) ?? "MS03";
+      return reverseAppliedDebitAndReject(
+        transactionId,
+        tx,
+        amountScaled,
+        pendingReason,
+        "DESTINATION",
+        `Completed pending debit reversal after destination rejection (${pendingReason})`,
+        events,
+        tx.stageHistory,
+        step,
+        "RESOLVE_REVERSAL",
+      );
+    }
 
     // Case 1: DEBIT leg timed out -> query source -> 404 or reverse if debited -> REJECTED FINSIM_TIMEOUT
     if (tx.currentStage === "DEBIT_LEG") {
@@ -815,10 +1486,12 @@ export const demoEngine = {
       }
 
       if (debitApplied) {
-        const amountNum = Number(tx.money.amount);
-        const fromKey = accountKey(tx.from.institutionId, tx.from.accountReference);
-        const fromBal = state.balances.get(fromKey) ?? 1000.0;
-        state.balances.set(fromKey, Number((fromBal + amountNum).toFixed(2)));
+        const fromAcct = state.accounts.get(
+          accountKey(tx.from.institutionId, tx.from.accountReference),
+        );
+        if (fromAcct) {
+          fromAcct.balanceScaled += amountScaled;
+        }
         state.appliedLegs.get(transactionId)?.delete("DEBIT");
 
         events.push({
@@ -839,8 +1512,12 @@ export const demoEngine = {
           kind: "OUTBOUND_CALL",
           stage: "RESOLUTION",
           target: tx.from.institutionId,
-          request: { method: "POST", path: `/finsim/v1/payments/${transactionId}/reverse` },
-          response: { status: "REVERSED", leg: "DEBIT" },
+          request: {
+            method: "POST",
+            path: "/finsim/v1/payments",
+            reversalOf: transactionId,
+          },
+          response: { status: "COMPLETED", leg: "CREDIT", reversalOf: transactionId },
           durationMs: 26,
         });
       } else {
@@ -918,7 +1595,8 @@ export const demoEngine = {
           status: 200,
           paymentStatus: "COMPLETED",
           leg: "CREDIT",
-          message: "Credit already applied at participant (RESPONSE_LOST_AFTER_PROCESSING); reconciled without duplicate credit",
+          message:
+            "Credit already applied at participant (RESPONSE_LOST_AFTER_PROCESSING); reconciled without duplicate credit",
         },
         durationMs: 22,
       });
@@ -929,14 +1607,56 @@ export const demoEngine = {
         stage: "RESOLUTION",
         target: tx.to.institutionId,
         request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
-        response: { status: 404, message: "Credit leg never arrived; safe to retry with same Idempotency-Key" },
+        response: {
+          status: 404,
+          message: "Credit leg never arrived; safe to retry with same Idempotency-Key",
+        },
         durationMs: 22,
       });
 
-      const amountNum = Number(tx.money.amount);
-      const toKey = accountKey(tx.to.institutionId, tx.to.accountReference);
-      const toBal = state.balances.get(toKey) ?? 500.0;
-      state.balances.set(toKey, Number((toBal + amountNum).toFixed(2)));
+      const creditCheck = evaluateAccountLeg(
+        tx.to.institutionId,
+        tx.to.accountReference,
+        tx.money.currency,
+        "CREDIT",
+        amountScaled,
+      );
+      if (!creditCheck.ok) {
+        events.push({
+          ...step(34),
+          kind: "OUTBOUND_CALL",
+          stage: "RESOLUTION",
+          target: tx.to.institutionId,
+          request: {
+            transactionId,
+            leg: "CREDIT",
+            accountReference: tx.to.accountReference,
+            money: tx.money,
+            reference: tx.reference,
+            retry: true,
+          },
+          response: {
+            status: "REJECTED",
+            reasonCode: creditCheck.reasonCode,
+            message: creditCheck.message,
+          },
+          durationMs: 34,
+        });
+        return reverseAppliedDebitAndReject(
+          transactionId,
+          tx,
+          amountScaled,
+          creditCheck.reasonCode,
+          "DESTINATION",
+          `Destination rejected retried credit (${creditCheck.reasonCode}); reversed source debit cleanly`,
+          events,
+          tx.stageHistory,
+          step,
+          "RESOLVE_REVERSAL",
+        );
+      }
+
+      creditCheck.account.balanceScaled += amountScaled;
       markLegApplied(transactionId, "CREDIT");
 
       events.push({
