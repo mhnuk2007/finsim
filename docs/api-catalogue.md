@@ -1,0 +1,196 @@
+# FinSim Canonical API Endpoint Catalogue
+
+> **Status & Source of Truth:** This catalogue is the contributor index across both FinSim HTTP surfaces (`finsim/v1` and `/api/v1`). For **implemented** v1 contract details, [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml) is authoritative (if this page and the OpenAPI spec disagree, the OpenAPI spec wins). Everything marked **`[Proposed]`** or **`[Planned]`** does **not** exist on `main` yet and is subject to ADR review before implementation.
+
+## Status Taxonomy
+
+| Badge | Meaning |
+|---|---|
+| **`[Implemented]`** | Implemented in `finsim-api` / `finsim-registry` (or sample participants for `/finsim/v1/*`) and verified by tests on `main`. |
+| **`[Proposed]`** | Endpoint shape proposed in an open ADR pull request under [`GOVERNANCE.md`](../GOVERNANCE.md) review; not yet implemented on `main`. |
+| **`[Planned]`** | Tracked Milestone 2, Milestone 3, or Horizon roadmap item without an accepted implementation on `main` yet. |
+
+---
+
+## Governance, ADR & Security Rules
+
+### When an ADR Is Required ([`CONTRIBUTING.md`](../CONTRIBUTING.md#when-you-need-an-adr))
+
+Per [`CONTRIBUTING.md`](../CONTRIBUTING.md), an **Architecture Decision Record** under `docs/adr/` (templated from [`docs/adr/0000-template.md`](adr/0000-template.md) and subject to the 7-day comment period in [`GOVERNANCE.md`](../GOVERNANCE.md)) is **required** before changing any of:
+
+1. The `finsim/v1` participant contract (endpoints, fields, error codes, or semantics).
+2. Payment or other aggregate state machines (states or allowed transitions).
+3. Module boundaries (enforced by ArchUnit).
+4. Any rule listed under **Locked rules** in [`docs/roadmap.md`](roadmap.md#7-locked-rules).
+
+### Security & Hosted `prod` Guards ([`SECURITY.md`](../SECURITY.md))
+
+- **Local-sandbox authentication boundary:** Per [`SECURITY.md`](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have **no authentication** and must not be exposed directly to untrusted networks without network isolation or an operator guard.
+- **`prod` profile SSRF protection ([`application-prod.yml`](../finsim-api/src/main/resources/application-prod.yml)):** `finsim.registry.allow-private-addresses` defaults to `false` (`FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false`), blocking RFC 1918, loopback, CGNAT (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and link-local cloud metadata addresses (`169.254.169.254`, `fe80::/10`) while allowing only explicit `FINSIM_REGISTRY_INTERNAL_HOSTS` (see [`docs/deployment-oracle-cloud.md`](deployment-oracle-cloud.md)).
+- **`prod` simulation-control guard ([ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md)):** `finsim.simulation.control-enabled` defaults to `true` locally and `false` in `prod` (`FINSIM_SIMULATION_CONTROL_ENABLED=false`). `SimulationControlGuard` rejects mutating simulation-control endpoints (`POST /api/v1/clock/advance` today, plus proposed `/api/v1/simulations/*` snapshots and reset) with `403 SIMULATION_CONTROL_DISABLED` when disabled.
+- **Hosted mutating-endpoint & Cockpit guards (open M1/M2 follow-ups):** Shared `prod` mutating-endpoint protection across `/api/v1/*` (`#177`) and optional Web Cockpit operator bearer-token / read-only `prod` mode (`#214`) are tracked separately.
+
+---
+
+## 1. Participant Contract (`/finsim/v1/*`)
+
+Implemented by **external participant institutions** (e.g., `samples/bank-java`, `samples/bank-python`, `samples/bank-node`, `samples/bank-go`, `samples/atm-java`, or custom services in any language) and invoked **outbound** by FinSim (`ParticipantClient`). FinSim never reads or writes a participant's database directly.
+
+### 1.1 Mandatory Core (Every Institution)
+
+| Method & Path | Status | HTTP Statuses | Purpose & Contract Notes |
+|---|---|---|---|
+| `GET /finsim/v1/institution/health` | `[Implemented]` | `200` | Liveness/readiness and supported contract versions. Specified in [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml). |
+| `GET /finsim/v1/institution/capabilities` | `[Implemented]` | `200` | Declares `institutionType` (`BANK`, `MERCHANT`, `PAYMENT_GATEWAY`, `ATM`, `CUSTOM`), `capabilities`, and supported ISO currencies. FinSim routes only to declared capabilities. |
+| `POST /finsim/v1/payments` | `[Implemented]` | `201`, `200`, `400`, `409`, `422` | Apply a single `DEBIT` or `CREDIT` leg (`provenance: SYNTHETIC`). Requires `Idempotency-Key` (8–128 chars): identical replay returns `200`, conflicting payload returns `409 IDEMPOTENCY_CONFLICT`, business rejection returns `422` with `reasonCode`. |
+| `GET /finsim/v1/payments/{transactionId}?leg=DEBIT\|CREDIT` | `[Implemented]` | `200`, `400`, `404` | Authoritative leg status (`ACCEPTED`, `COMPLETED`, or `REJECTED`; participants **never** return `UNKNOWN`). Used by `POST /api/v1/transfers/{transactionId}/resolve` per [ADR 0001](adr/0001-resolving-unknown-transfers.md). |
+
+### 1.2 Capability-Gated Optional Extensions
+
+FinSim routes to these endpoints **only** when the participant advertises the matching capability in `GET /finsim/v1/institution/capabilities`:
+
+| Capability | Method & Path | Status | HTTP Statuses | Purpose & Contract Notes |
+|---|---|---|---|---|
+| `CASH_DISPENSE` | `POST /finsim/v1/atm/dispenses` | `[Implemented]` | `201`, `200`, `400`, `409`, `422` | Execute physical cash dispense at an ATM participant ([ADR 0002](adr/0002-atm-participant-and-partial-dispense.md), `#33`/`#251`). Requires `Idempotency-Key`. Returns `DISPENSED`, `PARTIALLY_DISPENSED`, `NOT_DISPENSED`, or `DIAGNOSTICS_PENDING`. |
+| `CASH_DISPENSE` + `STATUS_QUERY` | `GET /finsim/v1/atm/dispenses/{transactionId}` | `[Implemented]` | `200`, `404` | Query physical dispense outcome (`DIAGNOSTICS_PENDING` when unsettled; `404 LEG_NOT_FOUND` if never received). |
+| `ACCOUNT_INQUIRY` | Account/balance inquiry endpoint *(path TBD via ADR)* | `[Planned]` | — | Optional M2 pre-transfer/balance inquiry (`#171`). Must remain strictly capability-gated so existing 4-endpoint M1 institutions do not require changes. |
+| `CARD_AUTHORIZATION` | Card authorization / void / expiry participant extension | `[Proposed]` | — | Optional capability-gated issuer hold lifecycle proposed under `#204` / PR `#261` (ADR 0004). Captures execute via standard sibling `Transfer` legs (`POST /finsim/v1/payments`). |
+
+> [!IMPORTANT]
+> **Contract boundary:** Never place platform orchestration, settlement, dispute, reversal, or refund resources under `/finsim/v1/*` (no `/finsim/v1/transfers`, `/finsim/v1/reversals`, `/finsim/v1/refunds`, or `/finsim/v1/settlements`). Reversals, ATM unfulfilled-amount compensations, and card refunds all execute as `POST /finsim/v1/payments` legs. Local sample helper routes such as `/sample/accounts` (`samples/bank-java`) and `/sample/cassettes*` or `/sample/faults` (`samples/atm-java`) are sample utilities only—not part of the `finsim/v1` contract.
+
+---
+
+## 2. Platform / Network API (`/api/v1/*`): Implemented
+
+Implemented by FinSim (`finsim-registry` and `finsim-api`) and called by developers, `finsim-cli`, and the Web Cockpit (`web/`). All routes below exist on `main` and are documented in [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml).
+
+### 2.1 Registry & Discovery (`finsim-registry`)
+
+Registration and network administration calls use natural-key idempotency instead of an `Idempotency-Key` header (see [`docs/registry.md`](registry.md)).
+
+| Method & Path | Status | HTTP Statuses | Purpose & Notes |
+|---|---|---|---|
+| `POST /api/v1/institutions` | `[Implemented]` | `201`, `200`, `400`, `409` | Register an institution (identical repeat returns `200`; conflicting definition returns `409 INSTITUTION_ALREADY_EXISTS`; private `baseUrl` checks enforced). |
+| `GET /api/v1/institutions` | `[Implemented]` | `200` | List all registered institutions sorted by `id`. |
+| `GET /api/v1/institutions/{id}` | `[Implemented]` | `200`, `404` | Inspect one registered institution (`404 INSTITUTION_NOT_FOUND`). |
+| `POST /api/v1/networks` | `[Implemented]` | `201`, `200`, `400`, `409` | Create a custom network (`#205`/`#252`; `sandbox-v1` scheme; identical trimmed `name` + currency set returns `200`; conflict returns `409 NETWORK_ALREADY_EXISTS`). |
+| `GET /api/v1/networks` | `[Implemented]` | `200` | List all networks sorted by `id`. |
+| `GET /api/v1/networks/{networkId}` | `[Implemented]` | `200`, `404` | Inspect one network, including `memberIds`, `currencies`, and `scheme`. |
+| `GET /api/v1/networks/{networkId}/directory` | `[Implemented]` | `200`, `404` | Dynamic participant directory discovery (active members, `baseUrl`s, declared capabilities). |
+| `POST /api/v1/networks/{networkId}/members` | `[Implemented]` | `200`, `400`, `404` | Add an institution to a network (idempotent). |
+
+### 2.2 Transfers & Orchestration (`TransferController`)
+
+| Method & Path | Status | HTTP Statuses | Purpose & Notes |
+|---|---|---|---|
+| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409`, `422` | Initiate a bank-to-bank transfer on `networkId`. Requires `Idempotency-Key`. Identical replay returns `200`; conflict returns `409 IDEMPOTENCY_CONFLICT`; business rejection returns `Transfer` with `state: REJECTED` and `reasonCode`; routing/capability check failures return `422`. |
+| `GET /api/v1/transfers/{transactionId}` | `[Implemented]` | `200`, `404` | Fetch current transfer state (`CREATED`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `REJECTED`, `UNKNOWN`) and stage history. |
+| `GET /api/v1/transfers/{transactionId}/trace` | `[Implemented]` | `200`, `404` | Fetch append-only execution trace (stages, outbound participant calls, injected faults, optional `virtualAt`, and `TIME_ADVANCED` events). |
+| `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
+
+### 2.3 ATM Withdrawals (`AtmWithdrawalController`)
+
+| Method & Path | Status | HTTP Statuses | Purpose & Notes |
+|---|---|---|---|
+| `POST /api/v1/networks/{networkId}/atm/withdrawals` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Orchestrate an ATM withdrawal (`DEBIT` issuing bank, `CASH_DISPENSE` at ATM terminal, compensating `CREDIT` on unfulfilled amount; requires `Idempotency-Key`; `#33`/`#251`). |
+| `GET /api/v1/atm/withdrawals/{transactionId}` | `[Implemented]` | `200`, `404` | Inspect requested/dispensed/unfulfilled amounts, hardware state, reconciliation flags, and adjustment transaction link. |
+| `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` | `[Implemented]` | `200`, `400`, `404`, `409` | Deliver idempotent physical `DISPENSE_STATUS_CONFIRMED` notification; conflicting outcome returns `409 ATM_CONFLICTING_OUTCOME` without duplicate compensation. |
+
+### 2.4 Fault Injection (`FaultController`)
+
+| Method & Path | Status | HTTP Statuses | Purpose & Notes |
+|---|---|---|---|
+| `POST /api/v1/faults` | `[Implemented]` | `201`, `400` | Register a fault rule (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`), optionally scoped by `targetStage`, `timeoutBehavior` (`NONE`, `RESPONSE_LOST_AFTER_PROCESSING`), `times`, and deterministic PRNG `seed`. |
+| `GET /api/v1/faults` | `[Implemented]` | `200` | List active fault rules. |
+| `DELETE /api/v1/faults` | `[Implemented]` | `204` | Atomically remove all active fault rules and reset PRNG evaluator state (`#193`/`#266`). |
+| `DELETE /api/v1/faults/{faultId}` | `[Implemented]` | `204`, `404` | Remove one fault rule by `faultId`. |
+
+### 2.5 Virtual Clock & Simulation Control (`VirtualClockController`)
+
+| Method & Path | Status | HTTP Statuses | Purpose & Notes |
+|---|---|---|---|
+| `GET /api/v1/clock` | `[Implemented]` | `200` | Inspect current `virtualNow`, `baseline`, `pendingEvents`, and `controlEnabled` flag (`#173`/`#256`, [ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md)). |
+| `POST /api/v1/clock/advance` | `[Implemented]` | `200`, `400`, `403` | Advance virtual business time by strictly XOR `advanceBy` (ISO-8601 duration) or `advanceTo` (UTC instant), draining due scheduled callbacks. Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` when `finsim.simulation.control-enabled=false`). |
+
+*(Platform observability & documentation routes outside `/api/v1`: `/actuator/health`, `/actuator/info`, `/v3/api-docs`, and `/swagger-ui`.)*
+
+---
+
+## 3. Platform / Network API (`/api/v1/*`): Planned & Proposed (Milestone 2)
+
+The endpoints below are **not yet implemented** on `main` and are excluded from `contract/finsim-v1.openapi.yaml` until their implementing PRs land.
+
+### 3.1 Registry Lifecycle Extensions (`#194`)
+
+| Method & Path | Status | Tracking | Notes |
+|---|---|---|---|
+| `PATCH /api/v1/institutions/{id}` | `[Planned]` | `#194` | Transition institution status (`ACTIVE` / `SUSPENDED`) or update lifecycle fields. |
+| `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | `[Planned]` | `#194` | Remove an institution from a network's membership list. |
+
+### 3.2 Transfer History Query (`#170`)
+
+| Method & Path | Status | Tracking | Notes |
+|---|---|---|---|
+| `GET /api/v1/transfers` | `[Planned]` | `#170` | Paginated, filterable transfer listing (`networkId`, `state`, `institutionId`, virtual/wall time bounds). |
+
+### 3.3 Double-Entry Ledger Read APIs (`#172`, ADR 0006)
+
+The double-entry ledger core (`accounts`, `journal_entries`, `journal_postings` in `V9__double_entry_ledger.sql`, `NUMERIC(22, 8)` fixed-point precision, and `simulation_run_id` run scoping) is implemented (`#28`/`#258`; see [`docs/architecture/ledger.md`](architecture/ledger.md)). The read-only HTTP endpoints are proposed in PR `#260` (ADR 0006):
+
+| Method & Path | Status | Tracking | Notes |
+|---|---|---|---|
+| `GET /api/v1/ledger/balances` | `[Proposed]` | `#172` / ADR 0006 (`#260`) | Query materialized account balances (`settledBalance`, `reservedBalance`, `availableBalance`, `NUMERIC(22, 8)`) filtered by `simulationRunId`, `institutionId`, `accountReference`, and `currency`. |
+| `GET /api/v1/ledger/accounts/{institutionId}/{accountReference}/entries` | `[Proposed]` | `#172` / ADR 0006 (`#260`) | Paginated append-only journal entries/postings for canonical composite account `(institutionId, accountReference, currency)`. |
+| `GET /api/v1/ledger/transactions/{transactionId}` | `[Proposed]` | `#172` / ADR 0006 (`#260`) | Balanced `JournalEntry` rows and postings linked to `transactionId`. |
+
+> **Canonical naming note:** Account ledger reads live exclusively under `/api/v1/ledger/...` keyed by `(institutionId, accountReference)` + `currency`. Do **not** add duplicate `/api/v1/accounts/...` endpoints.
+
+### 3.4 Simulation Snapshots & Reset (`#32`, ADR 0005)
+
+| Method & Path | Status | Tracking | Notes |
+|---|---|---|---|
+| `POST /api/v1/simulations/snapshots` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Capture a named simulation state snapshot (clock, ledger run, scenario baseline). Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` in `prod`). |
+| `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Restore a saved snapshot (`SimulationControlGuard`). |
+| `POST /api/v1/simulations/reset` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Reset active simulation state / start a clean `simulationRunId` (`SimulationControlGuard`). |
+| `GET /api/v1/simulations/status` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Read-only active `simulationRunId`, virtual clock baseline, and saved snapshot metadata. |
+
+> **Canonical naming note:** Always use plural **`/api/v1/simulations/*`** (not singular `/api/v1/simulation/*`), and enforce `finsim.simulation.control-enabled` (`SimulationControlGuard`) on every mutating snapshot/reset operation.
+
+### 3.5 Card Authorizations (`#204`, ADR 0004)
+
+Sibling aggregate to `Transfer` with lifecycle `AUTHORIZED -> PARTIALLY_CAPTURED -> CAPTURED | VOIDED | EXPIRED` (see [`docs/roadmap.md`](roadmap.md#6-card-authorization-model-planned-for-m2)):
+
+| Method & Path | Status | Tracking | Notes |
+|---|---|---|---|
+| `POST /api/v1/authorizations` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Place an authorization hold (`reserved_balance` updated via `LedgerService.placeHold`, `settled_balance` untouched; `expiresAt` scheduled on `VirtualClock`). |
+| `GET /api/v1/authorizations/{authorizationId}` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Inspect hold state, authorized/captured/remaining amounts, expiry timestamp, and linked capture `transactionId`s. |
+| `POST /api/v1/authorizations/{authorizationId}/capture` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Capture full or partial amount (over-capture off by default), atomically releasing held reserve and emitting a normal sibling `Transfer`. |
+| `POST /api/v1/authorizations/{authorizationId}/void` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Release remaining uncaptured hold (`VOIDED`). |
+
+> **Refunds convention:** Card refunds create a sibling refund `Transfer` referencing the captured `transactionId` (`POST /api/v1/networks/{networkId}/transfers`), rather than introducing a separate `/api/v1/refunds` or `/finsim/v1/refunds` endpoint.
+
+---
+
+## 4. Platform / Network API (`/api/v1/*`): Milestone 3 & Horizon
+
+All M3 and Horizon routes are **`[Planned]`** and require an ADR before implementation:
+
+| Domain | Canonical Path Family | Status | Design Notes |
+|---|---|---|---|
+| Disputes & Chargebacks (M3) | `POST /api/v1/disputes`, `GET /api/v1/disputes/{disputeId}`, `POST /api/v1/disputes/{disputeId}/represent` | `[Planned]` | Sibling aggregate referencing a captured/completed `Transfer`; never mutates the original payment ([`docs/roadmap.md`](roadmap.md#7-locked-rules)). Deadlines schedule on `VirtualClock`. |
+| Reconciliation & Replay (M3) | `POST /api/v1/reconciliation`, `GET /api/v1/reconciliation/{reportId}` | `[Planned]` | Statement matching and break classification against FinSim's synthetic records, plus live recording replay. |
+| Clearing & Net Settlement (Horizon) | `/api/v1/settlements`, `/api/v1/clearing/*` | `[Planned]` | Multilateral netting and settlement cycle orchestration inside `finsim-api` (never added to the mandatory `/finsim/v1/*` participant contract). |
+
+---
+
+## 5. Canonical Conventions Summary (Drift Prevention)
+
+| Rule / Convention | Canonical Choice | Avoid |
+|---|---|---|
+| Participant core | 4 mandatory endpoints under `/finsim/v1/*`; extensions must be capability-gated | Adding `/reversals`, `/transfers`, `/settlements`, `/refunds` to `/finsim/v1/*` |
+| Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` |
+| Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
+| Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
+| Flyway migrations | Sequential after `V9__double_entry_ledger.sql` (`V10+`) | Colliding version numbers across PRs |
+| Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected clock/snapshot mutations in `prod` |

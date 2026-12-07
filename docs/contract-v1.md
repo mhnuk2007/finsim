@@ -1,6 +1,6 @@
 # The `finsim/v1` contract
 
-> **Status: Milestone 1 contract (`contract/finsim-v1.openapi.yaml`).** The machine-readable OpenAPI 3.1 spec is [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml) (Spectral-linted in CI, with full transfer and fault `400`/`404`/`409` error response schemas completed in [#182](https://github.com/mhnuk2007/finsim/pull/182)). If this page and the spec disagree, the spec wins. Changes to the contract require an ADR (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+> **Status: Milestone 1 contract (`contract/finsim-v1.openapi.yaml`).** The machine-readable OpenAPI 3.1 spec is [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml) (Spectral-linted in CI, with full transfer and fault `400`/`404`/`409` error response schemas completed in [#182](https://github.com/mhnuk2007/finsim/pull/182)). If this page and the spec disagree, the spec wins. Changes to the contract require an ADR (see [CONTRIBUTING.md](../CONTRIBUTING.md)). For the full cross-milestone index distinguishing implemented endpoints from proposed and planned M2/M3 routes, see [docs/api-catalogue.md](api-catalogue.md).
 
 ## The idea
 

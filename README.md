@@ -154,7 +154,7 @@ finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verif
 - **Institution:** an independently owned service (bank, merchant, gateway) that implements the `finsim/v1` contract.
 - **Network:** a controlled environment where registered institutions can transact.
 - **Scheme:** the rules a network applies (currencies, limits, workflow).
-- **Contract (`finsim/v1`):** the versioned HTTP/JSON API an institution implements. See [docs/contract-v1.md](docs/contract-v1.md) and [contract/finsim-v1.openapi.yaml](contract/finsim-v1.openapi.yaml).
+- **Contract (`finsim/v1`):** the versioned HTTP/JSON API an institution implements. See [docs/contract-v1.md](docs/contract-v1.md), [contract/finsim-v1.openapi.yaml](contract/finsim-v1.openapi.yaml), and the [canonical API endpoint catalogue](docs/api-catalogue.md).
 
 ## What FinSim is not
 
