@@ -171,7 +171,7 @@ export default function ProductPage() {
                 </tr>
                 <tr>
                   <td className="py-3.5 pr-4 font-medium">
-                    Deterministic Virtual Clock, /api/v1/clock HTTP API, and shared prod SimulationControlGuard
+                    Deterministic Virtual Clock, /api/v1/clock HTTP API, Cockpit clock header controls, and shared prod SimulationControlGuard
                   </td>
                   <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
                   <td className="py-3.5">

@@ -35,9 +35,9 @@ const AVAILABLE_M2 = [
     extra: { label: "Virtual Clock architecture", href: `${REPO_BLOB}/docs/architecture/virtual-clock.md` },
   },
   {
-    label: "Virtual clock HTTP API (/api/v1/clock) and shared prod SimulationControlGuard",
-    href: `${REPO_PULLS}/256`,
-    refText: "#173 / #256",
+    label: "Virtual clock HTTP API (/api/v1/clock), Cockpit VirtualClockWidget header bar (#264), and shared prod guard",
+    href: `${REPO_PULLS}/264`,
+    refText: "#173 / #256 / #264",
     extra: { label: "ADR 0003 (#186)", href: `${REPO_BLOB}/docs/adr/0003-virtual-clock-api-and-control-guard.md` },
   },
   {
