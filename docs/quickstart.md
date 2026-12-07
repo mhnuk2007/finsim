@@ -308,7 +308,7 @@ finsim transfer \
 finsim trace <transactionId>
 
 # 5. Retrying while UNKNOWN is blocked with 409 RECONCILIATION_REQUIRED
-# Remove the fault rule:
+# Remove the fault rule (or clear all active rules atomically with `finsim fault clear`):
 finsim fault remove <faultId>
 
 # 6. Reconcile the uncertain transfer via participant status query (ADR 0001):
