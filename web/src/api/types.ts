@@ -160,4 +160,22 @@ export interface NetworkDirectory {
   participants: Institution[];
 }
 
+export interface VirtualClockState {
+  virtualNow: string;
+  baseline: string;
+  pendingEvents: number;
+  controlEnabled: boolean;
+}
+
+export interface AdvanceClockRequest {
+  advanceBy?: string;
+  advanceTo?: string;
+}
+
+export interface AdvanceClockResponse {
+  previousVirtualTime: string;
+  virtualNow: string;
+  drainedEvents: number;
+}
+
 export type ConnectionMode = "demo" | "live";

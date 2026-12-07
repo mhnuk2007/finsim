@@ -140,4 +140,67 @@ describe("createFinSimApi error handling", () => {
       "virtual-clock +P7D → 2026-01-08T00:00:00Z (2 fired)",
     );
   });
+
+  it("calls GET /api/v1/clock and POST /api/v1/clock/advance in live mode and handles 403 prod guard", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            virtualNow: "2026-01-01T00:00:00Z",
+            baseline: "2026-01-01T00:00:00Z",
+            pendingEvents: 2,
+            controlEnabled: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            previousVirtualTime: "2026-01-01T00:00:00Z",
+            virtualNow: "2026-01-01T01:00:00Z",
+            drainedEvents: 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            code: "SIMULATION_CONTROL_DISABLED",
+            message: "Simulation control is disabled in this environment",
+          }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createFinSimApi("live", "https://finsim.example.com");
+
+    const clock = await api.getClock();
+    expect(clock.pendingEvents).toBe(2);
+    expect(clock.controlEnabled).toBe(true);
+
+    const advanced = await api.advanceClock({ advanceBy: "PT1H" });
+    expect(advanced.virtualNow).toBe("2026-01-01T01:00:00Z");
+    expect(advanced.drainedEvents).toBe(1);
+
+    await expect(api.advanceClock({ advanceBy: "PT15M" })).rejects.toMatchObject({
+      status: 403,
+      code: "SIMULATION_CONTROL_DISABLED",
+    });
+  });
+
+  it("supports virtual clock inspection and advancement in demo mode", async () => {
+    const api = createFinSimApi("demo");
+    const initial = await api.getClock();
+    expect(initial.baseline).toBe("2026-01-01T00:00:00.000Z");
+    expect(initial.controlEnabled).toBe(true);
+
+    const jumped = await api.advanceClock({ advanceBy: "PT15M" });
+    expect(jumped.virtualNow).toBe("2026-01-01T00:15:00.000Z");
+    const after = await api.getClock();
+    expect(after.virtualNow).toBe("2026-01-01T00:15:00.000Z");
+  });
 });

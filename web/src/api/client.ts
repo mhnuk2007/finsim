@@ -1,5 +1,7 @@
 import { DemoApiError, demoEngine } from "@/mocks/demoEngine";
 import type {
+  AdvanceClockRequest,
+  AdvanceClockResponse,
   ConnectionMode,
   CreateTransferRequest,
   ErrorResponse,
@@ -10,6 +12,7 @@ import type {
   RegisterInstitutionRequest,
   TraceResponse,
   TransferResponse,
+  VirtualClockState,
 } from "./types";
 
 export const API_BASE_STORAGE_KEY = "finsim.apiBaseUrl";
@@ -219,6 +222,21 @@ export function createFinSimApi(mode: ConnectionMode, baseUrlOverride?: string) 
             `/api/v1/transfers/${encodeURIComponent(transactionId)}/resolve`,
             { method: "POST" },
           );
+    },
+
+    getClock(): Promise<VirtualClockState> {
+      return isDemo
+        ? wrapDemo(() => demoEngine.getClock())
+        : requestJson<VirtualClockState>("/api/v1/clock");
+    },
+
+    advanceClock(req: AdvanceClockRequest): Promise<AdvanceClockResponse> {
+      return isDemo
+        ? wrapDemo(() => demoEngine.advanceClock(req))
+        : requestJson<AdvanceClockResponse>("/api/v1/clock/advance", {
+            method: "POST",
+            body: JSON.stringify(req),
+          });
     },
   };
 }

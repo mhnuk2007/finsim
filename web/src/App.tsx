@@ -22,6 +22,7 @@ import {
 } from "@/api/client";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
+import { VirtualClockWidget } from "@/components/clock/VirtualClockWidget";
 import { ToastProvider, useToast } from "@/components/shared/Toast";
 import { FaultsView } from "@/features/faults/FaultsView";
 import { NetworkView } from "@/features/network/NetworkView";
@@ -307,6 +308,9 @@ function AppContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Virtual Clock Readout & Controls */}
+            <VirtualClockWidget mode={mode} apiBaseUrl={apiBaseUrl} />
+
             {/* Dual-Mode Switcher */}
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950">
               <button

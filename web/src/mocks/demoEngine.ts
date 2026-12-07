@@ -1,4 +1,6 @@
 import type {
+  AdvanceClockRequest,
+  AdvanceClockResponse,
   CreateTransferRequest,
   FaultBehavior,
   FaultRuleDto,
@@ -10,7 +12,9 @@ import type {
   TraceEventDto,
   TraceResponse,
   TransferResponse,
+  VirtualClockState,
 } from "@/api/types";
+import { parsePositiveIsoDurationMs } from "@/components/clock/virtualClockUtils";
 
 const SUPPORTED_FAULT_STAGES = new Set<string>([
   "DEBIT",
@@ -272,6 +276,69 @@ export const demoEngine = {
 
   listFaults(): FaultRuleDto[] {
     return [...state.faults];
+  },
+
+  getClock(): VirtualClockState {
+    return {
+      virtualNow: new Date(DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs).toISOString(),
+      baseline: new Date(DEMO_VIRTUAL_EPOCH_MS).toISOString(),
+      pendingEvents: 0,
+      controlEnabled: true,
+    };
+  },
+
+  advanceClock(req: AdvanceClockRequest): AdvanceClockResponse {
+    const hasAdvanceBy = Boolean(req?.advanceBy?.trim());
+    const hasAdvanceTo = Boolean(req?.advanceTo?.trim());
+    if (hasAdvanceBy === hasAdvanceTo) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        "Specify exactly one of 'advanceBy' or 'advanceTo' (mutually exclusive).",
+      );
+    }
+
+    const previousMs = DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs;
+    const previousVirtualTime = new Date(previousMs).toISOString();
+
+    if (hasAdvanceBy) {
+      const deltaMs = parsePositiveIsoDurationMs(req.advanceBy!);
+      if (deltaMs === null) {
+        throw new DemoApiError(
+          400,
+          "INVALID_REQUEST",
+          `Invalid or non-positive advanceBy duration '${req.advanceBy}'.`,
+        );
+      }
+      state.virtualOffsetMs += deltaMs;
+      return {
+        previousVirtualTime,
+        virtualNow: new Date(previousMs + deltaMs).toISOString(),
+        drainedEvents: 0,
+      };
+    }
+
+    const targetMs = Date.parse(req.advanceTo!.trim());
+    if (Number.isNaN(targetMs)) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        `Invalid advanceTo ISO-8601 timestamp '${req.advanceTo}'.`,
+      );
+    }
+    if (targetMs < previousMs) {
+      throw new DemoApiError(
+        400,
+        "INVALID_REQUEST",
+        `advanceTo target '${req.advanceTo}' must not precede current virtualNow '${previousVirtualTime}'.`,
+      );
+    }
+    state.virtualOffsetMs = targetMs - DEMO_VIRTUAL_EPOCH_MS;
+    return {
+      previousVirtualTime,
+      virtualNow: new Date(targetMs).toISOString(),
+      drainedEvents: 0,
+    };
   },
 
   addFault(rule: FaultRuleDto): FaultRuleDto {

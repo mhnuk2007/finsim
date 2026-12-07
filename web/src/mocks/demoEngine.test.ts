@@ -290,4 +290,33 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     const rejected = demoEngine.resolveTransfer(tx.transactionId);
     expect(rejected.state).toBe("REJECTED");
   });
+
+  it("advances virtual clock via advanceBy/advanceTo, enforces validation, and resets cleanly", () => {
+    const initial = demoEngine.getClock();
+    expect(initial.virtualNow).toBe("2026-01-01T00:00:00.000Z");
+    expect(initial.baseline).toBe("2026-01-01T00:00:00.000Z");
+    expect(initial.pendingEvents).toBe(0);
+    expect(initial.controlEnabled).toBe(true);
+
+    const adv1 = demoEngine.advanceClock({ advanceBy: "PT1H" });
+    expect(adv1.previousVirtualTime).toBe("2026-01-01T00:00:00.000Z");
+    expect(adv1.virtualNow).toBe("2026-01-01T01:00:00.000Z");
+
+    const adv2 = demoEngine.advanceClock({ advanceTo: "2026-01-02T00:00:00Z" });
+    expect(adv2.previousVirtualTime).toBe("2026-01-01T01:00:00.000Z");
+    expect(adv2.virtualNow).toBe("2026-01-02T00:00:00.000Z");
+
+    // Rejects both, neither, zero duration, and backward advanceTo
+    expect(() => demoEngine.advanceClock({})).toThrowError(DemoApiError);
+    expect(() =>
+      demoEngine.advanceClock({ advanceBy: "PT1H", advanceTo: "2026-01-03T00:00:00Z" }),
+    ).toThrowError(DemoApiError);
+    expect(() => demoEngine.advanceClock({ advanceBy: "PT0S" })).toThrowError(DemoApiError);
+    expect(() =>
+      demoEngine.advanceClock({ advanceTo: "2026-01-01T00:30:00Z" }),
+    ).toThrowError(DemoApiError);
+
+    resetDemoEngine();
+    expect(demoEngine.getClock().virtualNow).toBe("2026-01-01T00:00:00.000Z");
+  });
 });
