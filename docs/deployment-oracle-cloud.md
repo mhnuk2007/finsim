@@ -22,13 +22,14 @@ Internet ─────────► │  [ Ports 80 & 443: Caddy Reverse Pro
                     │          [ finsim-api:8080 ]                           │
                     │          ├── postgres:5432 (NO host port exposed)      │
                     │          ├── bank-a:9001 (internal mock)               │
-                    │          └── bank-b:9002 (internal mock)               │
+                    │          ├── bank-b:9002 (internal mock)               │
+                    │          └── atm-01:9005 (internal ATM mock)           │
                     └────────────────────────────────────────────────────────┘
 ```
 
 ### Security Safeguards:
 - **No Direct Database Exposure:** PostgreSQL runs strictly on an internal Docker bridge network (`finsim-net`). Port 5432 is **never** published to the VM host or public internet.
-- **SSRF & Metadata Defense:** The `prod` profile sets `allow-private-addresses: false` (blocking RFC 1918, loopback, CGNAT `100.64.0.0/10`, and IPv6 ULA `fc00::/7`) while explicitly allowing only Docker bridge service names (`FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b`), and unconditionally rejects link-local metadata addresses (`169.254.169.254`, `fe80::/10`), preventing any external user from probing OCI instance metadata or internal networks.
+- **SSRF & Metadata Defense:** The `prod` profile sets `allow-private-addresses: false` (blocking RFC 1918, loopback, CGNAT `100.64.0.0/10`, and IPv6 ULA `fc00::/7`) while explicitly allowing only Docker bridge service names (`FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b,atm-01`), and unconditionally rejects link-local metadata addresses (`169.254.169.254`, `fe80::/10`), preventing any external user from probing OCI instance metadata or internal networks.
 - **CORS Restricted:** Cross-Origin Resource Sharing is controlled via `FINSIM_CORS_ALLOWED_ORIGINS` to allow your same-origin HTTPS domain (for example, `https://<your-domain>`) and any approved external dashboards (e.g. a Vercel deployment or local dev server).
 - **Automated TLS:** Caddy terminates TLS and negotiates certificates automatically via Let's Encrypt / ZeroSSL with zero manual renewal needed (`ACME_EMAIL` in `.env` sets the global Caddy `email` directive automatically).
 
@@ -66,7 +67,7 @@ In the OCI Console:
 | `0.0.0.0/0` | TCP | `443` | HTTPS (Caddy TLS Termination) |
 
 > [!CAUTION]
-> **Do NOT add ingress rules for port 5432, 5433, 8080, 9001, or 9002.** Internal database and API ports must remain strictly unreachable from the internet.
+> **Do NOT add ingress rules for port 5432, 5433, 8080, 9001, 9002, or 9005.** Internal database and API ports must remain strictly unreachable from the internet.
 
 ---
 
@@ -151,9 +152,9 @@ docker compose version
    # Allowed CORS origins (include https://<DOMAIN_NAME> and any external dashboards)
    FINSIM_CORS_ALLOWED_ORIGINS=https://finsim.yourdomain.com,https://finsim.vercel.app,http://localhost:3000
 
-   # Registry SSRF policy (blocks private addresses while allowing internal container hosts bank-a,bank-b)
+   # Registry SSRF policy (blocks private addresses while allowing internal container hosts bank-a,bank-b,atm-01)
    FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false
-   FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b
+   FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b,atm-01
 
    # Production mutation guards (keep false on public instances)
    FINSIM_SIMULATION_CONTROL_ENABLED=false
@@ -182,6 +183,7 @@ docker compose version
    - `finsim-postgres` (healthy)
    - `finsim-bank-a` (healthy)
    - `finsim-bank-b` (healthy)
+   - `finsim-atm-01` (healthy)
    - `finsim-api` (healthy)
    - `finsim-web` (healthy)
    - `finsim-site` (healthy)
