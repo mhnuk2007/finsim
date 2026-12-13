@@ -1,6 +1,6 @@
 # ADR 0005: Simulation Snapshot, Reset and Restore Engine
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** @mhnuk2007
 - **Comment period ends:** 2026-12-13
