@@ -70,10 +70,4 @@ public final class RegistryExceptions {
           "Institution '" + institutionId + "' is suspended and cannot process transactions.");
     }
   }
-
-  public static class AdminDisabled extends RegistryException {
-    public AdminDisabled() {
-      super("ADMIN_DISABLED", "Administrative registry operations are disabled.");
-    }
-  }
 }
