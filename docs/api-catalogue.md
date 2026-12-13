@@ -7,7 +7,7 @@
 | Badge | Meaning |
 |---|---|
 | **`[Implemented]`** | Implemented in `finsim-api` / `finsim-registry` (or sample participants for `/finsim/v1/*`) and verified by tests on `main`. |
-| **`[Proposed]`** | Endpoint shape proposed in an open ADR pull request under [`GOVERNANCE.md`](../GOVERNANCE.md) review; not yet implemented on `main`. |
+| **`[Proposed]`** | Endpoint shape proposed in an open or newly accepted ADR (`docs/adr/`); not yet implemented on `main`. |
 | **`[Planned]`** | Tracked Milestone 2, Milestone 3, or Horizon roadmap item without an accepted implementation on `main` yet. |
 
 ---
@@ -54,7 +54,7 @@ FinSim routes to these endpoints **only** when the participant advertises the ma
 | `CASH_DISPENSE` | `POST /finsim/v1/atm/dispenses` | `[Implemented]` | `201`, `200`, `400`, `409`, `422` | Execute physical cash dispense at an ATM participant ([ADR 0002](adr/0002-atm-participant-and-partial-dispense.md), `#33`/`#251`). Requires `Idempotency-Key`. Returns `DISPENSED`, `PARTIALLY_DISPENSED`, `NOT_DISPENSED`, or `DIAGNOSTICS_PENDING`. |
 | `CASH_DISPENSE` + `STATUS_QUERY` | `GET /finsim/v1/atm/dispenses/{transactionId}` | `[Implemented]` | `200`, `404` | Query physical dispense outcome (`DIAGNOSTICS_PENDING` when unsettled; `404 LEG_NOT_FOUND` if never received). |
 | `ACCOUNT_INQUIRY` | Account/balance inquiry endpoint *(path TBD via ADR)* | `[Planned]` | — | Optional M2 pre-transfer/balance inquiry (`#171`). Must remain strictly capability-gated so existing 4-endpoint M1 institutions do not require changes. |
-| `CARD_AUTHORIZATION` | Card authorization / void / expiry participant extension | `[Proposed]` | — | Optional capability-gated issuer hold lifecycle proposed under `#204` / PR `#261` (ADR 0004). Captures execute via standard sibling `Transfer` legs (`POST /finsim/v1/payments`). |
+| `CARD_AUTHORIZATION` | Card authorization / void / expiry participant extension | `[Proposed]` | — | Optional capability-gated issuer hold lifecycle defined in accepted [ADR 0004](adr/0004-card-authorization-lifecycle.md) (`#204` / `#261`). Captures execute via standard sibling `Transfer` legs (`POST /finsim/v1/payments`). |
 
 > [!IMPORTANT]
 > **Contract boundary:** Never place platform orchestration, settlement, dispute, reversal, or refund resources under `/finsim/v1/*` (no `/finsim/v1/transfers`, `/finsim/v1/reversals`, `/finsim/v1/refunds`, or `/finsim/v1/settlements`). Reversals, ATM unfulfilled-amount compensations, and card refunds all execute as `POST /finsim/v1/payments` legs. Local sample helper routes such as `/sample/accounts` (`samples/bank-java`) and `/sample/cassettes*` or `/sample/faults` (`samples/atm-java`) are sample utilities only—not part of the `finsim/v1` contract.
@@ -123,45 +123,45 @@ Registration and network administration calls use natural-key idempotency instea
 
 The endpoints below are **not yet implemented** on `main` and are excluded from `contract/finsim-v1.openapi.yaml` until their implementing PRs land.
 
-### 3.1 Transfer History Query (`#170`)
+### 3.1 Transfer History Query (`#170`, ADR 0008 Proposed in `#278`)
 
 | Method & Path | Status | Tracking | Notes |
 |---|---|---|---|
-| `GET /api/v1/transfers` | `[Planned]` | `#170` | Paginated, filterable transfer listing (`networkId`, `state`, `institutionId`, virtual/wall time bounds). |
+| `GET /api/v1/transfers` | `[Proposed]` | `#170` / ADR 0008 (`#278`) | Paginated, filterable transfer listing (`networkId`, `state`, `institutionId`, `limit` 1..100, `offset >= 0`) proposed in PR `#278` (`TransferPage` / `TransferSummary`). |
 
-### 3.2 Double-Entry Ledger Read APIs (`#172`, ADR 0006)
+### 3.2 Double-Entry Ledger Read APIs (`#172`, Accepted ADR 0006)
 
-The double-entry ledger core (`accounts`, `journal_entries`, `journal_postings` in `V9__double_entry_ledger.sql`, `NUMERIC(22, 8)` fixed-point precision, and `simulation_run_id` run scoping) is implemented (`#28`/`#258`; see [`docs/architecture/ledger.md`](architecture/ledger.md)). The read-only HTTP endpoints are proposed in PR `#260` (ADR 0006):
+The double-entry ledger core (`accounts`, `journal_entries`, `journal_postings` in `V9__double_entry_ledger.sql`, `NUMERIC(22, 8)` fixed-point precision, and `simulation_run_id` run scoping) is implemented (`#28`/`#258`; see [`docs/architecture/ledger.md`](architecture/ledger.md)). The read-only HTTP endpoints are specified in accepted [ADR 0006](adr/0006-ledger-read-api.md) (`#260`) and ready for `#172` implementation:
 
 | Method & Path | Status | Tracking | Notes |
 |---|---|---|---|
-| `GET /api/v1/ledger/balances` | `[Proposed]` | `#172` / ADR 0006 (`#260`) | Query materialized account balances (`settledBalance`, `reservedBalance`, `availableBalance`, `NUMERIC(22, 8)`) filtered by `simulationRunId`, `institutionId`, `accountReference`, and `currency`. |
-| `GET /api/v1/ledger/accounts/{institutionId}/{accountReference}/entries` | `[Proposed]` | `#172` / ADR 0006 (`#260`) | Paginated append-only journal entries/postings for canonical composite account `(institutionId, accountReference, currency)`. |
-| `GET /api/v1/ledger/transactions/{transactionId}` | `[Proposed]` | `#172` / ADR 0006 (`#260`) | Balanced `JournalEntry` rows and postings linked to `transactionId`. |
+| `GET /api/v1/ledger/balances` | `[Proposed]` | `#172` / [ADR 0006](adr/0006-ledger-read-api.md) (`#260`) | Query materialized account balances (`settledBalance`, `reservedBalance`, `availableBalance`, `NUMERIC(22, 8)`) filtered by `simulationRunId`, `institutionId`, `accountReference`, and `currency`. |
+| `GET /api/v1/ledger/accounts/{institutionId}/{accountReference}/entries` | `[Proposed]` | `#172` / [ADR 0006](adr/0006-ledger-read-api.md) (`#260`) | Paginated append-only journal entries/postings for canonical composite account `(institutionId, accountReference, currency)`. |
+| `GET /api/v1/ledger/transactions/{transactionId}` | `[Proposed]` | `#172` / [ADR 0006](adr/0006-ledger-read-api.md) (`#260`) | Balanced `JournalEntry` rows and postings linked to `transactionId`. |
 
 > **Canonical naming note:** Account ledger reads live exclusively under `/api/v1/ledger/...` keyed by `(institutionId, accountReference)` + `currency`. Do **not** add duplicate `/api/v1/accounts/...` endpoints.
 
-### 3.3 Simulation Snapshots & Reset (`#32`, ADR 0005)
+### 3.3 Simulation Snapshots & Reset (`#32`, Accepted ADR 0005)
 
 | Method & Path | Status | Tracking | Notes |
 |---|---|---|---|
-| `POST /api/v1/simulations/snapshots` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Capture a named simulation state snapshot (clock, ledger run, scenario baseline). Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` in `prod`). |
-| `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Restore a saved snapshot (`SimulationControlGuard`). |
-| `POST /api/v1/simulations/reset` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Reset active simulation state / start a clean `simulationRunId` (`SimulationControlGuard`). |
-| `GET /api/v1/simulations/status` | `[Proposed]` | `#32` / ADR 0005 (`#255`) | Read-only active `simulationRunId`, virtual clock baseline, and saved snapshot metadata. |
+| `POST /api/v1/simulations/snapshots` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Capture a named simulation state snapshot (clock, ledger run, scenario baseline). Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` in `prod`). |
+| `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Restore a saved snapshot (`SimulationControlGuard`). |
+| `POST /api/v1/simulations/reset` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Reset active simulation state / start a clean `simulationRunId` (`SimulationControlGuard`). |
+| `GET /api/v1/simulations/status` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Read-only active `simulationRunId`, virtual clock baseline, and saved snapshot metadata. |
 
 > **Canonical naming note:** Always use plural **`/api/v1/simulations/*`** (not singular `/api/v1/simulation/*`), and enforce `finsim.simulation.control-enabled` (`SimulationControlGuard`) on every mutating snapshot/reset operation.
 
-### 3.4 Card Authorizations (`#204`, ADR 0004)
+### 3.4 Card Authorizations (`#204`, Accepted ADR 0004)
 
-Sibling aggregate to `Transfer` with lifecycle `AUTHORIZED -> PARTIALLY_CAPTURED -> CAPTURED | VOIDED | EXPIRED` (see [`docs/roadmap.md`](roadmap.md#6-card-authorization-model-planned-for-m2)):
+Sibling aggregate to `Transfer` with lifecycle `AUTHORIZED -> PARTIALLY_CAPTURED -> CAPTURED | VOIDED | EXPIRED` (defined in accepted [ADR 0004](adr/0004-card-authorization-lifecycle.md) / `#261`; see [`docs/roadmap.md`](roadmap.md#6-card-authorization-model-planned-for-m2)):
 
 | Method & Path | Status | Tracking | Notes |
 |---|---|---|---|
-| `POST /api/v1/authorizations` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Place an authorization hold (`reserved_balance` updated via `LedgerService.placeHold`, `settled_balance` untouched; `expiresAt` scheduled on `VirtualClock`). |
-| `GET /api/v1/authorizations/{authorizationId}` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Inspect hold state, authorized/captured/remaining amounts, expiry timestamp, and linked capture `transactionId`s. |
-| `POST /api/v1/authorizations/{authorizationId}/capture` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Capture full or partial amount (over-capture off by default), atomically releasing held reserve and emitting a normal sibling `Transfer`. |
-| `POST /api/v1/authorizations/{authorizationId}/void` | `[Proposed]` | `#204` / ADR 0004 (`#261`) | Release remaining uncaptured hold (`VOIDED`). |
+| `POST /api/v1/authorizations` | `[Proposed]` | `#204` / [ADR 0004](adr/0004-card-authorization-lifecycle.md) (`#261`) | Place an authorization hold (`reserved_balance` updated via `LedgerService.placeHold`, `settled_balance` untouched; `expiresAt` scheduled on `VirtualClock`). |
+| `GET /api/v1/authorizations/{authorizationId}` | `[Proposed]` | `#204` / [ADR 0004](adr/0004-card-authorization-lifecycle.md) (`#261`) | Inspect hold state, authorized/captured/remaining amounts, expiry timestamp, and linked capture `transactionId`s. |
+| `POST /api/v1/authorizations/{authorizationId}/capture` | `[Proposed]` | `#204` / [ADR 0004](adr/0004-card-authorization-lifecycle.md) (`#261`) | Capture full or partial amount (over-capture off by default), atomically releasing held reserve and emitting a normal sibling `Transfer`. |
+| `POST /api/v1/authorizations/{authorizationId}/void` | `[Proposed]` | `#204` / [ADR 0004](adr/0004-card-authorization-lifecycle.md) (`#261`) | Release remaining uncaptured hold (`VOIDED`). |
 
 > **Refunds convention:** Card refunds create a sibling refund `Transfer` referencing the captured `transactionId` (`POST /api/v1/networks/{networkId}/transfers`), rather than introducing a separate `/api/v1/refunds` or `/finsim/v1/refunds` endpoint.
 
