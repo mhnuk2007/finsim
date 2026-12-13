@@ -129,6 +129,7 @@ export function LiveApiControl({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
+        aria-controls="live-api-settings-dialog"
         aria-label="Configure Live API connection and Operator Token"
         onClick={handleTogglePopover}
         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -164,6 +165,7 @@ export function LiveApiControl({
 
       {isOpen && (
         <form
+          id="live-api-settings-dialog"
           role="dialog"
           aria-label="Live API Connection Settings"
           onSubmit={handleApply}

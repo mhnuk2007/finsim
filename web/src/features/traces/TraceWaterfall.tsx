@@ -11,11 +11,14 @@ import {
   FastForward,
   RefreshCw,
   ShieldAlert,
+  Terminal,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useFinSimApi } from "@/api/FinSimApiContext";
 import type {
   ConnectionMode,
+  StageEntryDto,
   TraceEventDto,
   TraceResponse,
   TransferResponse,
@@ -23,11 +26,27 @@ import type {
 } from "@/api/types";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
-import { cn, formatMoney, formatTimestamp } from "@/lib/utils";
+import { buildTraceCliCommand, cn, formatMoney, formatTimestamp } from "@/lib/utils";
 
-function StateLifecycleStepper({ state }: { state: TransferState }) {
+function StateLifecycleStepper({
+  state,
+  stageHistory,
+  traceEvents,
+}: {
+  state: TransferState;
+  stageHistory?: StageEntryDto[];
+  traceEvents?: TraceEventDto[];
+}) {
   const isTerminal = ["COMPLETED", "UNKNOWN", "REJECTED"].includes(state);
   const terminalState = isTerminal ? state : "TERMINAL";
+  const traversedUnknown =
+    state !== "UNKNOWN" &&
+    ((stageHistory ?? []).some((entry) => entry.outcome === "UNKNOWN") ||
+      (traceEvents ?? []).some(
+        (ev) =>
+          ev.kind === "STATE_CHANGE" &&
+          (ev.fromState === "UNKNOWN" || ev.toState === "UNKNOWN"),
+      ));
 
   const getStepStatus = (stepName: "CREATED" | "ACCEPTED" | "IN_PROGRESS") => {
     if (state === "COMPLETED" || state === "UNKNOWN" || state === "REJECTED") {
@@ -83,6 +102,19 @@ function StateLifecycleStepper({ state }: { state: TransferState }) {
         );
       })}
 
+      {traversedUnknown && (
+        <div className="flex items-center gap-1.5">
+          <span
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300"
+            title="Transfer paused in UNKNOWN for ADR 0001 reconciliation before settling"
+          >
+            <AlertTriangle className="h-3 w-3" />
+            UNKNOWN
+          </span>
+          <ChevronRight className="h-3 w-3 text-slate-300 dark:text-slate-700" />
+        </div>
+      )}
+
       {/* Terminal Step */}
       <span
         className={cn(
@@ -115,15 +147,30 @@ interface TraceWaterfallProps {
 }
 
 export function TraceWaterfall({
-  mode,
+  mode: propMode,
   transfer,
   trace,
   onResolve,
   resolving,
 }: TraceWaterfallProps) {
+  const { mode, apiBaseUrl } = useFinSimApi(propMode);
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(new Set());
-  const [copied, setCopied] = useState(false);
+  const [copiedCurl, setCopiedCurl] = useState(false);
+  const [copiedCli, setCopiedCli] = useState(false);
+  const curlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { showToast } = useToast();
+
+  useEffect(() => {
+    return () => {
+      if (curlTimerRef.current !== null) {
+        clearTimeout(curlTimerRef.current);
+      }
+      if (cliTimerRef.current !== null) {
+        clearTimeout(cliTimerRef.current);
+      }
+    };
+  }, []);
 
   const events = trace?.events ?? [];
   const maxDuration = Math.max(1, ...events.map((e) => e.durationMs ?? 0));
@@ -182,22 +229,43 @@ export function TraceWaterfall({
   const handleCopyCurl = async () => {
     if (mode === "demo") return;
     try {
-      const storedBase =
-        typeof window !== "undefined"
-          ? (window.localStorage?.getItem("finsim.apiBaseUrl") ?? "").trim()
-          : "";
       const origin =
-        storedBase ||
+        apiBaseUrl.trim() ||
         (typeof window !== "undefined" ? window.location.origin : "http://localhost:8080");
       const base = origin.replace(/\/+$/, "");
       const cmd = `curl -s ${base}/api/v1/transfers/${transfer.transactionId}/trace | jq`;
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable");
       await navigator.clipboard.writeText(cmd);
-      setCopied(true);
+      setCopiedCurl(true);
       showToast("cURL command copied to clipboard", "info");
-      setTimeout(() => setCopied(false), 1800);
+      if (curlTimerRef.current !== null) {
+        clearTimeout(curlTimerRef.current);
+      }
+      curlTimerRef.current = setTimeout(() => {
+        curlTimerRef.current = null;
+        setCopiedCurl(false);
+      }, 1800);
     } catch {
       showToast("Could not copy cURL command. Check clipboard permissions and try again.", "error");
+    }
+  };
+
+  const handleCopyCli = async () => {
+    try {
+      const cmd = buildTraceCliCommand(transfer.transactionId, mode === "live" ? apiBaseUrl : "");
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable");
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCli(true);
+      showToast("finsim CLI command copied to clipboard", "info");
+      if (cliTimerRef.current !== null) {
+        clearTimeout(cliTimerRef.current);
+      }
+      cliTimerRef.current = setTimeout(() => {
+        cliTimerRef.current = null;
+        setCopiedCli(false);
+      }, 1800);
+    } catch {
+      showToast("Could not copy CLI command. Check clipboard permissions and try again.", "error");
     }
   };
 
@@ -236,7 +304,15 @@ export function TraceWaterfall({
         </div>
 
         <div className="flex flex-col items-end gap-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleCopyCli}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Terminal className="h-3.5 w-3.5" />
+              {copiedCli ? "Copied CLI" : "Copy CLI"}
+            </button>
             <button
               type="button"
               onClick={handleCopyCurl}
@@ -244,7 +320,7 @@ export function TraceWaterfall({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Copy className="h-3.5 w-3.5" />
-              {copied ? "Copied cURL" : "Copy cURL"}
+              {copiedCurl ? "Copied cURL" : "Copy cURL"}
             </button>
             <button
               type="button"
@@ -264,7 +340,11 @@ export function TraceWaterfall({
       </div>
 
       {/* State Lifecycle Stepper */}
-      <StateLifecycleStepper state={transfer.state} />
+      <StateLifecycleStepper
+        state={transfer.state}
+        stageHistory={transfer.stageHistory}
+        traceEvents={trace?.events}
+      />
 
       {/* ADR 0001 UNKNOWN Reconciliation Banner */}
       {transfer.state === "UNKNOWN" && (

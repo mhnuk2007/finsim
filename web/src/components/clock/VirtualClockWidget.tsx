@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Clock, FastForward, Lock, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { ApiClientError, createFinSimApi } from "@/api/client";
+import { ApiClientError } from "@/api/client";
+import { useFinSimApi } from "@/api/FinSimApiContext";
 import type { AdvanceClockRequest, ConnectionMode } from "@/api/types";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
@@ -22,7 +23,8 @@ interface VirtualClockWidgetProps {
   apiBaseUrl: string;
 }
 
-export function VirtualClockWidget({ mode, apiBaseUrl }: VirtualClockWidgetProps) {
+export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: VirtualClockWidgetProps) {
+  const { api, mode, apiBaseUrl } = useFinSimApi(propMode, propBaseUrl);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
@@ -37,7 +39,7 @@ export function VirtualClockWidget({ mode, apiBaseUrl }: VirtualClockWidgetProps
 
   const clockQuery = useQuery({
     queryKey: ["clock", mode, apiBaseUrl],
-    queryFn: () => createFinSimApi(mode, apiBaseUrl).getClock(),
+    queryFn: () => api.getClock(),
     refetchInterval: mode === "live" ? 15_000 : false,
     retry: false,
   });
@@ -72,8 +74,7 @@ export function VirtualClockWidget({ mode, apiBaseUrl }: VirtualClockWidgetProps
   }, [isOpen]);
 
   const advanceMutation = useMutation({
-    mutationFn: (req: AdvanceClockRequest) =>
-      createFinSimApi(mode, apiBaseUrl).advanceClock(req),
+    mutationFn: (req: AdvanceClockRequest) => api.advanceClock(req),
     onSuccess: (res) => {
       setErrorMsg(null);
       queryClient.invalidateQueries();

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -9,9 +10,11 @@ import {
   RefreshCw,
   Repeat,
   ShieldAlert,
+  Terminal,
 } from "lucide-react";
-import { useState } from "react";
-import { createFinSimApi, getStoredOperatorToken } from "@/api/client";
+import { useEffect, useRef, useState } from "react";
+import { useFinSimApi } from "@/api/FinSimApiContext";
+import { getStoredOperatorToken } from "@/api/client";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
@@ -20,7 +23,11 @@ import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { TopologyCanvas } from "@/features/workbench/TopologyCanvas";
 import { findTimeoutFaultForTarget } from "@/features/workbench/topologyPresentation";
-import { formatMoney, generateIdempotencyKey } from "@/lib/utils";
+import {
+  buildTransferCliCommand,
+  formatMoney,
+  generateIdempotencyKey,
+} from "@/lib/utils";
 import { getDemoBalances } from "@/mocks/demoEngine";
 
 interface WorkbenchViewProps {
@@ -32,13 +39,13 @@ interface WorkbenchViewProps {
 }
 
 export function WorkbenchView({
-  mode,
+  mode: propMode,
   networkId,
   activeTransfer,
   onTransferCreated,
   onOpenLiveAuth,
 }: WorkbenchViewProps) {
-  const api = createFinSimApi(mode);
+  const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
@@ -50,10 +57,61 @@ export function WorkbenchView({
   const [currency, setCurrency] = useState("USD");
   const [reference, setReference] = useState("DEMO-001");
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey("tx"));
+  const [sentKeys, setSentKeys] = useState<Set<string>>(() => new Set());
+  const [copiedCli, setCopiedCli] = useState(false);
+  const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
     null,
   );
   const [showGuide, setShowGuide] = useState(false);
+
+  useEffect(() => {
+    setSentKeys(new Set());
+  }, [mode, apiBaseUrl, networkId]);
+
+  useEffect(() => {
+    return () => {
+      if (cliTimerRef.current !== null) {
+        clearTimeout(cliTimerRef.current);
+      }
+    };
+  }, []);
+
+  const markKeySent = (key: string) => {
+    setSentKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const handleCopyCli = async () => {
+    const cmd = buildTransferCliCommand({
+      networkId,
+      fromInst,
+      fromAcc,
+      toInst,
+      toAcc,
+      amount,
+      currency,
+      reference,
+      idempotencyKey,
+      apiBaseUrl: mode === "live" ? apiBaseUrl : "",
+    });
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(cmd);
+    }
+    setCopiedCli(true);
+    if (cliTimerRef.current !== null) {
+      clearTimeout(cliTimerRef.current);
+    }
+    cliTimerRef.current = setTimeout(() => {
+      cliTimerRef.current = null;
+      setCopiedCli(false);
+    }, 1600);
+    showToast("Copied finsim transfer command to clipboard", "info");
+  };
 
   const handleMutationError = (err: unknown, fallback: string) => {
     const isAuthGuard = isOperatorGuardError(err);
@@ -63,43 +121,50 @@ export function WorkbenchView({
   };
 
   const directoryQuery = useQuery({
-    queryKey: ["directory", mode, networkId],
+    queryKey: ["directory", mode, apiBaseUrl, networkId],
     queryFn: () => api.getNetworkDirectory(networkId),
   });
 
   const faultsQuery = useQuery({
-    queryKey: ["faults", mode],
+    queryKey: ["faults", mode, apiBaseUrl],
     queryFn: () => api.listFaults(),
   });
 
   const traceQuery = useQuery({
-    queryKey: ["trace", mode, activeTransfer?.transactionId, activeTransfer?.state],
+    queryKey: [
+      "trace",
+      mode,
+      apiBaseUrl,
+      activeTransfer?.transactionId,
+      activeTransfer?.state,
+    ],
     queryFn: () => api.getTrace(activeTransfer!.transactionId),
     enabled: Boolean(activeTransfer?.transactionId),
   });
 
   const refreshAll = () => {
-    queryClient.invalidateQueries({ queryKey: ["faults", mode] });
-    queryClient.invalidateQueries({ queryKey: ["trace", mode] });
+    queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
+    queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl] });
   };
 
   const clearAllFaults = async () => {
     const current = faultsQuery.data ?? [];
     if (current.length > 0) {
       await api.clearFaults();
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     }
   };
 
   const transferMutation = useMutation({
-    mutationFn: () =>
-      api.createTransfer(networkId, idempotencyKey, {
+    mutationFn: (usedKey: string) =>
+      api.createTransfer(networkId, usedKey, {
         from: { institutionId: fromInst, accountReference: fromAcc },
         to: { institutionId: toInst, accountReference: toAcc },
         money: { amount, currency },
         reference,
       }),
-    onSuccess: (tx) => {
+    onSuccess: (tx, usedKey) => {
+      markKeySent(usedKey);
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
@@ -121,14 +186,15 @@ export function WorkbenchView({
   });
 
   const replayMutation = useMutation({
-    mutationFn: () =>
-      api.createTransfer(networkId, idempotencyKey, {
+    mutationFn: (usedKey: string) =>
+      api.createTransfer(networkId, usedKey, {
         from: { institutionId: fromInst, accountReference: fromAcc },
         to: { institutionId: toInst, accountReference: toAcc },
         money: { amount, currency },
         reference,
       }),
-    onSuccess: (tx) => {
+    onSuccess: (tx, usedKey) => {
+      markKeySent(usedKey);
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
@@ -138,6 +204,33 @@ export function WorkbenchView({
       );
     },
     onError: (err) => handleMutationError(err, "Replay failed"),
+  });
+
+  const conflictMutation = useMutation({
+    mutationFn: (usedKey: string) => {
+      const conflictReference = reference.endsWith("-CONFLICT")
+        ? `${reference.slice(0, 130)}-ALT`
+        : reference.length > 131
+          ? `${reference.slice(0, 131)}-CONFLICT`
+          : `${reference}-CONFLICT`;
+      return api.createTransfer(networkId, usedKey, {
+        from: { institutionId: fromInst, accountReference: fromAcc },
+        to: { institutionId: toInst, accountReference: toAcc },
+        money: { amount, currency },
+        reference: conflictReference,
+      });
+    },
+    onSuccess: (tx, usedKey) => {
+      markKeySent(usedKey);
+      setErrorState(null);
+      onTransferCreated(tx);
+      refreshAll();
+      showToast(
+        `Returned ${tx.state} for ${tx.transactionId} (key was not recorded on server)`,
+        "info",
+      );
+    },
+    onError: (err) => handleMutationError(err, "Idempotency conflict test failed"),
   });
 
   const resolveMutation = useMutation({
@@ -167,7 +260,7 @@ export function WorkbenchView({
         });
         showToast(`Injected 1x TIMEOUT fault on ${institutionId}`, "warning");
       }
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     } catch (err) {
       handleMutationError(err, "Failed to update fault rule");
     }
@@ -193,6 +286,7 @@ export function WorkbenchView({
         money: { amount: "100.00", currency: "USD" },
         reference: "HAPPY-PATH",
       });
+      markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
       showToast(`Transfer ${tx.transactionId} completed ($100.00)`, "success");
@@ -211,7 +305,7 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
       setFromAcc("ACC-1");
@@ -229,6 +323,7 @@ export function WorkbenchView({
         money: { amount: "50.00", currency: "USD" },
         reference: "TIMEOUT-DEMO",
       });
+      markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
       if (tx.state === "UNKNOWN") {
@@ -254,7 +349,7 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
       setFromAcc("ACC-1");
@@ -272,6 +367,7 @@ export function WorkbenchView({
         money: { amount: "25.00", currency: "USD" },
         reference: "DUP-DELIVERY",
       });
+      markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
       showToast(
@@ -295,7 +391,7 @@ export function WorkbenchView({
         times: 1,
         probability: 1.0,
       });
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
 
       setFromInst("bank-a");
       setFromAcc("ACC-1");
@@ -313,6 +409,7 @@ export function WorkbenchView({
         money: { amount: "50.00", currency: "USD" },
         reference: "LOST-ACK-DEMO",
       });
+      markKeySent(freshKey);
       onTransferCreated(tx);
       refreshAll();
       if (tx.state === "UNKNOWN") {
@@ -410,9 +507,24 @@ export function WorkbenchView({
         {/* Transfer Runner */}
         <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Execute Transfer
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Execute Transfer
+              </h2>
+              <button
+                type="button"
+                onClick={handleCopyCli}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title="Copy finsim transfer CLI command"
+              >
+                {copiedCli ? (
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Terminal className="h-3 w-3" />
+                )}
+                {copiedCli ? "Copied" : "Copy CLI"}
+              </button>
+            </div>
 
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor="tx-from-inst" className="space-y-1 text-xs">
@@ -556,11 +668,15 @@ export function WorkbenchView({
             )}
           </div>
 
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={transferMutation.isPending || replayMutation.isPending}
-              onClick={() => transferMutation.mutate()}
+              disabled={
+                transferMutation.isPending ||
+                replayMutation.isPending ||
+                conflictMutation.isPending
+              }
+              onClick={() => transferMutation.mutate(idempotencyKey)}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
@@ -568,13 +684,36 @@ export function WorkbenchView({
             </button>
             <button
               type="button"
-              disabled={transferMutation.isPending || replayMutation.isPending}
-              onClick={() => replayMutation.mutate()}
+              disabled={
+                transferMutation.isPending ||
+                replayMutation.isPending ||
+                conflictMutation.isPending
+              }
+              onClick={() => replayMutation.mutate(idempotencyKey)}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
               title="Re-submit using current Idempotency-Key"
             >
               <Repeat className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
               Replay Key
+            </button>
+            <button
+              type="button"
+              disabled={
+                !sentKeys.has(idempotencyKey) ||
+                transferMutation.isPending ||
+                replayMutation.isPending ||
+                conflictMutation.isPending
+              }
+              onClick={() => conflictMutation.mutate(idempotencyKey)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 dark:text-amber-300 disabled:opacity-50"
+              title={
+                sentKeys.has(idempotencyKey)
+                  ? "Re-submit active Idempotency-Key with modified reference to trigger 409 IDEMPOTENCY_CONFLICT"
+                  : "Send a transfer with the active Idempotency-Key first to test 409 conflict"
+              }
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              {conflictMutation.isPending ? "Testing 409..." : "Test 409 Conflict"}
             </button>
           </div>
         </div>

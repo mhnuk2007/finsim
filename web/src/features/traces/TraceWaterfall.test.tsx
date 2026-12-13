@@ -2,6 +2,7 @@
 import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FinSimApiProvider } from "@/api/FinSimApiContext";
 import type { TraceResponse, TransferResponse } from "@/api/types";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { TraceWaterfall } from "./TraceWaterfall";
@@ -139,9 +140,53 @@ describe("TraceWaterfall", () => {
       `curl -s ${window.location.origin}/api/v1/transfers/${unknownTransfer.transactionId}/trace | jq`,
     );
 
+    await user.click(screen.getByRole("button", { name: "Copy CLI" }));
+    expect(writeText).toHaveBeenCalledWith(
+      `finsim trace ${unknownTransfer.transactionId}`,
+    );
+
     await user.click(screen.getByRole("button", { name: "Export JSON" }));
     expect(createObjectURL).toHaveBeenCalledOnce();
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:test");
+  });
+
+  it("renders traversed UNKNOWN step on resolved transfers and uses shared context base URL", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const resolvedViaUnknown: TransferResponse = {
+      ...unknownTransfer,
+      state: "COMPLETED",
+      currentStage: "COMPLETED",
+      stageHistory: [
+        { stage: "DEBIT", outcome: "COMPLETED", at: "2026-01-01T00:00:00.000Z", details: null },
+        { stage: "CREDIT", outcome: "UNKNOWN", at: "2026-01-01T00:00:00.200Z", details: null },
+        { stage: "CREDIT", outcome: "COMPLETED", at: "2026-01-01T00:00:01.000Z", details: null },
+      ],
+    };
+
+    const { unmount } = renderWithProviders(
+      <FinSimApiProvider mode="live" apiBaseUrl="http://localhost:8080">
+        <TraceWaterfall mode="live" transfer={resolvedViaUnknown} trace={trace} />
+      </FinSimApiProvider>,
+    );
+
+    const unknownStep = screen.getByTitle(
+      "Transfer paused in UNKNOWN for ADR 0001 reconciliation before settling",
+    );
+    expect(unknownStep).toBeInTheDocument();
+    expect(unknownStep).toHaveTextContent("UNKNOWN");
+    expect(screen.getAllByText("COMPLETED").length).toBeGreaterThanOrEqual(1);
+
+    await user.click(screen.getByRole("button", { name: "Copy CLI" }));
+    expect(writeText).toHaveBeenCalledWith(
+      `finsim trace ${resolvedViaUnknown.transactionId} --finsim http://localhost:8080`,
+    );
+    unmount();
   });
 });

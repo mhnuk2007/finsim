@@ -136,13 +136,53 @@ describe("WorkbenchView workflows", () => {
     expect(onTransferCreated).toHaveBeenLastCalledWith(completed);
   });
 
-  it("renders idempotency replay and conflict failures", async () => {
+  it("renders idempotency replay and enables Test 409 Conflict only after sending the active key", async () => {
     const user = userEvent.setup();
-    api.createTransfer.mockRejectedValueOnce(new Error("409 Idempotency conflict"));
+    api.createTransfer
+      .mockResolvedValueOnce(completed)
+      .mockResolvedValueOnce(completed)
+      .mockRejectedValueOnce(new Error("409 IDEMPOTENCY_CONFLICT"));
     renderWorkbench();
 
+    const conflictBtn = screen.getByRole("button", { name: "Test 409 Conflict" });
+    expect(conflictBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    await waitFor(() => expect(conflictBtn).toBeEnabled());
+
+    const firstKey = api.createTransfer.mock.calls[0]?.[1];
     await user.click(screen.getByRole("button", { name: "Replay Key" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("409 Idempotency conflict");
-    expect(api.createTransfer).toHaveBeenCalledOnce();
+    await waitFor(() => expect(api.createTransfer).toHaveBeenCalledTimes(2));
+    expect(api.createTransfer).toHaveBeenLastCalledWith(
+      "sandbox",
+      firstKey,
+      expect.objectContaining({ reference: "DEMO-001" }),
+    );
+
+    await user.click(conflictBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent("409 IDEMPOTENCY_CONFLICT");
+    expect(api.createTransfer).toHaveBeenCalledTimes(3);
+    expect(api.createTransfer).toHaveBeenLastCalledWith(
+      "sandbox",
+      firstKey,
+      expect.objectContaining({ reference: "DEMO-001-CONFLICT" }),
+    );
+  });
+
+  it("copies finsim transfer CLI command with current form inputs", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderWorkbench();
+    await user.click(screen.getByRole("button", { name: "Copy CLI" }));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 100\.00 --currency USD --reference DEMO-001 --idempotency-key tx-/,
+      ),
+    );
   });
 });

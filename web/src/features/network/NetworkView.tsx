@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Globe, Plus, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { createFinSimApi, getStoredOperatorToken } from "@/api/client";
+import { getStoredOperatorToken } from "@/api/client";
+import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { Capability, ConnectionMode, InstitutionType } from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
@@ -23,13 +24,13 @@ const ALL_CAPABILITIES: Capability[] = [
 ];
 
 export function NetworkView({
-  mode,
+  mode: propMode,
   networkId,
   onSelectNetwork,
   onOpenLiveAuth,
 }: NetworkViewProps) {
+  const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const defaultBaseUrl = mode === "live" ? "http://bank-c:9003" : "http://localhost:9003";
-  const api = createFinSimApi(mode);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
@@ -63,17 +64,17 @@ export function NetworkView({
   };
 
   const directoryQuery = useQuery({
-    queryKey: ["directory", mode, networkId],
+    queryKey: ["directory", mode, apiBaseUrl, networkId],
     queryFn: () => api.getNetworkDirectory(networkId),
   });
 
   const networksQuery = useQuery({
-    queryKey: ["networks", mode],
+    queryKey: ["networks", mode, apiBaseUrl],
     queryFn: () => api.listNetworks(),
   });
 
   const institutionsQuery = useQuery({
-    queryKey: ["institutions", mode],
+    queryKey: ["institutions", mode, apiBaseUrl],
     queryFn: () => api.listInstitutions(),
   });
 
@@ -99,9 +100,9 @@ export function NetworkView({
     },
     onSuccess: () => {
       setErrorState(null);
-      queryClient.invalidateQueries({ queryKey: ["directory", mode, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["institutions", mode] });
-      queryClient.invalidateQueries({ queryKey: ["networks", mode] });
+      queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
+      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] });
+      queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Registration failed"),
   });
@@ -111,8 +112,8 @@ export function NetworkView({
     onSuccess: () => {
       setErrorState(null);
       setExistingMemberId("");
-      queryClient.invalidateQueries({ queryKey: ["directory", mode, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["networks", mode] });
+      queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
+      queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Failed to add member"),
   });

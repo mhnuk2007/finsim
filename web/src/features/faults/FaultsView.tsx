@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { createFinSimApi, getStoredOperatorToken } from "@/api/client";
+import { getStoredOperatorToken } from "@/api/client";
+import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, FaultBehavior, FaultStage, FaultType } from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
@@ -23,8 +24,8 @@ interface FaultsViewProps {
   onOpenLiveAuth?: () => void;
 }
 
-export function FaultsView({ mode, onOpenLiveAuth }: FaultsViewProps) {
-  const api = createFinSimApi(mode);
+export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) {
+  const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
@@ -48,12 +49,12 @@ export function FaultsView({ mode, onOpenLiveAuth }: FaultsViewProps) {
   };
 
   const faultsQuery = useQuery({
-    queryKey: ["faults", mode],
+    queryKey: ["faults", mode, apiBaseUrl],
     queryFn: () => api.listFaults(),
   });
 
   const institutionsQuery = useQuery({
-    queryKey: ["institutions", mode],
+    queryKey: ["institutions", mode, apiBaseUrl],
     queryFn: () => api.listInstitutions(),
   });
 
@@ -71,7 +72,7 @@ export function FaultsView({ mode, onOpenLiveAuth }: FaultsViewProps) {
       }),
     onSuccess: () => {
       setErrorState(null);
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Failed to add fault"),
   });
@@ -80,7 +81,7 @@ export function FaultsView({ mode, onOpenLiveAuth }: FaultsViewProps) {
     mutationFn: (faultId: string) => api.deleteFault(faultId),
     onSuccess: () => {
       setErrorState(null);
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Failed to remove fault"),
   });
@@ -89,7 +90,7 @@ export function FaultsView({ mode, onOpenLiveAuth }: FaultsViewProps) {
     mutationFn: () => api.clearFaults(),
     onSuccess: () => {
       setErrorState(null);
-      queryClient.invalidateQueries({ queryKey: ["faults", mode] });
+      queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Failed to clear faults"),
   });

@@ -11,10 +11,10 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FinSimApiProvider, useFinSimApi } from "@/api/FinSimApiContext";
 import {
   clearStoredOperatorToken,
-  createFinSimApi,
   getStoredApiBaseUrl,
   getStoredOperatorToken,
   setStoredApiBaseUrl,
@@ -41,10 +41,15 @@ import {
   saveTransferHistory,
   upsertTransferInList,
 } from "@/lib/historyStorage";
+import {
+  buildCockpitSearch,
+  type CockpitTabId,
+  parseCockpitUrlState,
+} from "@/lib/urlState";
 import { cn } from "@/lib/utils";
 import { resetDemoEngine } from "@/mocks/demoEngine";
 
-type TabId = "workbench" | "traces" | "faults" | "network";
+type TabId = CockpitTabId;
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
   { id: "workbench", label: "Workbench", icon: Workflow },
@@ -53,26 +58,50 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
   { id: "network", label: "Network", icon: NetworkIcon },
 ];
 
-function AppContent() {
+const DEFAULT_MODE: ConnectionMode =
+  import.meta.env.VITE_DEFAULT_MODE === "live" ? "live" : "demo";
+
+interface AppShellProps {
+  tab: TabId;
+  setTab: React.Dispatch<React.SetStateAction<TabId>>;
+  networkId: string;
+  setNetworkId: React.Dispatch<React.SetStateAction<string>>;
+  onModeChange: (nextMode: ConnectionMode) => void;
+  onApiBaseUrlChange: (nextUrl: string) => void;
+  operatorToken: string;
+  setOperatorToken: React.Dispatch<React.SetStateAction<string>>;
+  guardState: ReadOnlyGuardState;
+  setGuardState: React.Dispatch<React.SetStateAction<ReadOnlyGuardState>>;
+  history: TransferResponse[];
+  setHistory: React.Dispatch<React.SetStateAction<TransferResponse[]>>;
+  activeTransfer: TransferResponse | null;
+  setActiveTransfer: React.Dispatch<React.SetStateAction<TransferResponse | null>>;
+  pendingTxId: string | null;
+  setPendingTxId: React.Dispatch<React.SetStateAction<string | null>>;
+}
+
+function AppShell({
+  tab,
+  setTab,
+  networkId,
+  setNetworkId,
+  onModeChange,
+  onApiBaseUrlChange,
+  operatorToken,
+  setOperatorToken,
+  guardState,
+  setGuardState,
+  history,
+  setHistory,
+  activeTransfer,
+  setActiveTransfer,
+  pendingTxId,
+  setPendingTxId,
+}: AppShellProps) {
+  const { api, mode, apiBaseUrl } = useFinSimApi();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const initialUrlState = new URLSearchParams(window.location.search);
-  const requestedMode = initialUrlState.get("mode");
-  const initialMode: ConnectionMode =
-    requestedMode === "live" || requestedMode === "demo"
-      ? requestedMode
-      : import.meta.env.VITE_DEFAULT_MODE === "live"
-        ? "live"
-        : "demo";
-  const requestedTab = initialUrlState.get("tab");
-  const initialTab: TabId = NAV_ITEMS.some((item) => item.id === requestedTab)
-    ? (requestedTab as TabId)
-    : "workbench";
-  const linkedTransactionId = initialUrlState.get("transactionId");
-
-  const [tab, setTab] = useState<TabId>(initialTab);
-  const [mode, setMode] = useState<ConnectionMode>(initialMode);
   const [dark, setDark] = useState(() => {
     try {
       const saved = window.localStorage.getItem("finsim-theme");
@@ -81,38 +110,28 @@ function AppContent() {
       return true;
     }
   });
-  const [networkId, setNetworkId] = useState("sandbox");
 
-  // Runtime Base URL and session-only Operator Token for Live Mode
-  const [apiBaseUrl, setApiBaseUrl] = useState(() => getStoredApiBaseUrl());
-  const [operatorToken, setOperatorToken] = useState(() => getStoredOperatorToken());
-  const [guardState, setGuardState] = useState<ReadOnlyGuardState>(
-    INITIAL_READ_ONLY_GUARD_STATE,
-  );
-  const [history, setHistory] = useState<TransferResponse[]>(() =>
-    loadTransferHistory(initialMode, getStoredApiBaseUrl()),
-  );
-  const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(() => {
-    const initial = loadTransferHistory(initialMode, getStoredApiBaseUrl());
-    if (linkedTransactionId) {
-      return initial.find((transfer) => transfer.transactionId === linkedTransactionId) ?? null;
-    }
-    return initial[0] ?? null;
-  });
-
-  // Responsive sidebar state
+  // Responsive sidebar state & trigger focus return
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const wasSidebarOpenRef = useRef(false);
 
   const [isUrlPopoverOpen, setIsUrlPopoverOpen] = useState(false);
   const [focusTokenOnOpen, setFocusTokenOnOpen] = useState(false);
 
   useEffect(() => {
-    if (!sidebarOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSidebarOpen(false);
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    if (sidebarOpen) {
+      wasSidebarOpenRef.current = true;
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") setSidebarOpen(false);
+      };
+      document.addEventListener("keydown", handleKeyDown);
+      return () => document.removeEventListener("keydown", handleKeyDown);
+    }
+    if (wasSidebarOpenRef.current) {
+      wasSidebarOpenRef.current = false;
+      menuTriggerRef.current?.focus();
+    }
   }, [sidebarOpen]);
 
   useEffect(() => {
@@ -133,23 +152,39 @@ function AppContent() {
     return subscribeApiAuthEvents((event) => {
       setGuardState((prev) => reduceReadOnlyGuardState(prev, event));
     });
-  }, [mode, apiBaseUrl]);
+  }, [mode, apiBaseUrl, setGuardState]);
 
   // Health check polling for Live API mode (every 15s)
   const healthQuery = useQuery({
     queryKey: ["health", mode, apiBaseUrl],
-    queryFn: () => createFinSimApi(mode, apiBaseUrl).checkHealth(),
+    queryFn: () => api.checkHealth(),
     refetchInterval: mode === "live" ? 15000 : false,
     enabled: mode === "live",
   });
 
   const networksQuery = useQuery({
     queryKey: ["networks", mode, apiBaseUrl],
-    queryFn: () => createFinSimApi(mode, apiBaseUrl).listNetworks(),
+    queryFn: () => api.listNetworks(),
   });
+
+  const deepLinkedTransferQuery = useQuery({
+    queryKey: ["transfer", mode, apiBaseUrl, pendingTxId],
+    queryFn: () => api.getTransfer(pendingTxId!),
+    enabled: Boolean(pendingTxId) && typeof api.getTransfer === "function",
+    retry: false,
+  });
+
+  useEffect(() => {
+    const networks = networksQuery.data;
+    if (!networks || networks.length === 0) return;
+    if (!networks.some((n) => n.id === networkId)) {
+      setNetworkId(networks[0].id);
+    }
+  }, [networksQuery.data, networkId, setNetworkId]);
 
   const upsertTransfer = (tx: TransferResponse) => {
     setActiveTransfer(tx);
+    setPendingTxId(null);
     setHistory((prev) => {
       const next = upsertTransferInList(prev, tx);
       saveTransferHistory(mode, next, apiBaseUrl);
@@ -157,21 +192,50 @@ function AppContent() {
     });
   };
 
+  useEffect(() => {
+    if (!pendingTxId) return;
+    if (deepLinkedTransferQuery.data) {
+      const fetched = deepLinkedTransferQuery.data;
+      setActiveTransfer(fetched);
+      setPendingTxId(null);
+      setHistory((prev) => {
+        const next = upsertTransferInList(prev, fetched);
+        saveTransferHistory(mode, next, apiBaseUrl);
+        return next;
+      });
+    } else if (deepLinkedTransferQuery.isError) {
+      showToast(`Could not load transfer ${pendingTxId} from URL`, "warning");
+      setPendingTxId(null);
+    }
+  }, [
+    pendingTxId,
+    deepLinkedTransferQuery.data,
+    deepLinkedTransferQuery.isError,
+    mode,
+    apiBaseUrl,
+    setActiveTransfer,
+    setPendingTxId,
+    setHistory,
+    showToast,
+  ]);
+
   const handleClearHistory = () => {
     setHistory([]);
     setActiveTransfer(null);
+    setPendingTxId(null);
     clearTransferHistory(mode, apiBaseUrl);
     showToast("Cleared recent transfer list", "info");
   };
 
   const handleModeChange = (nextMode: ConnectionMode) => {
-    setMode(nextMode);
+    onModeChange(nextMode);
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
     const loaded = loadTransferHistory(nextMode, apiBaseUrl);
     setHistory(loaded);
     setActiveTransfer(loaded[0] ?? null);
+    setPendingTxId(null);
     setNetworkId("sandbox");
     queryClient.clear();
     showToast(`Switched to ${nextMode === "live" ? "Live API" : "Demo"} mode`, "info");
@@ -181,6 +245,7 @@ function AppContent() {
     resetDemoEngine();
     clearTransferHistory("demo");
     setActiveTransfer(null);
+    setPendingTxId(null);
     setHistory([]);
     setNetworkId("sandbox");
     queryClient.invalidateQueries();
@@ -189,7 +254,7 @@ function AppContent() {
 
   const handleSaveLiveConnection = (trimmedUrl: string, trimmedToken: string) => {
     setStoredApiBaseUrl(trimmedUrl);
-    setApiBaseUrl(trimmedUrl);
+    onApiBaseUrlChange(trimmedUrl);
     setStoredOperatorToken(trimmedToken);
     setOperatorToken(trimmedToken);
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
@@ -199,6 +264,7 @@ function AppContent() {
       const loaded = loadTransferHistory("live", trimmedUrl);
       setHistory(loaded);
       setActiveTransfer(loaded[0] ?? null);
+      setPendingTxId(null);
     }
     queryClient.invalidateQueries();
     showToast(
@@ -223,9 +289,10 @@ function AppContent() {
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
-    setMode("demo");
+    onModeChange("demo");
     setHistory([]);
     setActiveTransfer(null);
+    setPendingTxId(null);
     setNetworkId("sandbox");
     queryClient.clear();
     showToast("Disconnected Live API and cleared session token", "info");
@@ -282,6 +349,8 @@ function AppContent() {
 
       {/* Mobile Drawer Sidebar */}
       <aside
+        id="mobile-nav-drawer"
+        aria-label="Mobile navigation"
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white p-3 shadow-2xl transition-transform duration-200 ease-in-out dark:border-slate-800 dark:bg-slate-900 md:hidden",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
@@ -301,6 +370,8 @@ function AppContent() {
             type="button"
             onClick={() => setSidebarOpen(false)}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            aria-label="Close menu"
+            title="Close menu"
           >
             <X className="h-4 w-4" />
           </button>
@@ -331,8 +402,12 @@ function AppContent() {
           <div className="flex items-center gap-2.5">
             {/* Hamburger button on mobile */}
             <button
+              ref={menuTriggerRef}
               type="button"
-              onClick={() => setSidebarOpen(true)}
+              onClick={() => setSidebarOpen((open) => !open)}
+              aria-expanded={sidebarOpen}
+              aria-controls="mobile-nav-drawer"
+              aria-label="Open menu"
               className="mr-1 rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 md:hidden"
               title="Open menu"
             >
@@ -465,7 +540,10 @@ function AppContent() {
               mode={mode}
               history={history}
               selected={activeTransfer}
-              onSelect={setActiveTransfer}
+              onSelect={(tx) => {
+                setActiveTransfer(tx);
+                setPendingTxId(null);
+              }}
               onUpdate={upsertTransfer}
               onClearHistory={handleClearHistory}
               onOpenLiveAuth={handleOpenLiveAuth}
@@ -488,6 +566,106 @@ function AppContent() {
         </main>
       </div>
     </div>
+  );
+}
+
+function AppContent() {
+  const queryClient = useQueryClient();
+  const initialUrlState = parseCockpitUrlState(window.location.search, DEFAULT_MODE);
+  const initialBaseUrl = getStoredApiBaseUrl();
+
+  const [tab, setTab] = useState<TabId>(initialUrlState.tab);
+  const [mode, setMode] = useState<ConnectionMode>(initialUrlState.mode);
+  const [networkId, setNetworkId] = useState(initialUrlState.networkId);
+  const [apiBaseUrl, setApiBaseUrl] = useState(() => initialBaseUrl);
+  const [operatorToken, setOperatorToken] = useState(() => getStoredOperatorToken());
+  const [guardState, setGuardState] = useState<ReadOnlyGuardState>(
+    INITIAL_READ_ONLY_GUARD_STATE,
+  );
+  const [history, setHistory] = useState<TransferResponse[]>(() =>
+    loadTransferHistory(initialUrlState.mode, initialBaseUrl),
+  );
+  const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(() => {
+    const initial = loadTransferHistory(initialUrlState.mode, initialBaseUrl);
+    if (initialUrlState.txId) {
+      return initial.find((transfer) => transfer.transactionId === initialUrlState.txId) ?? null;
+    }
+    return initial[0] ?? null;
+  });
+  const [pendingTxId, setPendingTxId] = useState<string | null>(() => {
+    if (!initialUrlState.txId) return null;
+    const initial = loadTransferHistory(initialUrlState.mode, initialBaseUrl);
+    const found = initial.some((transfer) => transfer.transactionId === initialUrlState.txId);
+    return found ? null : initialUrlState.txId;
+  });
+
+  useEffect(() => {
+    const nextSearch = buildCockpitSearch(
+      {
+        tab,
+        mode,
+        networkId,
+        txId: activeTransfer?.transactionId ?? pendingTxId ?? null,
+      },
+      window.location.search,
+    );
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${nextSearch}${window.location.hash}`,
+      );
+    }
+  }, [tab, mode, networkId, activeTransfer?.transactionId, pendingTxId]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const nextState = parseCockpitUrlState(window.location.search, DEFAULT_MODE);
+      setTab(nextState.tab);
+      setNetworkId(nextState.networkId);
+      setMode((prevMode) => {
+        if (prevMode !== nextState.mode) {
+          setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
+          queryClient.clear();
+        }
+        return nextState.mode;
+      });
+      const loaded = loadTransferHistory(nextState.mode, apiBaseUrl);
+      setHistory(loaded);
+      if (nextState.txId) {
+        const matched = loaded.find((item) => item.transactionId === nextState.txId) ?? null;
+        setActiveTransfer(matched);
+        setPendingTxId(matched ? null : nextState.txId);
+      } else {
+        setActiveTransfer(loaded[0] ?? null);
+        setPendingTxId(null);
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [apiBaseUrl, queryClient]);
+
+  return (
+    <FinSimApiProvider mode={mode} apiBaseUrl={apiBaseUrl}>
+      <AppShell
+        tab={tab}
+        setTab={setTab}
+        networkId={networkId}
+        setNetworkId={setNetworkId}
+        onModeChange={setMode}
+        onApiBaseUrlChange={setApiBaseUrl}
+        operatorToken={operatorToken}
+        setOperatorToken={setOperatorToken}
+        guardState={guardState}
+        setGuardState={setGuardState}
+        history={history}
+        setHistory={setHistory}
+        activeTransfer={activeTransfer}
+        setActiveTransfer={setActiveTransfer}
+        pendingTxId={pendingTxId}
+        setPendingTxId={setPendingTxId}
+      />
+    </FinSimApiProvider>
   );
 }
 

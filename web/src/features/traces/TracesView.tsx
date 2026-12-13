@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { createFinSimApi, getStoredOperatorToken } from "@/api/client";
+import { getStoredOperatorToken } from "@/api/client";
+import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
 import { MutationAlert } from "@/components/shared/MutationAlert";
@@ -21,7 +22,7 @@ interface TracesViewProps {
 }
 
 export function TracesView({
-  mode,
+  mode: propMode,
   history,
   selected,
   onSelect,
@@ -29,7 +30,7 @@ export function TracesView({
   onClearHistory,
   onOpenLiveAuth,
 }: TracesViewProps) {
-  const api = createFinSimApi(mode);
+  const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [lookupId, setLookupId] = useState("");
@@ -40,7 +41,7 @@ export function TracesView({
   } | null>(null);
 
   const traceQuery = useQuery({
-    queryKey: ["trace", mode, selected?.transactionId, selected?.state],
+    queryKey: ["trace", mode, apiBaseUrl, selected?.transactionId, selected?.state],
     queryFn: () => api.getTrace(selected!.transactionId),
     enabled: Boolean(selected?.transactionId),
   });
@@ -50,7 +51,7 @@ export function TracesView({
     onSuccess: (tx) => {
       setResolveErrorState(null);
       onUpdate(tx);
-      queryClient.invalidateQueries({ queryKey: ["trace", mode] });
+      queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl] });
     },
     onError: (err) => {
       const isAuthGuard = isOperatorGuardError(err);
