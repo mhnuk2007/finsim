@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { JsonLd } from "@/components/JsonLd";
 import { DOCS_NAV, REPO_BLOB } from "@/lib/site-config";
+import { buildDocsJsonLd } from "@/lib/structured-data";
 
 interface DocsShellProps {
   title: string;
@@ -22,6 +24,13 @@ export function DocsShell({
 
   return (
     <div className="pt-[68px] min-h-screen">
+      <JsonLd
+        data={buildDocsJsonLd({
+          path: normalizedPath,
+          title,
+          description,
+        })}
+      />
       <div className="w-full max-w-[1200px] mx-auto px-6 py-12 grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-12">
         <aside className="lg:sticky lg:top-[96px] lg:self-start">
           <nav aria-label="Documentation navigation" className="border-t border-[var(--border-strong)]">

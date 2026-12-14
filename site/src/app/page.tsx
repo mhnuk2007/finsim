@@ -5,7 +5,9 @@ import {
   FlightRecorderWalkthrough,
   HeroFlightDeck,
 } from "@/components/HomeInteractive";
+import { JsonLd } from "@/components/JsonLd";
 import { createPageMetadata } from "@/lib/metadata";
+import { HOME_FAQS, buildHomeJsonLd } from "@/lib/structured-data";
 
 export const metadata: Metadata = createPageMetadata({
   title: "FinSim — Open-Source Financial Network Simulator",
@@ -18,6 +20,7 @@ export const metadata: Metadata = createPageMetadata({
 export default function HomePage() {
   return (
     <main>
+      <JsonLd data={buildHomeJsonLd()} />
       <HeroFlightDeck />
 
       {/* Why FinSim: sticky-left editorial narrative */}
@@ -141,6 +144,83 @@ export default function HomePage() {
               </p>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Network simulation vs single-endpoint mocks */}
+      <section className="py-24 bg-[var(--surface)] border-b border-[var(--border)]">
+        <div className="w-full max-w-[1200px] mx-auto px-6">
+          <h2 className="text-[clamp(1.85rem,2.8vw,2.5rem)] font-bold tracking-[-0.03em] leading-[1.12] max-w-[28ch]">
+            Network simulation vs. single-endpoint mocks and sandboxes.
+          </h2>
+          <p className="mt-4 text-base text-[var(--muted)] max-w-[64ch]">
+            FinSim tests distributed orchestration across independent{" "}
+            <code className="font-mono text-[var(--ink)]">finsim/v1</code> participants rather than
+            isolated stub responses—keeping all accounts, balances, and traces explicitly labeled{" "}
+            <code className="font-mono text-[var(--ink)]">
+              &quot;provenance&quot;: &quot;SYNTHETIC&quot;
+            </code>
+            .
+          </p>
+
+          <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div className="pt-5 border-t border-[var(--border-strong)]">
+              <h3 className="text-base font-bold text-[var(--ink)]">
+                Single-endpoint HTTP mocks
+              </h3>
+              <p className="mt-2 text-base text-[var(--muted)]">
+                Tools like WireMock replay static canned responses per URL, leaving cross-institution
+                debit/credit state, idempotency conflicts, and forward reconciliation unmodeled.
+              </p>
+            </div>
+            <div className="pt-5 border-t border-[var(--border-strong)]">
+              <h3 className="text-base font-bold text-[var(--ink)]">
+                Static provider sandboxes
+              </h3>
+              <p className="mt-2 text-base text-[var(--muted)]">
+                Hosted gateway sandboxes expose a single vendor&apos;s happy paths without stage-level{" "}
+                <code className="font-mono text-[var(--ink)]">RESPONSE_LOST_AFTER_PROCESSING</code>{" "}
+                fault injection or deterministic CI scenario replay.
+              </p>
+            </div>
+            <div className="pt-5 border-t border-[var(--border-strong)]">
+              <h3 className="text-base font-bold text-[var(--ink)]">
+                FinSim network simulation (Pre-alpha)
+              </h3>
+              <p className="mt-2 text-base text-[var(--muted)]">
+                Coordinates multi-participant transfers, ADR 0001{" "}
+                <code className="font-mono text-[var(--ink)]">UNKNOWN</code> reconciliation, a
+                virtual clock, PostgreSQL double-entry invariants, and seeded replay under{" "}
+                <code className="font-mono text-[var(--ink)]">finsim/scenario/v1</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Engineering FAQ (1:1 parity with FAQPage JSON-LD) */}
+      <section id="faq" className="py-24 border-b border-[var(--border)]">
+        <div className="w-full max-w-[1200px] mx-auto px-6 grid grid-cols-1 lg:grid-cols-[0.85fr_1.15fr] gap-12 items-start">
+          <div>
+            <h2 className="text-[clamp(1.85rem,2.8vw,2.5rem)] font-bold tracking-[-0.03em] leading-[1.12] max-w-[20ch]">
+              Frequently asked engineering questions.
+            </h2>
+            <p className="mt-4 text-base text-[var(--muted)] max-w-[44ch]">
+              How FinSim models failure recovery, multi-participant contracts, and synthetic
+              boundaries today.
+            </p>
+          </div>
+
+          <dl className="border-t border-[var(--border-strong)] divide-y divide-[var(--border)]">
+            {HOME_FAQS.map((item) => (
+              <div key={item.question} className="py-6">
+                <dt className="text-base font-bold text-[var(--ink)]">{item.question}</dt>
+                <dd className="mt-2 text-base text-[var(--muted)] leading-relaxed">
+                  {item.answer}
+                </dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </section>
 
