@@ -1,0 +1,25 @@
+# FinSim
+
+> Open-source (Apache-2.0) synthetic financial network simulator for testing distributed payment failures, idempotency, fault injection, and ADR 0001 UNKNOWN-state reconciliation. Status: Pre-alpha. Every simulated institution, account, balance, and journal entry exposes `"provenance": "SYNTHETIC"`. FinSim never moves real money, never connects to live banking rails, and provides no compliance certification.
+
+## Core Capabilities (Shipped on `main`)
+
+- **`finsim/v1` Participant Contract:** 4 mandatory HTTP endpoints (`GET /finsim/v1/institution/health`, `GET /finsim/v1/institution/capabilities`, `POST /finsim/v1/payments`, `GET /finsim/v1/payments/{transactionId}?leg=DEBIT|CREDIT`) with optional capability-gated extensions (`CASH_DISPENSE`). Sample participants included in Java (`Spring Boot`), Python (`FastAPI`), Node.js (`Fastify`), and Go (`net/http`).
+- **ADR 0001 `UNKNOWN` Reconciliation:** Transport timeouts transition ambiguous transfers to `UNKNOWN`, block duplicate retries with `409 RECONCILIATION_REQUIRED`, and resolve forward first before any debit reversal.
+- **Fault Injection & Scenario Replay:** Stage-targeted `DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`, and `RESPONSE_LOST_AFTER_PROCESSING` rules with seeded PRNG, `DiscreteVirtualClock` (`GET /api/v1/clock`, `POST /api/v1/clock/advance`), and declarative `finsim/scenario/v1` YAML/JSON replay (`finsim scenario run --verify-replay`).
+- **Double-Entry Ledger Core (`V9`):** Append-only `journal_entries` and `journal_postings` in PostgreSQL 17 with per-currency zero-sum invariants, `NUMERIC(22, 8)` precision, `FIXTURE_EQUITY` opening entries, and hold reservations.
+- **Simulation Cockpit (`/cockpit/`):** Zero-setup Demo Mode and Live API mode UI for topology control, fault injection, Virtual Clock time jumps, and Two-Clocks execution traces.
+
+## Canonical URLs
+
+- [Home](https://finsim.mhnuk2007.tech/): Architecture overview, interactive ADR 0001 walkthrough, and engineering FAQ
+- [Simulation Cockpit](https://finsim.mhnuk2007.tech/cockpit/): Interactive Demo Mode and Live API workbench
+- [Product Overview](https://finsim.mhnuk2007.tech/product/): Network topology, state machine, and shipped capability matrix
+- [Quickstart](https://finsim.mhnuk2007.tech/quickstart/): Docker Compose stack, `finsim verify --url`, and CLI examples
+- [Documentation Hub](https://finsim.mhnuk2007.tech/docs/): Index of technical specifications and guides
+- [Architecture](https://finsim.mhnuk2007.tech/docs/architecture/): Spring Modulith module boundaries, ArchUnit rules, and PostgreSQL schema
+- [finsim/v1 Contract](https://finsim.mhnuk2007.tech/docs/contract/): Normative participant HTTP/JSON specification
+- [UNKNOWN Reconciliation (ADR 0001)](https://finsim.mhnuk2007.tech/docs/unknown-reconciliation/): Decision table for forward recovery vs. reversal
+- [Fault Injection & Scenario Replay](https://finsim.mhnuk2007.tech/docs/fault-injection/): Deterministic chaos rules and `finsim/scenario/v1` DSL
+- [Use Cases](https://finsim.mhnuk2007.tech/use-cases/), [Academia](https://finsim.mhnuk2007.tech/academia/), [Roadmap](https://finsim.mhnuk2007.tech/roadmap/)
+- [Source Repository (GitHub)](https://github.com/mhnuk2007/finsim)

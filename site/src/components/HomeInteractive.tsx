@@ -326,7 +326,7 @@ export function HeroFlightDeck() {
             and duplicate deliveries, and watch distributed payments reconcile safely.
           </p>
 
-          <div className="mt-6">
+          <div className="mt-6 min-h-[44px]">
             <CockpitCtaButton />
           </div>
         </div>
@@ -432,7 +432,7 @@ export function HeroFlightDeck() {
             </div>
           </div>
 
-          <p className="text-sm text-[var(--muted)]">{current.verdict}</p>
+          <p className="min-h-[2.75rem] text-sm text-[var(--muted)]">{current.verdict}</p>
         </div>
       </div>
       <span className="sr-only">{SITE_TAGLINE}</span>
