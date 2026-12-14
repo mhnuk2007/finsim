@@ -211,25 +211,25 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
 
           <div className="mb-3 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-950/70">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">virtualNow</span>
+              <span className="text-slate-600 dark:text-slate-400">virtualNow</span>
               <span className="font-semibold text-slate-900 dark:text-slate-100">
                 {clock ? clock.virtualNow : isOffline ? "Offline" : "Loading..."}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">baseline (T0)</span>
+              <span className="text-slate-600 dark:text-slate-400">baseline (T0)</span>
               <span className="text-slate-700 dark:text-slate-300">
                 {clock ? clock.baseline : "-"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">pendingEvents</span>
+              <span className="text-slate-600 dark:text-slate-400">pendingEvents</span>
               <span className="text-slate-700 dark:text-slate-300">
                 {clock ? clock.pendingEvents : "-"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">controls</span>
+              <span className="text-slate-600 dark:text-slate-400">controls</span>
               {isReadOnlyProd ? (
                 <span className="inline-flex items-center gap-1 font-sans text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                   <Lock className="h-3 w-3" />
@@ -288,7 +288,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
                     "rounded px-2 py-0.5 font-mono font-medium transition",
                     inputKind === "advanceBy"
                       ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100"
-                      : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300",
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200",
                   )}
                 >
                   advanceBy
@@ -304,7 +304,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
                     "rounded px-2 py-0.5 font-mono font-medium transition",
                     inputKind === "advanceTo"
                       ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100"
-                      : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300",
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200",
                   )}
                 >
                   advanceTo

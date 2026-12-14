@@ -66,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.history.replaceState({}, "", "/");
+  document.querySelector('meta[name="robots"]')?.remove();
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
@@ -203,5 +204,36 @@ describe("App shell", () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
 
     expect(await screen.findByText("Fault view")).toBeInTheDocument();
+  });
+
+  it("renders a single semantic h1, Docs/Home links, theme aria-label, and accurate robots meta", async () => {
+    renderWithProviders(<App />);
+
+    const headings = screen.getAllByRole("heading", { level: 1 });
+    expect(headings).toHaveLength(1);
+    expect(headings[0]).toHaveTextContent("FinSim Cockpit");
+
+    expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute(
+      "href",
+      "https://finsim.mhnuk2007.tech/docs/",
+    );
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute(
+      "href",
+      "https://finsim.mhnuk2007.tech/",
+    );
+    expect(screen.getByRole("button", { name: "Switch to light theme" })).toBeInTheDocument();
+
+    await waitFor(() => {
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+      expect(meta?.content).toBe("index, follow");
+    });
+
+    cleanup();
+    window.history.replaceState({}, "", "/?tab=faults");
+    renderWithProviders(<App />);
+    await waitFor(() => {
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+      expect(meta?.content).toBe("noindex, follow");
+    });
   });
 });

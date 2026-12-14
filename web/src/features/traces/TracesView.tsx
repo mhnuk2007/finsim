@@ -123,7 +123,7 @@ export function TracesView({
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {history.length === 0 ? (
-            <p className="py-6 text-center text-xs text-slate-500">
+            <p className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">
               No transfers recorded yet. Execute one in Workbench or look up a transactionId above.
             </p>
           ) : (
@@ -145,7 +145,7 @@ export function TracesView({
                   </span>
                   <StateBadge state={tx.state} />
                 </div>
-                <div className="flex items-center justify-between font-mono text-[11px] text-slate-500">
+                <div className="flex items-center justify-between font-mono text-[11px] text-slate-600 dark:text-slate-400">
                   <span>
                     {tx.from.institutionId} → {tx.to.institutionId}
                   </span>
@@ -185,7 +185,7 @@ export function TracesView({
             />
           </>
         ) : (
-          <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-500 dark:border-slate-800">
+          <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
             Select a transfer to inspect its execution trace waterfall.
           </div>
         )}

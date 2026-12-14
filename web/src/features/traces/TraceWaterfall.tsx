@@ -73,7 +73,7 @@ function StateLifecycleStepper({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-      <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+      <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
         Lifecycle
       </span>
       {steps.map((st) => {
@@ -332,7 +332,7 @@ export function TraceWaterfall({
             </button>
           </div>
           {mode === "demo" && (
-            <p className="text-[11px] text-slate-500" role="note">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400" role="note">
               cURL copying is available in Live Mode only.
             </p>
           )}
@@ -380,7 +380,7 @@ export function TraceWaterfall({
 
       {/* Trace Timeline Waterfall */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-500">
+        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2">
             <span>Execution Trace ({events.length} events)</span>
             {hasVirtualClocks && (
@@ -407,7 +407,7 @@ export function TraceWaterfall({
         </div>
 
         {events.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
+          <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
             No trace events recorded yet.
           </p>
         ) : (
@@ -504,7 +504,7 @@ function TraceRow({
             +{elapsedMs}ms
           </span>
           <span
-            className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500"
+            className="font-mono text-[9px] tabular-nums text-slate-600 dark:text-slate-400"
             title={`Wall Clock: ${event.at}`}
           >
             W {formatTimestamp(event.at)}
@@ -581,7 +581,7 @@ function TraceRow({
                   style={{ width: `${barPct}%` }}
                 />
               </div>
-              <span className="tabular-nums font-mono text-[11px] text-slate-500">
+              <span className="tabular-nums font-mono text-[11px] text-slate-600 dark:text-slate-400">
                 {event.durationMs}ms
               </span>
             </>
@@ -593,7 +593,7 @@ function TraceRow({
         <div className="grid gap-2 border-t border-slate-100 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/70 md:grid-cols-2">
           {event.request !== undefined && (
             <div>
-              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
+              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-600 dark:text-slate-400">
                 Request
               </div>
               <pre className="max-h-48 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[11px] text-slate-200">
@@ -603,7 +603,7 @@ function TraceRow({
           )}
           {event.response !== undefined && (
             <div>
-              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
+              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-600 dark:text-slate-400">
                 Response
               </div>
               <pre className="max-h-48 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[11px] text-slate-200">

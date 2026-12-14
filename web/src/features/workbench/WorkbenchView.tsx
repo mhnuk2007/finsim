@@ -439,7 +439,7 @@ export function WorkbenchView({
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Network Topology — <span className="font-mono">{networkId}</span>
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Click bank to toggle TIMEOUT or pick a chaos preset:
               </p>
             </div>
@@ -494,7 +494,7 @@ export function WorkbenchView({
 
           {demoBalances && (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
-              <span className="font-semibold text-slate-500">Demo Balances:</span>
+              <span className="font-semibold text-slate-600 dark:text-slate-400">Demo Balances:</span>
               {Object.entries(demoBalances).map(([acc, bal]) => (
                 <span key={acc} className="tabular-nums font-mono text-slate-700 dark:text-slate-300">
                   {acc}: <strong>{formatMoney(bal.toFixed(2), activeTransfer?.money.currency ?? "USD")}</strong>
@@ -528,7 +528,7 @@ export function WorkbenchView({
 
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor="tx-from-inst" className="space-y-1 text-xs">
-                <span className="text-slate-500">From Institution</span>
+                <span className="text-slate-600 dark:text-slate-400">From Institution</span>
                 <select
                   id="tx-from-inst"
                   name="fromInstitutionId"
@@ -546,7 +546,7 @@ export function WorkbenchView({
                 </select>
               </label>
               <label htmlFor="tx-from-acc" className="space-y-1 text-xs">
-                <span className="text-slate-500">From Account</span>
+                <span className="text-slate-600 dark:text-slate-400">From Account</span>
                 <input
                   id="tx-from-acc"
                   name="fromAccountReference"
@@ -559,7 +559,7 @@ export function WorkbenchView({
 
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor="tx-to-inst" className="space-y-1 text-xs">
-                <span className="text-slate-500">To Institution</span>
+                <span className="text-slate-600 dark:text-slate-400">To Institution</span>
                 <select
                   id="tx-to-inst"
                   name="toInstitutionId"
@@ -577,7 +577,7 @@ export function WorkbenchView({
                 </select>
               </label>
               <label htmlFor="tx-to-acc" className="space-y-1 text-xs">
-                <span className="text-slate-500">To Account</span>
+                <span className="text-slate-600 dark:text-slate-400">To Account</span>
                 <input
                   id="tx-to-acc"
                   name="toAccountReference"
@@ -590,7 +590,7 @@ export function WorkbenchView({
 
             <div className="grid grid-cols-3 gap-2">
               <label htmlFor="tx-amount" className="col-span-2 space-y-1 text-xs">
-                <span className="text-slate-500">Amount</span>
+                <span className="text-slate-600 dark:text-slate-400">Amount</span>
                 <input
                   id="tx-amount"
                   name="amount"
@@ -600,7 +600,7 @@ export function WorkbenchView({
                 />
               </label>
               <label htmlFor="tx-currency" className="space-y-1 text-xs">
-                <span className="text-slate-500">Currency</span>
+                <span className="text-slate-600 dark:text-slate-400">Currency</span>
                 <input
                   id="tx-currency"
                   name="currency"
@@ -613,7 +613,7 @@ export function WorkbenchView({
 
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor="tx-reference" className="space-y-1 text-xs">
-                <span className="text-slate-500">Reference</span>
+                <span className="text-slate-600 dark:text-slate-400">Reference</span>
                 <input
                   id="tx-reference"
                   name="reference"
@@ -623,7 +623,7 @@ export function WorkbenchView({
                 />
               </label>
               <div className="space-y-1 text-xs">
-                <div className="flex items-center justify-between text-slate-500">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                   <label htmlFor="tx-idempotency-key">Idempotency-Key</label>
                   <button
                     type="button"

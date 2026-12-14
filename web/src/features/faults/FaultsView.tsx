@@ -116,7 +116,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         </h2>
 
         <label htmlFor="fault-target" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Target Institution</span>
+          <span className="text-slate-600 dark:text-slate-400">Target Institution</span>
           <select
             id="fault-target"
             name="target"
@@ -135,7 +135,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         </label>
 
         <label htmlFor="fault-type" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Fault Type</span>
+          <span className="text-slate-600 dark:text-slate-400">Fault Type</span>
           <select
             id="fault-type"
             name="type"
@@ -156,7 +156,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         </label>
 
         <label htmlFor="fault-stage" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Workflow Stage (optional)</span>
+          <span className="text-slate-600 dark:text-slate-400">Workflow Stage (optional)</span>
           <select
             id="fault-stage"
             name="stage"
@@ -174,7 +174,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         </label>
 
         <label htmlFor="fault-behavior" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Delivery Behavior</span>
+          <span className="text-slate-600 dark:text-slate-400">Delivery Behavior</span>
           <select
             id="fault-behavior"
             name="behavior"
@@ -189,7 +189,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
             </option>
           </select>
           {type !== "TIMEOUT" && (
-            <span className="block text-[11px] text-slate-400">
+            <span className="block text-[11px] text-slate-600 dark:text-slate-400">
               RESPONSE_LOST_AFTER_PROCESSING is supported for TIMEOUT faults only.
             </span>
           )}
@@ -197,7 +197,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
 
         <div className="grid grid-cols-2 gap-2">
           <label htmlFor="fault-times" className="space-y-1 text-xs">
-            <span className="text-slate-500">Times (optional)</span>
+            <span className="text-slate-600 dark:text-slate-400">Times (optional)</span>
             <input
               id="fault-times"
               name="times"
@@ -209,7 +209,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
             />
           </label>
           <label htmlFor="fault-probability" className="space-y-1 text-xs">
-            <span className="text-slate-500">Probability (0–1)</span>
+            <span className="text-slate-600 dark:text-slate-400">Probability (0–1)</span>
             <input
               id="fault-probability"
               name="probability"
@@ -225,7 +225,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         </div>
 
         <label htmlFor="fault-seed" className="block space-y-1 text-xs">
-          <span className="text-slate-500">PRNG Seed (optional, deterministic)</span>
+          <span className="text-slate-600 dark:text-slate-400">PRNG Seed (optional, deterministic)</span>
           <input
             id="fault-seed"
             name="seed"
@@ -239,7 +239,7 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
 
         {type === "DELAY" && (
           <label htmlFor="fault-delay-ms" className="block space-y-1 text-xs">
-            <span className="text-slate-500">Delay (ms)</span>
+            <span className="text-slate-600 dark:text-slate-400">Delay (ms)</span>
             <input
               id="fault-delay-ms"
               name="delayMs"
@@ -283,13 +283,13 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         </div>
 
         {faults.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500 dark:border-slate-800">
+          <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
             No active faults. All outbound calls to participants will proceed normally.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 font-mono text-[11px] text-slate-500 dark:border-slate-800">
+              <thead className="border-b border-slate-200 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-400">
                 <tr>
                   <th className="py-2 pr-3">Fault ID</th>
                   <th className="py-2 pr-3">Target</th>
@@ -311,20 +311,20 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
                       <FaultBadge type={f.type} />
                     </td>
                     <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
-                      {f.stage ?? <span className="text-slate-400">ALL</span>}
+                      {f.stage ?? <span className="text-slate-600 dark:text-slate-400">ALL</span>}
                     </td>
                     <td className="py-2.5 pr-3">
                       {f.behavior === "RESPONSE_LOST_AFTER_PROCESSING" ? (
-                        <span className="inline-flex items-center rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                        <span className="inline-flex items-center rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
                           RESPONSE_LOST_AFTER_PROCESSING
                         </span>
                       ) : (
-                        <span className="text-slate-400">
+                        <span className="text-slate-600 dark:text-slate-400">
                           {f.behavior ?? "BEFORE_PROCESSING"}
                         </span>
                       )}
                     </td>
-                    <td className="tabular-nums py-2.5 pr-3 text-slate-500">
+                    <td className="tabular-nums py-2.5 pr-3 text-slate-600 dark:text-slate-400">
                       p={f.probability ?? 1}
                       {f.times ? `, times=${f.times}` : ""}
                       {f.delayMs !== undefined && f.delayMs !== null ? `, delay=${f.delayMs}ms` : ""}

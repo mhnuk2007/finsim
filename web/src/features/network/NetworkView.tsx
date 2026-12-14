@@ -175,7 +175,7 @@ export function NetworkView({
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                     {n.name}
                   </p>
-                  <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px] text-slate-500">
+                  <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px] text-slate-600 dark:text-slate-400">
                     <span>scheme: {n.scheme.id}</span>
                     <span>currencies: {n.currencies.join(", ")}</span>
                     <span>members: {n.memberIds.length}</span>
@@ -195,14 +195,14 @@ export function NetworkView({
                 Network Directory — <span className="font-mono">{networkId}</span>
               </h2>
             </div>
-            <span className="font-mono text-xs text-slate-500">
+            <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
               GET /api/v1/networks/{networkId}/directory
             </span>
           </div>
 
           {availableToJoin.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-              <label htmlFor="existing-member-id" className="text-slate-500">
+              <label htmlFor="existing-member-id" className="text-slate-600 dark:text-slate-400">
                 Add registered participant:
               </label>
               <select
@@ -222,7 +222,7 @@ export function NetworkView({
                 type="button"
                 disabled={!selectedExistingId || addMemberMutation.isPending}
                 onClick={() => selectedExistingId && addMemberMutation.mutate(selectedExistingId)}
-                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 Join {networkId}
@@ -239,12 +239,12 @@ export function NetworkView({
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-semibold">{p.id}</span>
-                    <span className="text-slate-500">{p.name}</span>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">
+                    <span className="text-slate-600 dark:text-slate-400">{p.name}</span>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                       {p.status}
                     </span>
                   </div>
-                  <div className="font-mono text-[11px] text-slate-500">
+                  <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
                     {p.baseUrl} · {p.type}
                   </div>
                 </div>
@@ -267,13 +267,13 @@ export function NetworkView({
       {/* Register Institution */}
       <div className="h-fit space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="text-sm font-semibold">Register Participant</h2>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-600 dark:text-slate-400">
           Connect any service implementing the 4-endpoint{" "}
           <span className="font-mono">finsim/v1</span> contract.
         </p>
 
         <label htmlFor="inst-id" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Institution ID</span>
+          <span className="text-slate-600 dark:text-slate-400">Institution ID</span>
           <input
             id="inst-id"
             name="institutionId"
@@ -284,7 +284,7 @@ export function NetworkView({
         </label>
 
         <label htmlFor="inst-name" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Display Name</span>
+          <span className="text-slate-600 dark:text-slate-400">Display Name</span>
           <input
             id="inst-name"
             name="institutionName"
@@ -295,7 +295,7 @@ export function NetworkView({
         </label>
 
         <label htmlFor="inst-type" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Type</span>
+          <span className="text-slate-600 dark:text-slate-400">Type</span>
           <select
             id="inst-type"
             name="institutionType"
@@ -311,7 +311,7 @@ export function NetworkView({
         </label>
 
         <label htmlFor="inst-base-url" className="block space-y-1 text-xs">
-          <span className="text-slate-500">Base URL</span>
+          <span className="text-slate-600 dark:text-slate-400">Base URL</span>
           <input
             id="inst-base-url"
             name="baseUrl"
@@ -320,7 +320,7 @@ export function NetworkView({
             className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
           />
           {mode === "live" && (
-            <span className="block text-[11px] leading-snug text-slate-400">
+            <span className="block text-[11px] leading-snug text-slate-600 dark:text-slate-400">
               Use a public <span className="font-mono">https://</span> URL or allowed Docker
               service hostname (loopback/private IPs are blocked by prod SSRF policy).
             </span>
@@ -328,7 +328,7 @@ export function NetworkView({
         </label>
 
         <fieldset className="space-y-1.5 text-xs">
-          <legend className="text-slate-500">Capabilities</legend>
+          <legend className="text-slate-600 dark:text-slate-400">Capabilities</legend>
           <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950">
             {ALL_CAPABILITIES.map((cap) => (
               <label

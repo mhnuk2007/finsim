@@ -4,10 +4,24 @@ import { defineConfig } from "vitest/config";
 
 const apiTarget = process.env.VITE_API_TARGET ?? "http://localhost:8080";
 const basePath = process.env.VITE_BASE_PATH || "/";
+const siteUrl = (process.env.VITE_SITE_URL || "https://finsim.mhnuk2007.tech").replace(
+  /\/+$/,
+  "",
+);
 
 export default defineConfig({
   base: basePath,
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "finsim-site-url-html",
+      transformIndexHtml(html) {
+        return siteUrl === "https://finsim.mhnuk2007.tech"
+          ? html
+          : html.replaceAll("https://finsim.mhnuk2007.tech", siteUrl);
+      },
+    },
+  ],
   test: {
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
