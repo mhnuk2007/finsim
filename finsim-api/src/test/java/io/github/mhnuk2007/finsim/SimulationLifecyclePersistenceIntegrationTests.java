@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
+import com.jayway.jsonpath.JsonPath;
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.Transfer;
@@ -33,6 +35,7 @@ import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationStatusResp
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationTransitionResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.simulation.VirtualClockService;
+import io.github.mhnuk2007.finsim.simulation.internal.SimulationAdvisoryLock;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.AccountRefDto;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.CreateTransferRequest;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.MoneyDto;
@@ -40,6 +43,12 @@ import io.github.mhnuk2007.finsim.transfer.TransferService;
 import io.github.mhnuk2007.finsim.transfer.TransferService.TransferExecutionResult;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -49,11 +58,17 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -63,6 +78,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 class SimulationLifecyclePersistenceIntegrationTests {
+
+  @Value("${local.server.port}")
+  int port;
 
   @Autowired SimulationLifecycleService lifecycleService;
   @Autowired VirtualClockService clockService;
@@ -75,9 +93,13 @@ class SimulationLifecyclePersistenceIntegrationTests {
 
   @MockitoBean ParticipantClient participantClient;
   @MockitoSpyBean VirtualClockSnapshotParticipant clockParticipant;
+  @MockitoSpyBean SimulationAdvisoryLock advisoryLock;
+
+  private final HttpClient http = HttpClient.newHttpClient();
 
   @BeforeEach
   void resetBetweenTests() {
+    doCallRealMethod().when(advisoryLock).acquireInTransaction();
     doCallRealMethod().when(clockParticipant).prepareRestore(any());
     doCallRealMethod().when(clockParticipant).commit(any());
     lifecycleService.resetToBaseline();
@@ -88,6 +110,18 @@ class SimulationLifecyclePersistenceIntegrationTests {
               String legTx = legKey != null ? legKey : "leg-" + UUID.randomUUID();
               return PaymentCallOutcome.completed(legTx);
             });
+  }
+
+  private HttpResponse<String> postJson(String path, String idempotencyKey, String body)
+      throws Exception {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .header("Content-Type", "application/json")
+            .POST(BodyPublishers.ofString(body));
+    if (idempotencyKey != null) {
+      builder.header("Idempotency-Key", idempotencyKey);
+    }
+    return http.send(builder.build(), BodyHandlers.ofString());
   }
 
   private static CreateTransferRequest transferRequest(String amount, String reference) {
@@ -313,7 +347,7 @@ class SimulationLifecyclePersistenceIntegrationTests {
   @Test
   @DisplayName(
       "Issue #32 PR2: Pre-commit abort rolls back cleanly; post-commit failure enters FAILED_RESTORE and reset recovers")
-  void preCommitAbortVsPostCommitFailedRestoreAndResetRecovery() {
+  void preCommitAbortVsPostCommitFailedRestoreAndResetRecovery() throws Exception {
     String preRunId = lifecycleService.status().activeRunId();
     SimulationSnapshotSummary snap = lifecycleService.captureSnapshot("failure-injection", null);
 
@@ -347,7 +381,7 @@ class SimulationLifecyclePersistenceIntegrationTests {
                 "SELECT lifecycle_status FROM simulation_state WHERE id = 1", String.class))
         .isEqualTo("FAILED_RESTORE");
 
-    // Mutating transfers & virtual clock are blocked in FAILED_RESTORE
+    // Mutating transfers, fault mutations & virtual clock return 500 SIMULATION_RESTORE_FAILED
     assertThatThrownBy(
             () ->
                 transferService.executeTransfer(
@@ -355,6 +389,37 @@ class SimulationLifecyclePersistenceIntegrationTests {
         .isInstanceOf(SimulationRestoreFailedException.class);
     assertThatThrownBy(() -> clockService.advance(new AdvanceClockRequest("PT1H", null)))
         .isInstanceOf(SimulationRestoreFailedException.class);
+    assertThatThrownBy(
+            () ->
+                faultService.register(
+                    new FaultRuleDto(null, "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null)))
+        .isInstanceOf(SimulationRestoreFailedException.class);
+
+    HttpResponse<String> clockFailedRes =
+        postJson("/api/v1/clock/advance", null, "{\"advanceBy\":\"PT1H\"}");
+    assertThat(clockFailedRes.statusCode()).isEqualTo(500);
+    assertThat(JsonPath.<String>read(clockFailedRes.body(), "$.code"))
+        .isEqualTo("SIMULATION_RESTORE_FAILED");
+
+    HttpResponse<String> faultFailedRes =
+        postJson(
+            "/api/v1/faults",
+            null,
+            "{\"target\":\"bank-b\",\"type\":\"TIMEOUT\",\"probability\":1.0,\"times\":1}");
+    assertThat(faultFailedRes.statusCode()).isEqualTo(500);
+    assertThat(JsonPath.<String>read(faultFailedRes.body(), "$.code"))
+        .isEqualTo("SIMULATION_RESTORE_FAILED");
+
+    HttpResponse<String> transferFailedRes =
+        postJson(
+            "/api/v1/networks/sandbox/transfers",
+            "idem-http-failed",
+            "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},"
+                + "\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},"
+                + "\"money\":{\"amount\":\"10.00\",\"currency\":\"USD\"},\"reference\":\"blocked\"}");
+    assertThat(transferFailedRes.statusCode()).isEqualTo(500);
+    assertThat(JsonPath.<String>read(transferFailedRes.body(), "$.code"))
+        .isEqualTo("SIMULATION_RESTORE_FAILED");
 
     // Reset recovers both coordinator & DB cleanly back to ACTIVE
     doCallRealMethod().when(clockParticipant).commit(any());
@@ -369,6 +434,62 @@ class SimulationLifecyclePersistenceIntegrationTests {
         transferService.executeTransfer(
             "sandbox", "idem-after-recovery", transferRequest("10.00", "recovered"));
     assertThat(afterRecovery.transfer().getState()).isEqualTo(TransferState.COMPLETED);
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #32 PR2: captureSnapshot holds exclusive quiescence around PostgreSQL reads and rejects concurrent faults/clock/transfers with 409 SIMULATION_BUSY")
+  void captureSnapshotHoldsExclusiveDrainAcrossDbPersistence() throws Exception {
+    CountDownLatch enteredDbCapture = new CountDownLatch(1);
+    CountDownLatch releaseDbCapture = new CountDownLatch(1);
+    doAnswer(
+            inv -> {
+              Object res = inv.callRealMethod();
+              enteredDbCapture.countDown();
+              assertThat(releaseDbCapture.await(5, TimeUnit.SECONDS)).isTrue();
+              return res;
+            })
+        .when(advisoryLock)
+        .acquireInTransaction();
+
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<SimulationSnapshotSummary> captureFuture =
+          pool.submit(() -> lifecycleService.captureSnapshot("exclusive-db-window", null));
+
+      assertThat(enteredDbCapture.await(5, TimeUnit.SECONDS)).isTrue();
+
+      HttpResponse<String> busyTransfer =
+          postJson(
+              "/api/v1/networks/sandbox/transfers",
+              "idem-during-snap",
+              "{\"from\":{\"institutionId\":\"bank-a\",\"accountReference\":\"ACC-1\"},"
+                  + "\"to\":{\"institutionId\":\"bank-b\",\"accountReference\":\"ACC-2\"},"
+                  + "\"money\":{\"amount\":\"10.00\",\"currency\":\"USD\"},\"reference\":\"busy\"}");
+      assertThat(busyTransfer.statusCode()).isEqualTo(409);
+      assertThat(JsonPath.<String>read(busyTransfer.body(), "$.code")).isEqualTo("SIMULATION_BUSY");
+
+      HttpResponse<String> busyClock =
+          postJson("/api/v1/clock/advance", null, "{\"advanceBy\":\"PT1H\"}");
+      assertThat(busyClock.statusCode()).isEqualTo(409);
+      assertThat(JsonPath.<String>read(busyClock.body(), "$.code")).isEqualTo("SIMULATION_BUSY");
+
+      HttpResponse<String> busyFault =
+          postJson(
+              "/api/v1/faults",
+              null,
+              "{\"target\":\"bank-b\",\"type\":\"TIMEOUT\",\"probability\":1.0,\"times\":1}");
+      assertThat(busyFault.statusCode()).isEqualTo(409);
+      assertThat(JsonPath.<String>read(busyFault.body(), "$.code")).isEqualTo("SIMULATION_BUSY");
+
+      releaseDbCapture.countDown();
+      SimulationSnapshotSummary captured = captureFuture.get(5, TimeUnit.SECONDS);
+      assertThat(captured.name()).isEqualTo("exclusive-db-window");
+    } finally {
+      releaseDbCapture.countDown();
+      doCallRealMethod().when(advisoryLock).acquireInTransaction();
+      pool.shutdownNow();
+    }
   }
 
   @Test

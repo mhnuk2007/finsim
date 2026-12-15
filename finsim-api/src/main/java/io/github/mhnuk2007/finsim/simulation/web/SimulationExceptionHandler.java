@@ -38,7 +38,7 @@ public class SimulationExceptionHandler {
   public ResponseEntity<SimulationErrorResponse> handleRestoreFailed(
       SimulationRestoreFailedException ex) {
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-        .body(new SimulationErrorResponse("RESTORE_FAILED", ex.getMessage()));
+        .body(new SimulationErrorResponse("SIMULATION_RESTORE_FAILED", ex.getMessage()));
   }
 
   @ExceptionHandler(HttpMessageNotReadableException.class)

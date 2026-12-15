@@ -207,68 +207,71 @@ public class SimulationLifecycleService {
           "Snapshot 'name' must not exceed " + MAX_SNAPSHOT_NAME_LENGTH + " characters.");
     }
 
-    CapturedSimulationSnapshot captured =
-        coordinator.captureSnapshot(normalizedName, description, virtualClock.now());
+    return coordinator.captureSnapshot(
+        normalizedName,
+        description,
+        virtualClock.now(),
+        captured -> {
+          VirtualClockSnapshotParticipant.State clockState =
+              extractParticipantState(
+                  captured,
+                  VirtualClockSnapshotParticipant.PARTICIPANT_ID,
+                  VirtualClockSnapshotParticipant.State.class);
+          FaultEvaluator.SnapshotState faultPrngState =
+              extractParticipantState(
+                  captured,
+                  FaultEvaluatorSnapshotParticipant.PARTICIPANT_ID,
+                  FaultEvaluator.SnapshotState.class);
+          VirtualClockSnapshot clockSnapshot = clockState.clockSnapshot();
 
-    VirtualClockSnapshotParticipant.State clockState =
-        extractParticipantState(
-            captured,
-            VirtualClockSnapshotParticipant.PARTICIPANT_ID,
-            VirtualClockSnapshotParticipant.State.class);
-    FaultEvaluator.SnapshotState faultPrngState =
-        extractParticipantState(
-            captured,
-            FaultEvaluatorSnapshotParticipant.PARTICIPANT_ID,
-            FaultEvaluator.SnapshotState.class);
-    VirtualClockSnapshot clockSnapshot = clockState.clockSnapshot();
+          SimulationSnapshotEntity persisted =
+              transactionTemplate.execute(
+                  status -> {
+                    advisoryLock.acquireInTransaction();
+                    List<AccountSnapshotEntry> accountEntries =
+                        snapshotLedgerAccounts(captured.sourceRunId());
+                    List<FaultRuleDto> activeRules = faultService.snapshotActiveRules();
+                    Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
+                    for (Map.Entry<String, DeterministicRandom.State> e :
+                        faultPrngState.prngStates().entrySet()) {
+                      sortedPrngs.put(
+                          e.getKey(),
+                          new PrngSnapshotEntry(e.getValue().seed(), e.getValue().drawIndex()));
+                    }
 
-    SimulationSnapshotEntity persisted =
-        transactionTemplate.execute(
-            status -> {
-              advisoryLock.acquireInTransaction();
-              List<AccountSnapshotEntry> accountEntries =
-                  snapshotLedgerAccounts(captured.sourceRunId());
-              List<FaultRuleDto> activeRules = faultService.snapshotActiveRules();
-              Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
-              for (Map.Entry<String, DeterministicRandom.State> e :
-                  faultPrngState.prngStates().entrySet()) {
-                sortedPrngs.put(
-                    e.getKey(),
-                    new PrngSnapshotEntry(e.getValue().seed(), e.getValue().drawIndex()));
-              }
+                    SimulationSnapshotPayload payload =
+                        new SimulationSnapshotPayload(
+                            PAYLOAD_SCHEMA_VERSION,
+                            captured.bootId(),
+                            clockSnapshot.now(),
+                            clockSnapshot.baseline(),
+                            clockSnapshot.nextSequence(),
+                            clockSnapshot.pendingEvents(),
+                            accountEntries,
+                            activeRules,
+                            sortedPrngs);
+                    String payloadJson = serializePayload(payload);
+                    String checksum = sha256Hex(payloadJson);
 
-              SimulationSnapshotPayload payload =
-                  new SimulationSnapshotPayload(
-                      PAYLOAD_SCHEMA_VERSION,
-                      captured.bootId(),
-                      clockSnapshot.now(),
-                      clockSnapshot.baseline(),
-                      clockSnapshot.nextSequence(),
-                      clockSnapshot.pendingEvents(),
-                      accountEntries,
-                      activeRules,
-                      sortedPrngs);
-              String payloadJson = serializePayload(payload);
-              String checksum = sha256Hex(payloadJson);
-
-              SimulationSnapshotEntity entity =
-                  new SimulationSnapshotEntity(
-                      captured.snapshotId(),
-                      normalizedName,
-                      description,
-                      captured.sourceRunId(),
-                      captured.bootId(),
-                      clockSnapshot.now(),
-                      payloadJson,
-                      checksum,
-                      captured.createdAt());
-              return snapshotRepository.save(entity);
-            });
-    if (persisted == null) {
-      throw new IllegalStateException("Snapshot persistence returned null.");
-    }
-    clockSnapshots.put(persisted.getSnapshotId(), clockSnapshot);
-    return toSummary(persisted);
+                    SimulationSnapshotEntity entity =
+                        new SimulationSnapshotEntity(
+                            captured.snapshotId(),
+                            normalizedName,
+                            description,
+                            captured.sourceRunId(),
+                            captured.bootId(),
+                            clockSnapshot.now(),
+                            payloadJson,
+                            checksum,
+                            captured.createdAt());
+                    return snapshotRepository.save(entity);
+                  });
+          if (persisted == null) {
+            throw new IllegalStateException("Snapshot persistence returned null.");
+          }
+          clockSnapshots.put(persisted.getSnapshotId(), clockSnapshot);
+          return toSummary(persisted);
+        });
   }
 
   /**

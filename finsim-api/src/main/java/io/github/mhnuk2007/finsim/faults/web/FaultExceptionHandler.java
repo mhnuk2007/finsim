@@ -3,6 +3,8 @@ package io.github.mhnuk2007.finsim.faults.web;
 import io.github.mhnuk2007.finsim.core.ApiErrorCode;
 import io.github.mhnuk2007.finsim.faults.FaultExceptions.FaultNotFoundException;
 import io.github.mhnuk2007.finsim.faults.FaultExceptions.InvalidFaultRuleException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationBusyException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -23,6 +25,19 @@ public class FaultExceptionHandler {
   public ResponseEntity<FaultErrorResponse> handleNotFound(FaultNotFoundException ex) {
     return ResponseEntity.status(HttpStatus.NOT_FOUND)
         .body(new FaultErrorResponse(ApiErrorCode.NOT_FOUND.code(), ex.getMessage()));
+  }
+
+  @ExceptionHandler(SimulationBusyException.class)
+  public ResponseEntity<FaultErrorResponse> handleSimulationBusy(SimulationBusyException ex) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(new FaultErrorResponse("SIMULATION_BUSY", ex.getMessage()));
+  }
+
+  @ExceptionHandler(SimulationRestoreFailedException.class)
+  public ResponseEntity<FaultErrorResponse> handleSimulationRestoreFailed(
+      SimulationRestoreFailedException ex) {
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(new FaultErrorResponse("SIMULATION_RESTORE_FAILED", ex.getMessage()));
   }
 
   @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)

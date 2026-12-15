@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -207,9 +208,37 @@ public final class SimulationCoordinator {
    */
   public CapturedSimulationSnapshot captureSnapshot(
       String snapshotId, String name, String description, Instant virtualTimestamp) {
+    return captureSnapshot(snapshotId, name, description, virtualTimestamp, Function.identity());
+  }
+
+  /**
+   * Captures a consistent snapshot across all registered participants under exclusive quiescence
+   * and executes {@code onCaptured} before releasing the exclusive gate so downstream persistence
+   * cannot skew against concurrent simulation mutations.
+   */
+  public <T> T captureSnapshot(
+      String name,
+      String description,
+      Instant virtualTimestamp,
+      Function<CapturedSimulationSnapshot, T> onCaptured) {
+    return captureSnapshot(
+        "snap-" + UUID.randomUUID(), name, description, virtualTimestamp, onCaptured);
+  }
+
+  /**
+   * Captures a consistent snapshot across all registered participants under exclusive quiescence
+   * and executes {@code onCaptured} before releasing the exclusive gate.
+   */
+  public <T> T captureSnapshot(
+      String snapshotId,
+      String name,
+      String description,
+      Instant virtualTimestamp,
+      Function<CapturedSimulationSnapshot, T> onCaptured) {
     Objects.requireNonNull(snapshotId, "snapshotId must not be null");
     Objects.requireNonNull(name, "name must not be null");
     Objects.requireNonNull(virtualTimestamp, "virtualTimestamp must not be null");
+    Objects.requireNonNull(onCaptured, "onCaptured must not be null");
     if (snapshotId.isBlank() || name.isBlank()) {
       throw new IllegalArgumentException("snapshotId and name must not be blank");
     }
@@ -222,15 +251,17 @@ public final class SimulationCoordinator {
             participant.id(),
             new ParticipantStateEntry(participant.stateVersion(), participant.capture()));
       }
-      return new CapturedSimulationSnapshot(
-          snapshotId,
-          name.trim(),
-          description,
-          activeRunId,
-          bootId,
-          virtualTimestamp,
-          Instant.now(wallClock),
-          captured);
+      CapturedSimulationSnapshot snapshot =
+          new CapturedSimulationSnapshot(
+              snapshotId,
+              name.trim(),
+              description,
+              activeRunId,
+              bootId,
+              virtualTimestamp,
+              Instant.now(wallClock),
+              captured);
+      return onCaptured.apply(snapshot);
     } finally {
       exitExclusiveDrain(previousState, activeRunId);
     }

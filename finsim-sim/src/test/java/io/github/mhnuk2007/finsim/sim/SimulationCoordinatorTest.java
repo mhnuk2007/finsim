@@ -386,4 +386,54 @@ class SimulationCoordinatorTest {
       pool.shutdownNow();
     }
   }
+
+  @Test
+  void captureSnapshotCallbackHoldsExclusiveBoundary() throws Exception {
+    VirtualClock clock = VirtualClock.at(T0);
+    String bootId = "boot-cap-cb";
+    SimulationCoordinator coordinator =
+        new SimulationCoordinator(
+            bootId,
+            Duration.ofSeconds(1),
+            List.of(new VirtualClockSnapshotParticipant(clock, bootId)),
+            "run-0",
+            Clock.systemUTC());
+
+    CountDownLatch enteredCallback = new CountDownLatch(1);
+    CountDownLatch releaseCallback = new CountDownLatch(1);
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<String> future =
+          pool.submit(
+              () ->
+                  coordinator.captureSnapshot(
+                      "cb-snap",
+                      null,
+                      clock.now(),
+                      captured -> {
+                        enteredCallback.countDown();
+                        try {
+                          releaseCallback.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                          Thread.currentThread().interrupt();
+                        }
+                        return captured.snapshotId();
+                      }));
+
+      assertThat(enteredCallback.await(5, TimeUnit.SECONDS)).isTrue();
+      assertThat(coordinator.status().draining()).isTrue();
+      assertThatThrownBy(coordinator::acquireWorkPermit)
+          .isInstanceOf(SimulationBusyException.class);
+
+      releaseCallback.countDown();
+      assertThat(future.get(5, TimeUnit.SECONDS)).startsWith("snap-");
+      assertThat(coordinator.status().draining()).isFalse();
+      try (WorkPermit permit = coordinator.acquireWorkPermit()) {
+        assertThat(permit.simulationRunId()).isEqualTo("run-0");
+      }
+    } finally {
+      releaseCallback.countDown();
+      pool.shutdownNow();
+    }
+  }
 }

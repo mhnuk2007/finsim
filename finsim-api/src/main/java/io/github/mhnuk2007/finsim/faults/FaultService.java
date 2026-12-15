@@ -7,12 +7,15 @@ import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultRule;
 import io.github.mhnuk2007.finsim.sim.FaultType;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.WorkPermit;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -30,21 +33,31 @@ public class FaultService {
   private final FaultEvaluator evaluator;
   private final Clock clock;
   private final TransactionOperations transactionOperations;
+  private final ObjectProvider<SimulationCoordinator> coordinatorProvider;
 
   @Autowired
   public FaultService(
-      FaultRuleRepository repository, Clock clock, PlatformTransactionManager transactionManager) {
+      FaultRuleRepository repository,
+      Clock clock,
+      PlatformTransactionManager transactionManager,
+      ObjectProvider<SimulationCoordinator> coordinatorProvider) {
     this(
         repository,
         new FaultEvaluator(),
         clock,
         transactionManager != null
             ? new TransactionTemplate(transactionManager)
-            : TransactionOperations.withoutTransaction());
+            : TransactionOperations.withoutTransaction(),
+        coordinatorProvider);
+  }
+
+  public FaultService(
+      FaultRuleRepository repository, Clock clock, PlatformTransactionManager transactionManager) {
+    this(repository, clock, transactionManager, null);
   }
 
   public FaultService(FaultRuleRepository repository, Clock clock) {
-    this(repository, new FaultEvaluator(), clock, TransactionOperations.withoutTransaction());
+    this(repository, new FaultEvaluator(), clock, TransactionOperations.withoutTransaction(), null);
   }
 
   public FaultService(FaultRuleRepository repository) {
@@ -52,53 +65,60 @@ public class FaultService {
         repository,
         new FaultEvaluator(),
         Clock.systemUTC(),
-        TransactionOperations.withoutTransaction());
+        TransactionOperations.withoutTransaction(),
+        null);
   }
 
   public FaultService(FaultRuleRepository repository, FaultEvaluator evaluator, Clock clock) {
-    this(repository, evaluator, clock, TransactionOperations.withoutTransaction());
+    this(repository, evaluator, clock, TransactionOperations.withoutTransaction(), null);
   }
 
   private FaultService(
       FaultRuleRepository repository,
       FaultEvaluator evaluator,
       Clock clock,
-      TransactionOperations transactionOperations) {
+      TransactionOperations transactionOperations,
+      ObjectProvider<SimulationCoordinator> coordinatorProvider) {
     this.repository = repository;
     this.evaluator = evaluator;
     this.clock = clock;
     this.transactionOperations = transactionOperations;
+    this.coordinatorProvider = coordinatorProvider;
   }
 
-  @Transactional
   public FaultRuleDto register(FaultRuleDto request) {
     validate(request);
 
     String id = UUID.randomUUID().toString();
-
-    Instant now = Instant.now(clock);
     String normalizedStage =
         (request.stage() != null && !request.stage().isBlank())
             ? request.stage().trim().toUpperCase(Locale.ROOT)
             : null;
     FaultBehavior behavior =
         request.behavior() != null ? request.behavior() : FaultBehavior.BEFORE_PROCESSING;
-    FaultRuleEntity entity =
-        new FaultRuleEntity(
-            id,
-            request.target().trim(),
-            request.type(),
-            request.type() == FaultType.DELAY ? request.delayMs() : null,
-            request.probability() != null ? request.probability() : 1.0,
-            request.times(),
-            request.seed(),
-            normalizedStage,
-            behavior,
-            now);
 
-    FaultRuleEntity saved = repository.save(entity);
-    evaluator.resetPrng(saved.getId());
-    return toDto(saved);
+    try (WorkPermit ignored = acquireWorkPermit()) {
+      return transactionOperations.execute(
+          status -> {
+            Instant now = Instant.now(clock);
+            FaultRuleEntity entity =
+                new FaultRuleEntity(
+                    id,
+                    request.target().trim(),
+                    request.type(),
+                    request.type() == FaultType.DELAY ? request.delayMs() : null,
+                    request.probability() != null ? request.probability() : 1.0,
+                    request.times(),
+                    request.seed(),
+                    normalizedStage,
+                    behavior,
+                    now);
+
+            FaultRuleEntity saved = repository.save(entity);
+            evaluator.resetPrng(saved.getId());
+            return toDto(saved);
+          });
+    }
   }
 
   @Transactional(readOnly = true)
@@ -109,21 +129,48 @@ public class FaultService {
         .toList();
   }
 
-  @Transactional
   public boolean delete(String faultId) {
-    Optional<FaultRuleEntity> existing = repository.findById(faultId);
-    if (existing.isPresent()) {
-      repository.delete(existing.get());
-      evaluator.resetPrng(faultId);
-      return true;
+    try (WorkPermit ignored = acquireWorkPermit()) {
+      Boolean deleted =
+          transactionOperations.execute(
+              status -> {
+                Optional<FaultRuleEntity> existing = repository.findById(faultId);
+                if (existing.isPresent()) {
+                  repository.delete(existing.get());
+                  evaluator.resetPrng(faultId);
+                  return true;
+                }
+                return false;
+              });
+      return Boolean.TRUE.equals(deleted);
     }
-    return false;
   }
 
-  @Transactional
   public void clearAll() {
-    repository.deleteAll();
-    evaluator.resetAll();
+    try (WorkPermit ignored = acquireWorkPermit()) {
+      transactionOperations.executeWithoutResult(
+          status -> {
+            repository.deleteAll();
+            evaluator.resetAll();
+          });
+    }
+  }
+
+  private WorkPermit acquireWorkPermit() {
+    SimulationCoordinator coordinator =
+        coordinatorProvider != null ? coordinatorProvider.getIfAvailable() : null;
+    if (coordinator != null) {
+      return coordinator.acquireWorkPermit();
+    }
+    return new WorkPermit() {
+      @Override
+      public String simulationRunId() {
+        return SimulationCoordinator.DEFAULT_RUN_ID;
+      }
+
+      @Override
+      public void close() {}
+    };
   }
 
   /** Exposes the shared {@link FaultEvaluator} for coordinator snapshot/restore wiring. */

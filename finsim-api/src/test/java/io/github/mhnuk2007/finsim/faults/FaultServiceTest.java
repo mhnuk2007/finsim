@@ -15,13 +15,21 @@ import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultType;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleState;
+import io.github.mhnuk2007.finsim.sim.VirtualClock;
+import io.github.mhnuk2007.finsim.sim.VirtualClockSnapshotParticipant;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.OptimisticLockingFailureException;
 
 class FaultServiceTest {
@@ -159,5 +167,37 @@ class FaultServiceTest {
                         FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("RESPONSE_LOST_AFTER_PROCESSING");
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #32: register, delete, and clearAll acquire coordinator gate and reject FAILED_RESTORE")
+  @SuppressWarnings("unchecked")
+  void mutatingOperationsRespectCoordinatorGate() {
+    VirtualClock clock = VirtualClock.at(NOW);
+    SimulationCoordinator coordinator =
+        new SimulationCoordinator(
+            "boot-fault-gate",
+            Duration.ofSeconds(1),
+            List.of(new VirtualClockSnapshotParticipant(clock, "boot-fault-gate")),
+            "run-1",
+            Clock.fixed(NOW, ZoneOffset.UTC));
+    coordinator.initializeState("run-1", SimulationLifecycleState.FAILED_RESTORE);
+
+    ObjectProvider<SimulationCoordinator> provider = Mockito.mock(ObjectProvider.class);
+    Mockito.when(provider.getIfAvailable()).thenReturn(coordinator);
+
+    FaultService gatedService =
+        new FaultService(repository, Clock.fixed(NOW, ZoneOffset.UTC), null, provider);
+
+    assertThatThrownBy(
+            () ->
+                gatedService.register(
+                    new FaultRuleDto(null, "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null)))
+        .isInstanceOf(SimulationRestoreFailedException.class);
+    assertThatThrownBy(() -> gatedService.delete("fault-1"))
+        .isInstanceOf(SimulationRestoreFailedException.class);
+    assertThatThrownBy(gatedService::clearAll).isInstanceOf(SimulationRestoreFailedException.class);
+    Mockito.verifyNoInteractions(repository);
   }
 }

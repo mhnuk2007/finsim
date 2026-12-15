@@ -89,7 +89,7 @@ public class TransferExceptionHandler {
   public ResponseEntity<ErrorResponse> handleSimulationRestoreFailed(
       SimulationRestoreFailedException ex) {
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-        .body(new ErrorResponse("RESTORE_FAILED", ex.getMessage()));
+        .body(new ErrorResponse("SIMULATION_RESTORE_FAILED", ex.getMessage()));
   }
 
   @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
