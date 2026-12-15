@@ -1,10 +1,13 @@
 package io.github.mhnuk2007.finsim.sim;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Framework-independent engine for evaluating fault rules against outbound participant calls. */
@@ -135,11 +138,47 @@ public class FaultEvaluator {
     return STAGE_ALIASES.containsKey(stage.trim().toUpperCase(Locale.ROOT));
   }
 
-  public void resetPrng(String faultId) {
+  /** Capturable per-fault-rule PRNG state for snapshot/restore. */
+  public record SnapshotState(Map<String, DeterministicRandom.State> prngStates) {
+    public SnapshotState {
+      Objects.requireNonNull(prngStates, "prngStates must not be null");
+      prngStates = Collections.unmodifiableMap(new LinkedHashMap<>(prngStates));
+    }
+  }
+
+  public synchronized void resetPrng(String faultId) {
     prngs.remove(faultId);
   }
 
-  public void resetAll() {
+  public synchronized void resetAll() {
     prngs.clear();
+  }
+
+  /** Captures an immutable snapshot of all active fault rule PRNG positions. */
+  public synchronized SnapshotState snapshotState() {
+    Map<String, DeterministicRandom.State> copy = new TreeMap<>();
+    prngs.forEach((faultId, rng) -> copy.put(faultId, rng.snapshotState()));
+    return new SnapshotState(copy);
+  }
+
+  /** Replaces active fault rule PRNG positions with a previously captured snapshot. */
+  public synchronized void restoreState(SnapshotState state) {
+    installPrngInstances(buildPrngInstances(state));
+  }
+
+  static Map<String, DeterministicRandom> buildPrngInstances(SnapshotState state) {
+    Objects.requireNonNull(state, "state must not be null");
+    Map<String, DeterministicRandom> rebuilt = new LinkedHashMap<>();
+    state
+        .prngStates()
+        .forEach(
+            (faultId, rngState) -> rebuilt.put(faultId, DeterministicRandom.fromState(rngState)));
+    return rebuilt;
+  }
+
+  synchronized void installPrngInstances(Map<String, DeterministicRandom> instances) {
+    Objects.requireNonNull(instances, "instances must not be null");
+    prngs.clear();
+    prngs.putAll(instances);
   }
 }

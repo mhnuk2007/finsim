@@ -497,5 +497,13 @@ class VirtualClockTest {
     assertThat(clock.now()).isEqualTo(t0);
     assertThat(clock.pendingEventCount()).isEqualTo(1);
     assertThat(postSnapHandle.isCancelled()).isTrue();
+
+    // Empty-queue snapshot from another clock must still reject ownership before mutating
+    VirtualClock emptyForeign = VirtualClock.at(Instant.parse("2026-01-01T00:00:00Z"));
+    VirtualClockSnapshot emptyForeignSnap = emptyForeign.snapshot();
+    assertThatThrownBy(() -> clock.restore(emptyForeignSnap))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("different VirtualClock");
+    assertThat(clock.now()).isEqualTo(t0);
   }
 }

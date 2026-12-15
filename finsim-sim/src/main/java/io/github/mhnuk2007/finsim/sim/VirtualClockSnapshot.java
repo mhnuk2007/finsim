@@ -17,17 +17,24 @@ public final class VirtualClockSnapshot {
   private final Instant now;
   private final Instant baseline;
   private final long nextSequence;
+  private final DiscreteVirtualClock owner;
   private final List<DiscreteVirtualClock.ScheduledEntrySnapshot> pendingEntries;
 
   VirtualClockSnapshot(
       Instant now,
       Instant baseline,
       long nextSequence,
+      DiscreteVirtualClock owner,
       List<DiscreteVirtualClock.ScheduledEntrySnapshot> pendingEntries) {
     this.now = Objects.requireNonNull(now, "now must not be null");
     this.baseline = Objects.requireNonNull(baseline, "baseline must not be null");
     this.nextSequence = nextSequence;
+    this.owner = Objects.requireNonNull(owner, "owner must not be null");
     this.pendingEntries = List.copyOf(pendingEntries);
+  }
+
+  DiscreteVirtualClock owner() {
+    return owner;
   }
 
   public Instant now() {
