@@ -54,4 +54,14 @@ finsim:
           capabilities: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY]
   simulation:
     control-enabled: ${FINSIM_SIMULATION_CONTROL_ENABLED:true}
+    quiesce-timeout: ${FINSIM_SIMULATION_QUIESCE_TIMEOUT:PT5S}
+    baseline-balances:
+      - institution-id: bank-a
+        account-reference: ACC-1
+        amount: "1000.00000000"
+        currency: USD
+      - institution-id: bank-b
+        account-reference: ACC-2
+        amount: "250.00000000"
+        currency: USD
 

@@ -1,8 +1,9 @@
 package io.github.mhnuk2007.finsim.transfer;
 
-import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.WorkPermit;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.CreateTransferRequest;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.TraceResponse;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.IdempotencyConflictException;
@@ -46,6 +47,7 @@ public class TransferService {
   private final TransferTraceRecorder traceRecorder;
   private final AtmWithdrawalRepository atmWithdrawalRepository;
   private final AtmWithdrawalOrchestrator atmWithdrawalOrchestrator;
+  private final SimulationRunContext runContext;
 
   @Autowired
   public TransferService(
@@ -54,13 +56,32 @@ public class TransferService {
       TransferOrchestrator orchestrator,
       TransferTraceRecorder traceRecorder,
       AtmWithdrawalRepository atmWithdrawalRepository,
-      AtmWithdrawalOrchestrator atmWithdrawalOrchestrator) {
+      AtmWithdrawalOrchestrator atmWithdrawalOrchestrator,
+      SimulationRunContext runContext) {
     this.transferRepository = transferRepository;
     this.stageRepository = stageRepository;
     this.orchestrator = orchestrator;
     this.traceRecorder = traceRecorder;
     this.atmWithdrawalRepository = atmWithdrawalRepository;
     this.atmWithdrawalOrchestrator = atmWithdrawalOrchestrator;
+    this.runContext = runContext;
+  }
+
+  public TransferService(
+      TransferRepository transferRepository,
+      TransferStageRepository stageRepository,
+      TransferOrchestrator orchestrator,
+      TransferTraceRecorder traceRecorder,
+      AtmWithdrawalRepository atmWithdrawalRepository,
+      AtmWithdrawalOrchestrator atmWithdrawalOrchestrator) {
+    this(
+        transferRepository,
+        stageRepository,
+        orchestrator,
+        traceRecorder,
+        atmWithdrawalRepository,
+        atmWithdrawalOrchestrator,
+        null);
   }
 
   public TransferService(
@@ -68,14 +89,14 @@ public class TransferService {
       TransferStageRepository stageRepository,
       TransferOrchestrator orchestrator,
       TransferTraceRecorder traceRecorder) {
-    this(transferRepository, stageRepository, orchestrator, traceRecorder, null, null);
+    this(transferRepository, stageRepository, orchestrator, traceRecorder, null, null, null);
   }
 
   public TransferService(
       TransferRepository transferRepository,
       TransferStageRepository stageRepository,
       TransferOrchestrator orchestrator) {
-    this(transferRepository, stageRepository, orchestrator, null, null, null);
+    this(transferRepository, stageRepository, orchestrator, null, null, null, null);
   }
 
   /**
@@ -92,27 +113,29 @@ public class TransferService {
     validateIdempotencyKey(idempotencyKey);
     validateRequest(networkId, request);
 
-    // 1. Check if an execution with this idempotency key already exists in the active run
-    Optional<TransferEntity> existingOpt =
-        transferRepository.findBySimulationRunIdAndIdempotencyKey(
-            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey);
-    if (existingOpt.isPresent()) {
-      return handleExisting(existingOpt.get(), networkId, request);
-    }
+    try (WorkPermit permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+      String runId = permit.simulationRunId();
 
-    // 2. New transfer: generate unique transactionId and orchestrate payment legs
-    String transactionId = "tx-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-    try {
-      Transfer transfer =
-          orchestrator.orchestrate(transactionId, networkId, idempotencyKey, request);
-      return new TransferExecutionResult(transfer, false);
-    } catch (org.springframework.dao.DataIntegrityViolationException ex) {
-      // In case of concurrent request with the same idempotency key
-      return transferRepository
-          .findBySimulationRunIdAndIdempotencyKey(
-              LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey)
-          .map(existing -> handleExisting(existing, networkId, request))
-          .orElseThrow(() -> ex);
+      // 1. Check if an execution with this idempotency key already exists in the active run
+      Optional<TransferEntity> existingOpt =
+          transferRepository.findBySimulationRunIdAndIdempotencyKey(runId, idempotencyKey);
+      if (existingOpt.isPresent()) {
+        return handleExisting(existingOpt.get(), networkId, request);
+      }
+
+      // 2. New transfer: generate unique transactionId and orchestrate payment legs
+      String transactionId = "tx-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+      try {
+        Transfer transfer =
+            orchestrator.orchestrate(transactionId, networkId, idempotencyKey, request);
+        return new TransferExecutionResult(transfer, false);
+      } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+        // In case of concurrent request with the same idempotency key
+        return transferRepository
+            .findBySimulationRunIdAndIdempotencyKey(runId, idempotencyKey)
+            .map(existing -> handleExisting(existing, networkId, request))
+            .orElseThrow(() -> ex);
+      }
     }
   }
 
@@ -168,29 +191,43 @@ public class TransferService {
    * @return the resolved transfer in its terminal or updated state
    */
   public Transfer resolveTransfer(String transactionId) {
-    Transfer transfer = getTransfer(transactionId);
-    if (transfer.getState().isTerminal()) {
-      return transfer;
-    }
-    if (transfer.getState() != TransferState.UNKNOWN) {
-      throw new TransferNotResolvableException(
-          "Transfer '%s' is in state '%s' and cannot be resolved (only UNKNOWN transfers can be resolved)."
-              .formatted(transactionId, transfer.getState()));
-    }
-    try {
-      if (atmWithdrawalRepository != null && atmWithdrawalOrchestrator != null) {
-        Optional<AtmWithdrawalEntity> atmOpt = atmWithdrawalRepository.findById(transactionId);
-        if (atmOpt.isPresent()) {
-          return atmWithdrawalOrchestrator.resolve(transfer, atmOpt.get());
-        }
+    try (WorkPermit ignored = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+      TransferEntity entity =
+          transferRepository
+              .findById(transactionId)
+              .orElseThrow(() -> new TransferNotFoundException(transactionId));
+      List<TransferStageEntity> stages =
+          stageRepository.findByTransferIdOrderByIdAsc(transactionId);
+      Transfer transfer = entity.toDomain(stages);
+      if (transfer.getState().isTerminal()) {
+        return transfer;
       }
-      return orchestrator.resolve(transfer);
-    } catch (org.springframework.dao.OptimisticLockingFailureException
-        | jakarta.persistence.OptimisticLockException ex) {
-      // A concurrent /resolve won the race. /resolve takes no Idempotency-Key, so this is not an
-      // idempotency conflict. Return the latest committed state, whether terminal or still UNKNOWN
-      // (for example with an updated pendingAction); the caller may resolve again.
-      return getTransfer(transactionId);
+      if (transfer.getState() != TransferState.UNKNOWN) {
+        throw new TransferNotResolvableException(
+            "Transfer '%s' is in state '%s' and cannot be resolved (only UNKNOWN transfers can be resolved)."
+                .formatted(transactionId, transfer.getState()));
+      }
+      try {
+        return SimulationRunContext.executeWithRunIdOrDefault(
+            runContext,
+            entity.getSimulationRunId(),
+            () -> {
+              if (atmWithdrawalRepository != null && atmWithdrawalOrchestrator != null) {
+                Optional<AtmWithdrawalEntity> atmOpt =
+                    atmWithdrawalRepository.findById(transactionId);
+                if (atmOpt.isPresent()) {
+                  return atmWithdrawalOrchestrator.resolve(transfer, atmOpt.get());
+                }
+              }
+              return orchestrator.resolve(transfer);
+            });
+      } catch (org.springframework.dao.OptimisticLockingFailureException
+          | jakarta.persistence.OptimisticLockException ex) {
+        // A concurrent /resolve won the race. /resolve takes no Idempotency-Key, so this is not an
+        // idempotency conflict. Return the latest committed state, whether terminal or still
+        // UNKNOWN (for example with an updated pendingAction); the caller may resolve again.
+        return getTransfer(transactionId);
+      }
     }
   }
 

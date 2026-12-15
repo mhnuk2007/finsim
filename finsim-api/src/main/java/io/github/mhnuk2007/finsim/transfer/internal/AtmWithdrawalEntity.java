@@ -82,7 +82,27 @@ public class AtmWithdrawalEntity {
       BigDecimal requestedAmount,
       String currency,
       Instant now) {
+    return initiate(
+        LedgerInvariants.DEFAULT_SIMULATION_RUN_ID,
+        transferId,
+        terminalId,
+        requestedAmount,
+        currency,
+        now);
+  }
+
+  public static AtmWithdrawalEntity initiate(
+      String simulationRunId,
+      String transferId,
+      String terminalId,
+      BigDecimal requestedAmount,
+      String currency,
+      Instant now) {
     AtmWithdrawalEntity entity = new AtmWithdrawalEntity();
+    entity.simulationRunId =
+        simulationRunId != null && !simulationRunId.isBlank()
+            ? simulationRunId
+            : LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;
     entity.transferId = Objects.requireNonNull(transferId, "transferId");
     entity.terminalId = Objects.requireNonNull(terminalId, "terminalId");
     entity.requestedAmount = Objects.requireNonNull(requestedAmount, "requestedAmount");

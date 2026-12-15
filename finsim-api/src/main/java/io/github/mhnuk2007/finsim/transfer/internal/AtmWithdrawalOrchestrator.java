@@ -5,7 +5,6 @@ import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.core.JournalEntryType;
-import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
 import io.github.mhnuk2007.finsim.core.PostingDirection;
@@ -27,6 +26,7 @@ import io.github.mhnuk2007.finsim.registry.RegistryExceptions;
 import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultType;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalDtos.AtmWithdrawalRequest;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.ConflictingDispenseOutcomeException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.InvalidTransferRequestException;
@@ -66,6 +66,7 @@ public class AtmWithdrawalOrchestrator {
   private final FaultService faultService;
   private final LedgerService ledgerService;
   private final Clock clock;
+  private final SimulationRunContext runContext;
 
   @Autowired
   public AtmWithdrawalOrchestrator(
@@ -76,7 +77,8 @@ public class AtmWithdrawalOrchestrator {
       TransferTraceRecorder traceRecorder,
       FaultService faultService,
       LedgerService ledgerService,
-      Clock clock) {
+      Clock clock,
+      SimulationRunContext runContext) {
     this.registry = registry;
     this.participantClient = participantClient;
     this.persistenceHelper = persistenceHelper;
@@ -85,6 +87,28 @@ public class AtmWithdrawalOrchestrator {
     this.faultService = faultService;
     this.ledgerService = ledgerService;
     this.clock = clock;
+    this.runContext = runContext;
+  }
+
+  public AtmWithdrawalOrchestrator(
+      Registry registry,
+      ParticipantClient participantClient,
+      TransferPersistenceHelper persistenceHelper,
+      AtmWithdrawalRepository withdrawalRepository,
+      TransferTraceRecorder traceRecorder,
+      FaultService faultService,
+      LedgerService ledgerService,
+      Clock clock) {
+    this(
+        registry,
+        participantClient,
+        persistenceHelper,
+        withdrawalRepository,
+        traceRecorder,
+        faultService,
+        ledgerService,
+        clock,
+        null);
   }
 
   public AtmWithdrawalOrchestrator(
@@ -194,7 +218,12 @@ public class AtmWithdrawalOrchestrator {
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
-            transactionId, atmInst.id(), money.amount(), money.currency(), now);
+            SimulationRunContext.resolveRunId(runContext),
+            transactionId,
+            atmInst.id(),
+            money.amount(),
+            money.currency(),
+            now);
     withdrawalRepository.save(withdrawal);
 
     if (traceRecorder != null) {
@@ -1197,7 +1226,12 @@ public class AtmWithdrawalOrchestrator {
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
-            transactionId, to.institutionId(), money.amount(), money.currency(), now);
+            SimulationRunContext.resolveRunId(runContext),
+            transactionId,
+            to.institutionId(),
+            money.amount(),
+            money.currency(),
+            now);
     withdrawal.updateHardwareState("NOT_ATTEMPTED", reasonCode, now);
     withdrawalRepository.save(withdrawal);
 
@@ -1228,7 +1262,7 @@ public class AtmWithdrawalOrchestrator {
     }
     ledgerService.postEntry(
         new PostJournalCommand(
-            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID,
+            SimulationRunContext.resolveRunId(runContext),
             transfer.getId(),
             transfer.getId() + ":" + suffix,
             entryType,

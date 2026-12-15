@@ -103,8 +103,16 @@ public class TransferEntity {
   protected TransferEntity() {}
 
   public static TransferEntity from(Transfer transfer) {
+    return from(LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, transfer);
+  }
+
+  public static TransferEntity from(String simulationRunId, Transfer transfer) {
     TransferEntity entity = new TransferEntity();
     entity.id = transfer.getId();
+    entity.simulationRunId =
+        simulationRunId != null && !simulationRunId.isBlank()
+            ? simulationRunId
+            : LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;
     entity.networkId = transfer.getNetworkId();
     entity.idempotencyKey = transfer.getIdempotencyKey();
     entity.state = transfer.getState();

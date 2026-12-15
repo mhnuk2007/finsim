@@ -3,7 +3,6 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Emitter;
 import io.github.mhnuk2007.finsim.core.JournalEntryType;
-import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.PendingAction;
 import io.github.mhnuk2007.finsim.core.PostingDirection;
@@ -25,6 +24,7 @@ import io.github.mhnuk2007.finsim.registry.RegistryExceptions;
 import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultType;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.CreateTransferRequest;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegRequestPayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.MoneyPayload;
@@ -51,6 +51,7 @@ public class TransferOrchestrator {
   private final FaultService faultService;
   private final LedgerService ledgerService;
   private final Clock clock;
+  private final SimulationRunContext runContext;
 
   @Autowired
   public TransferOrchestrator(
@@ -60,7 +61,8 @@ public class TransferOrchestrator {
       TransferTraceRecorder traceRecorder,
       FaultService faultService,
       LedgerService ledgerService,
-      Clock clock) {
+      Clock clock,
+      SimulationRunContext runContext) {
     this.registry = registry;
     this.participantClient = participantClient;
     this.persistenceHelper = persistenceHelper;
@@ -68,6 +70,26 @@ public class TransferOrchestrator {
     this.faultService = faultService;
     this.ledgerService = ledgerService;
     this.clock = clock;
+    this.runContext = runContext;
+  }
+
+  public TransferOrchestrator(
+      Registry registry,
+      ParticipantClient participantClient,
+      TransferPersistenceHelper persistenceHelper,
+      TransferTraceRecorder traceRecorder,
+      FaultService faultService,
+      LedgerService ledgerService,
+      Clock clock) {
+    this(
+        registry,
+        participantClient,
+        persistenceHelper,
+        traceRecorder,
+        faultService,
+        ledgerService,
+        clock,
+        null);
   }
 
   public TransferOrchestrator(
@@ -998,7 +1020,8 @@ public class TransferOrchestrator {
     String debitKey = transfer.getId() + ":debit";
     String debitEntryId =
         ledgerService
-            .listEntriesForTransaction(LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, transfer.getId())
+            .listEntriesForTransaction(
+                SimulationRunContext.resolveRunId(runContext), transfer.getId())
             .stream()
             .filter(e -> debitKey.equals(e.idempotencyKey()))
             .map(JournalEntryView::id)
@@ -1027,7 +1050,7 @@ public class TransferOrchestrator {
     }
     ledgerService.postEntry(
         new PostJournalCommand(
-            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID,
+            SimulationRunContext.resolveRunId(runContext),
             transfer.getId(),
             transfer.getId() + ":" + suffix,
             entryType,

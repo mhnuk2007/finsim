@@ -1,9 +1,10 @@
 package io.github.mhnuk2007.finsim.transfer;
 
-import io.github.mhnuk2007.finsim.core.LedgerInvariants;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.WorkPermit;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalDtos.AtmWithdrawalRequest;
 import io.github.mhnuk2007.finsim.transfer.AtmWithdrawalDtos.AtmWithdrawalResponse;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.ConflictingDispenseOutcomeException;
@@ -28,6 +29,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,16 +45,28 @@ public class AtmWithdrawalService {
   private final TransferStageRepository stageRepository;
   private final AtmWithdrawalRepository withdrawalRepository;
   private final AtmWithdrawalOrchestrator orchestrator;
+  private final SimulationRunContext runContext;
+
+  @Autowired
+  public AtmWithdrawalService(
+      TransferRepository transferRepository,
+      TransferStageRepository stageRepository,
+      AtmWithdrawalRepository withdrawalRepository,
+      AtmWithdrawalOrchestrator orchestrator,
+      SimulationRunContext runContext) {
+    this.transferRepository = transferRepository;
+    this.stageRepository = stageRepository;
+    this.withdrawalRepository = withdrawalRepository;
+    this.orchestrator = orchestrator;
+    this.runContext = runContext;
+  }
 
   public AtmWithdrawalService(
       TransferRepository transferRepository,
       TransferStageRepository stageRepository,
       AtmWithdrawalRepository withdrawalRepository,
       AtmWithdrawalOrchestrator orchestrator) {
-    this.transferRepository = transferRepository;
-    this.stageRepository = stageRepository;
-    this.withdrawalRepository = withdrawalRepository;
-    this.orchestrator = orchestrator;
+    this(transferRepository, stageRepository, withdrawalRepository, orchestrator, null);
   }
 
   public TransferExecutionResult executeWithdrawal(
@@ -60,25 +74,27 @@ public class AtmWithdrawalService {
     validateIdempotencyKey(idempotencyKey);
     validateRequest(networkId, request);
 
-    Optional<TransferEntity> existingOpt =
-        transferRepository.findBySimulationRunIdAndIdempotencyKey(
-            LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey);
-    if (existingOpt.isPresent()) {
-      return handleExisting(existingOpt.get(), networkId, request);
-    }
+    try (WorkPermit permit = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+      String runId = permit.simulationRunId();
 
-    // Generate 19-char transactionId (<= 60 chars per ADR 0002 so "<id>-adj" fits VARCHAR(64)).
-    String transactionId = "tx-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-    try {
-      Transfer transfer =
-          orchestrator.orchestrate(transactionId, networkId, idempotencyKey, request);
-      return new TransferExecutionResult(transfer, false);
-    } catch (org.springframework.dao.DataIntegrityViolationException ex) {
-      return transferRepository
-          .findBySimulationRunIdAndIdempotencyKey(
-              LedgerInvariants.DEFAULT_SIMULATION_RUN_ID, idempotencyKey)
-          .map(existing -> handleExisting(existing, networkId, request))
-          .orElseThrow(() -> ex);
+      Optional<TransferEntity> existingOpt =
+          transferRepository.findBySimulationRunIdAndIdempotencyKey(runId, idempotencyKey);
+      if (existingOpt.isPresent()) {
+        return handleExisting(existingOpt.get(), networkId, request);
+      }
+
+      // Generate 19-char transactionId (<= 60 chars per ADR 0002 so "<id>-adj" fits VARCHAR(64)).
+      String transactionId = "tx-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+      try {
+        Transfer transfer =
+            orchestrator.orchestrate(transactionId, networkId, idempotencyKey, request);
+        return new TransferExecutionResult(transfer, false);
+      } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+        return transferRepository
+            .findBySimulationRunIdAndIdempotencyKey(runId, idempotencyKey)
+            .map(existing -> handleExisting(existing, networkId, request))
+            .orElseThrow(() -> ex);
+      }
     }
   }
 
@@ -99,23 +115,30 @@ public class AtmWithdrawalService {
   @Transactional(noRollbackFor = ConflictingDispenseOutcomeException.class)
   public AtmWithdrawalResponse confirmDispense(
       String transactionId, AtmDispenseResponsePayload confirmation) {
-    TransferEntity transferEntity =
-        transferRepository
-            .findById(transactionId)
-            .orElseThrow(() -> new TransferNotFoundException(transactionId));
-    AtmWithdrawalEntity withdrawal =
-        withdrawalRepository
-            .findById(transactionId)
-            .orElseThrow(() -> new TransferNotFoundException(transactionId));
-    List<TransferStageEntity> stages = stageRepository.findByTransferIdOrderByIdAsc(transactionId);
-    Transfer transfer = transferEntity.toDomain(stages);
-    AtmWithdrawalEntity updated = orchestrator.confirmDispense(transfer, withdrawal, confirmation);
-    Transfer refreshed =
-        transferRepository
-            .findById(transactionId)
-            .map(e -> e.toDomain(stageRepository.findByTransferIdOrderByIdAsc(transactionId)))
-            .orElse(transfer);
-    return AtmWithdrawalResponse.from(refreshed, updated);
+    try (WorkPermit ignored = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+      TransferEntity transferEntity =
+          transferRepository
+              .findById(transactionId)
+              .orElseThrow(() -> new TransferNotFoundException(transactionId));
+      AtmWithdrawalEntity withdrawal =
+          withdrawalRepository
+              .findById(transactionId)
+              .orElseThrow(() -> new TransferNotFoundException(transactionId));
+      List<TransferStageEntity> stages =
+          stageRepository.findByTransferIdOrderByIdAsc(transactionId);
+      Transfer transfer = transferEntity.toDomain(stages);
+      AtmWithdrawalEntity updated =
+          SimulationRunContext.executeWithRunIdOrDefault(
+              runContext,
+              transferEntity.getSimulationRunId(),
+              () -> orchestrator.confirmDispense(transfer, withdrawal, confirmation));
+      Transfer refreshed =
+          transferRepository
+              .findById(transactionId)
+              .map(e -> e.toDomain(stageRepository.findByTransferIdOrderByIdAsc(transactionId)))
+              .orElse(transfer);
+      return AtmWithdrawalResponse.from(refreshed, updated);
+    }
   }
 
   private TransferExecutionResult handleExisting(

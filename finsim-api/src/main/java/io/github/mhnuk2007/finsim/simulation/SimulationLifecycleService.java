@@ -1,0 +1,605 @@
+package io.github.mhnuk2007.finsim.simulation;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import io.github.mhnuk2007.finsim.core.AccountRef;
+import io.github.mhnuk2007.finsim.core.JournalEntryType;
+import io.github.mhnuk2007.finsim.core.LedgerInvariants;
+import io.github.mhnuk2007.finsim.core.Money;
+import io.github.mhnuk2007.finsim.core.PostingDirection;
+import io.github.mhnuk2007.finsim.faults.FaultRuleDto;
+import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.AccountBalanceView;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.OpeningBalanceAllocation;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
+import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
+import io.github.mhnuk2007.finsim.ledger.LedgerService;
+import io.github.mhnuk2007.finsim.sim.CapturedSimulationSnapshot;
+import io.github.mhnuk2007.finsim.sim.CapturedSimulationSnapshot.ParticipantStateEntry;
+import io.github.mhnuk2007.finsim.sim.DeterministicRandom;
+import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
+import io.github.mhnuk2007.finsim.sim.FaultEvaluatorSnapshotParticipant;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.TransitionResult;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIncompatibleException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIntegrityException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotNotFoundException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleState;
+import io.github.mhnuk2007.finsim.sim.SimulationResetContext;
+import io.github.mhnuk2007.finsim.sim.VirtualClock;
+import io.github.mhnuk2007.finsim.sim.VirtualClockSnapshot;
+import io.github.mhnuk2007.finsim.sim.VirtualClockSnapshot.ScheduledEventSummary;
+import io.github.mhnuk2007.finsim.sim.VirtualClockSnapshotParticipant;
+import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationSnapshotSummary;
+import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationStatusResponse;
+import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationTransitionResponse;
+import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.InvalidSimulationRequestException;
+import io.github.mhnuk2007.finsim.simulation.SimulationProperties.BaselineBalanceProperty;
+import io.github.mhnuk2007.finsim.simulation.internal.SimulationAdvisoryLock;
+import io.github.mhnuk2007.finsim.simulation.internal.SimulationSnapshotEntity;
+import io.github.mhnuk2007.finsim.simulation.internal.SimulationSnapshotRepository;
+import io.github.mhnuk2007.finsim.simulation.internal.SimulationStateEntity;
+import io.github.mhnuk2007.finsim.simulation.internal.SimulationStateRepository;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Orchestrates PostgreSQL-backed simulation lifecycle state, named snapshot persistence with
+ * integrity checksums, baseline fixture initialization, and two-phase restore/reset coordination.
+ */
+@Service
+public class SimulationLifecycleService {
+
+  private static final Logger log = LoggerFactory.getLogger(SimulationLifecycleService.class);
+  private static final int PAYLOAD_SCHEMA_VERSION = 1;
+  private static final int MAX_SNAPSHOT_NAME_LENGTH = 128;
+
+  record AccountSnapshotEntry(
+      String institutionId,
+      String accountReference,
+      String currency,
+      BigDecimal settledBalance,
+      BigDecimal reservedBalance) {}
+
+  record PrngSnapshotEntry(long seed, long drawIndex) {}
+
+  record SimulationSnapshotPayload(
+      int schemaVersion,
+      String bootId,
+      Instant virtualNow,
+      Instant virtualBaseline,
+      long virtualNextSequence,
+      List<ScheduledEventSummary> pendingEvents,
+      List<AccountSnapshotEntry> accounts,
+      List<FaultRuleDto> faultRules,
+      Map<String, PrngSnapshotEntry> faultPrngStates) {}
+
+  private final SimulationCoordinator coordinator;
+  private final SimulationProperties properties;
+  private final SimulationControlGuard controlGuard;
+  private final VirtualClock virtualClock;
+  private final LedgerService ledgerService;
+  private final FaultService faultService;
+  private final SimulationStateRepository stateRepository;
+  private final SimulationSnapshotRepository snapshotRepository;
+  private final SimulationAdvisoryLock advisoryLock;
+  private final Clock wallClock;
+  private final TransactionTemplate transactionTemplate;
+  private final ObjectMapper objectMapper;
+  private final Map<String, VirtualClockSnapshot> clockSnapshots = new ConcurrentHashMap<>();
+
+  public SimulationLifecycleService(
+      SimulationCoordinator coordinator,
+      SimulationProperties properties,
+      SimulationControlGuard controlGuard,
+      VirtualClock virtualClock,
+      LedgerService ledgerService,
+      FaultService faultService,
+      SimulationStateRepository stateRepository,
+      SimulationSnapshotRepository snapshotRepository,
+      SimulationAdvisoryLock advisoryLock,
+      Clock wallClock,
+      PlatformTransactionManager transactionManager) {
+    this.coordinator = Objects.requireNonNull(coordinator, "coordinator");
+    this.properties = Objects.requireNonNull(properties, "properties");
+    this.controlGuard = Objects.requireNonNull(controlGuard, "controlGuard");
+    this.virtualClock = Objects.requireNonNull(virtualClock, "virtualClock");
+    this.ledgerService = Objects.requireNonNull(ledgerService, "ledgerService");
+    this.faultService = Objects.requireNonNull(faultService, "faultService");
+    this.stateRepository = Objects.requireNonNull(stateRepository, "stateRepository");
+    this.snapshotRepository = Objects.requireNonNull(snapshotRepository, "snapshotRepository");
+    this.advisoryLock = Objects.requireNonNull(advisoryLock, "advisoryLock");
+    this.wallClock = wallClock != null ? wallClock : Clock.systemUTC();
+    this.transactionTemplate =
+        new TransactionTemplate(
+            Objects.requireNonNull(transactionManager, "transactionManager must not be null"));
+    this.objectMapper =
+        JsonMapper.builder()
+            .findAndAddModules()
+            .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
+            .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
+            .configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false)
+            .build();
+  }
+
+  /**
+   * Initializes a fresh baseline simulation run under PostgreSQL advisory locking at startup,
+   * recovering/superseding any stale {@code RESTORE_PENDING} or previous-boot state and failing
+   * fast if baseline initialization fails (ADR 0005 D6).
+   */
+  public String initializeOnStartup() {
+    Instant baselineTime = properties.effectiveBaseline();
+    String bootId = coordinator.status().bootId();
+    try {
+      String freshRunId =
+          transactionTemplate.execute(
+              status -> {
+                advisoryLock.acquireInTransaction();
+                Optional<SimulationStateEntity> prior =
+                    stateRepository.findById(SimulationStateEntity.SINGLETON_ID);
+                if (prior.isPresent()) {
+                  SimulationStateEntity existing = prior.get();
+                  if (existing.getLifecycleStatus() != SimulationLifecycleState.ACTIVE) {
+                    log.warn(
+                        "Recovering stale simulation state status={} runId={} bootId={} on startup; starting fresh baseline run.",
+                        existing.getLifecycleStatus(),
+                        existing.getActiveRunId(),
+                        existing.getBootId());
+                  } else {
+                    log.info(
+                        "Superseding prior simulation run {} (bootId={}) with fresh baseline run.",
+                        existing.getActiveRunId(),
+                        existing.getBootId());
+                  }
+                }
+                String runId = nextRunId();
+                faultService.replaceRules(List.of());
+                postConfiguredBaselineBalances(runId, baselineTime);
+                upsertState(runId, SimulationLifecycleState.ACTIVE, bootId);
+                return runId;
+              });
+      if (freshRunId == null) {
+        throw new IllegalStateException("Startup simulation initialization returned null runId.");
+      }
+      clockSnapshots.clear();
+      virtualClock.reset(baselineTime);
+      faultService.evaluator().resetAll();
+      coordinator.initializeState(freshRunId, SimulationLifecycleState.ACTIVE);
+      return freshRunId;
+    } catch (RuntimeException ex) {
+      log.error("Baseline simulation startup initialization failed; failing fast.", ex);
+      throw ex;
+    }
+  }
+
+  /** Captures a consistent snapshot of virtual clock, PRNGs, faults, and ledger balances. */
+  public SimulationSnapshotSummary captureSnapshot(String name, String description) {
+    controlGuard.requireControlEnabled("POST /api/v1/simulations/snapshots");
+    if (name == null || name.isBlank()) {
+      throw new InvalidSimulationRequestException("Snapshot 'name' is required.");
+    }
+    String normalizedName = name.trim();
+    if (normalizedName.length() > MAX_SNAPSHOT_NAME_LENGTH) {
+      throw new InvalidSimulationRequestException(
+          "Snapshot 'name' must not exceed " + MAX_SNAPSHOT_NAME_LENGTH + " characters.");
+    }
+
+    CapturedSimulationSnapshot captured =
+        coordinator.captureSnapshot(normalizedName, description, virtualClock.now());
+
+    VirtualClockSnapshotParticipant.State clockState =
+        extractParticipantState(
+            captured,
+            VirtualClockSnapshotParticipant.PARTICIPANT_ID,
+            VirtualClockSnapshotParticipant.State.class);
+    FaultEvaluator.SnapshotState faultPrngState =
+        extractParticipantState(
+            captured,
+            FaultEvaluatorSnapshotParticipant.PARTICIPANT_ID,
+            FaultEvaluator.SnapshotState.class);
+    VirtualClockSnapshot clockSnapshot = clockState.clockSnapshot();
+
+    SimulationSnapshotEntity persisted =
+        transactionTemplate.execute(
+            status -> {
+              advisoryLock.acquireInTransaction();
+              List<AccountSnapshotEntry> accountEntries =
+                  snapshotLedgerAccounts(captured.sourceRunId());
+              List<FaultRuleDto> activeRules = faultService.snapshotActiveRules();
+              Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
+              for (Map.Entry<String, DeterministicRandom.State> e :
+                  faultPrngState.prngStates().entrySet()) {
+                sortedPrngs.put(
+                    e.getKey(),
+                    new PrngSnapshotEntry(e.getValue().seed(), e.getValue().drawIndex()));
+              }
+
+              SimulationSnapshotPayload payload =
+                  new SimulationSnapshotPayload(
+                      PAYLOAD_SCHEMA_VERSION,
+                      captured.bootId(),
+                      clockSnapshot.now(),
+                      clockSnapshot.baseline(),
+                      clockSnapshot.nextSequence(),
+                      clockSnapshot.pendingEvents(),
+                      accountEntries,
+                      activeRules,
+                      sortedPrngs);
+              String payloadJson = serializePayload(payload);
+              String checksum = sha256Hex(payloadJson);
+
+              SimulationSnapshotEntity entity =
+                  new SimulationSnapshotEntity(
+                      captured.snapshotId(),
+                      normalizedName,
+                      description,
+                      captured.sourceRunId(),
+                      captured.bootId(),
+                      clockSnapshot.now(),
+                      payloadJson,
+                      checksum,
+                      captured.createdAt());
+              return snapshotRepository.save(entity);
+            });
+    if (persisted == null) {
+      throw new IllegalStateException("Snapshot persistence returned null.");
+    }
+    clockSnapshots.put(persisted.getSnapshotId(), clockSnapshot);
+    return toSummary(persisted);
+  }
+
+  /**
+   * Restores a previously captured named snapshot into a new {@code simulationRunId}, verifying
+   * SHA-256 payload integrity and boot compatibility before mutating state.
+   */
+  public SimulationTransitionResponse restoreSnapshot(String snapshotId) {
+    controlGuard.requireControlEnabled("POST /api/v1/simulations/snapshots/{snapshotId}/restore");
+    if (snapshotId == null || snapshotId.isBlank()) {
+      throw new InvalidSimulationRequestException("snapshotId is required.");
+    }
+    String trimmedId = snapshotId.trim();
+
+    SimulationSnapshotEntity entity =
+        snapshotRepository
+            .findById(trimmedId)
+            .orElseThrow(() -> new SnapshotNotFoundException(trimmedId));
+
+    String actualChecksum = sha256Hex(entity.getPayloadJson());
+    if (!MessageDigest.isEqual(
+        actualChecksum.getBytes(StandardCharsets.UTF_8),
+        entity.getChecksumSha256().getBytes(StandardCharsets.UTF_8))) {
+      throw new SnapshotIntegrityException(
+          "Snapshot '%s' failed SHA-256 checksum verification.".formatted(trimmedId));
+    }
+
+    SimulationSnapshotPayload payload = deserializePayload(trimmedId, entity.getPayloadJson());
+    String activeBootId = coordinator.status().bootId();
+    if (!activeBootId.equals(entity.getBootId()) || !activeBootId.equals(payload.bootId())) {
+      throw new SnapshotIncompatibleException(
+          "Snapshot '%s' was created in boot '%s' and cannot be restored in boot '%s'."
+              .formatted(trimmedId, entity.getBootId(), activeBootId));
+    }
+
+    VirtualClockSnapshot clockSnapshot = clockSnapshots.get(trimmedId);
+    if (clockSnapshot == null) {
+      throw new SnapshotIncompatibleException(
+          "Snapshot '%s' has no active in-memory virtual clock image for boot '%s'."
+              .formatted(trimmedId, activeBootId));
+    }
+
+    Map<String, DeterministicRandom.State> prngMap = new LinkedHashMap<>();
+    if (payload.faultPrngStates() != null) {
+      for (Map.Entry<String, PrngSnapshotEntry> entry : payload.faultPrngStates().entrySet()) {
+        prngMap.put(
+            entry.getKey(),
+            new DeterministicRandom.State(entry.getValue().seed(), entry.getValue().drawIndex()));
+      }
+    }
+
+    Map<String, ParticipantStateEntry> participantEntries = new LinkedHashMap<>();
+    participantEntries.put(
+        VirtualClockSnapshotParticipant.PARTICIPANT_ID,
+        new ParticipantStateEntry(
+            VirtualClockSnapshotParticipant.STATE_VERSION,
+            new VirtualClockSnapshotParticipant.State(payload.bootId(), clockSnapshot)));
+    participantEntries.put(
+        FaultEvaluatorSnapshotParticipant.PARTICIPANT_ID,
+        new ParticipantStateEntry(
+            FaultEvaluatorSnapshotParticipant.STATE_VERSION,
+            new FaultEvaluator.SnapshotState(prngMap)));
+
+    CapturedSimulationSnapshot reconstructed =
+        new CapturedSimulationSnapshot(
+            entity.getSnapshotId(),
+            entity.getName(),
+            entity.getDescription(),
+            entity.getSourceRunId(),
+            entity.getBootId(),
+            entity.getVirtualTimestamp(),
+            entity.getCreatedAt(),
+            participantEntries);
+
+    String targetRunId = nextRunId();
+    try {
+      TransitionResult result =
+          coordinator.restore(
+              reconstructed,
+              targetRunId,
+              runId ->
+                  transactionTemplate.executeWithoutResult(
+                      txStatus -> {
+                        advisoryLock.acquireInTransaction();
+                        faultService.replaceRules(payload.faultRules());
+                        restoreLedgerBalances(
+                            runId, entity.getVirtualTimestamp(), payload.accounts());
+                        upsertState(runId, SimulationLifecycleState.ACTIVE, activeBootId);
+                      }));
+      return new SimulationTransitionResponse(
+          result.simulationRunId(),
+          trimmedId,
+          result.lifecycleState(),
+          virtualClock.now(),
+          result.durationMs());
+    } catch (SimulationRestoreFailedException ex) {
+      markDbStateFailedRestore(ex);
+      throw ex;
+    }
+  }
+
+  /**
+   * Resets mutable simulation state to configured baseline into a fresh {@code simulationRunId}.
+   */
+  public SimulationTransitionResponse resetToBaseline() {
+    controlGuard.requireControlEnabled("POST /api/v1/simulations/reset");
+    Instant baselineTime = properties.effectiveBaseline();
+    String targetRunId = nextRunId();
+    String bootId = coordinator.status().bootId();
+    SimulationResetContext context = new SimulationResetContext(targetRunId, baselineTime);
+
+    try {
+      TransitionResult result =
+          coordinator.reset(
+              context,
+              runId ->
+                  transactionTemplate.executeWithoutResult(
+                      txStatus -> {
+                        advisoryLock.acquireInTransaction();
+                        faultService.replaceRules(List.of());
+                        postConfiguredBaselineBalances(runId, baselineTime);
+                        upsertState(runId, SimulationLifecycleState.ACTIVE, bootId);
+                      }));
+      return new SimulationTransitionResponse(
+          result.simulationRunId(),
+          null,
+          result.lifecycleState(),
+          virtualClock.now(),
+          result.durationMs());
+    } catch (SimulationRestoreFailedException ex) {
+      markDbStateFailedRestore(ex);
+      throw ex;
+    }
+  }
+
+  public SimulationStatusResponse status() {
+    SimulationCoordinator.Status status = coordinator.status();
+    return new SimulationStatusResponse(
+        status.activeRunId(),
+        status.lifecycleState(),
+        status.bootId(),
+        virtualClock.now(),
+        status.inFlightOperations(),
+        status.draining(),
+        controlGuard.isControlEnabled());
+  }
+
+  private void postConfiguredBaselineBalances(String runId, Instant virtualTimestamp) {
+    List<BaselineBalanceProperty> configured = properties.effectiveBaselineBalances();
+    if (configured.isEmpty()) {
+      return;
+    }
+    List<OpeningBalanceAllocation> allocations =
+        configured.stream()
+            .map(
+                b ->
+                    new OpeningBalanceAllocation(
+                        AccountRef.of(b.institutionId(), b.accountReference()),
+                        Money.of(b.amount(), b.currency())))
+            .toList();
+    ledgerService.postOpeningBalances(
+        runId, "opening-" + runId, virtualTimestamp, null, allocations);
+  }
+
+  private List<AccountSnapshotEntry> snapshotLedgerAccounts(String sourceRunId) {
+    List<AccountBalanceView> views = ledgerService.listAccountBalances(sourceRunId);
+    List<AccountSnapshotEntry> entries = new ArrayList<>();
+    for (AccountBalanceView view : views) {
+      if (LedgerService.FIXTURE_EQUITY.equals(view.account())) {
+        continue;
+      }
+      entries.add(
+          new AccountSnapshotEntry(
+              view.account().institutionId(),
+              view.account().accountReference(),
+              view.currency(),
+              view.settledBalance(),
+              view.reservedBalance()));
+    }
+    return entries;
+  }
+
+  private void restoreLedgerBalances(
+      String targetRunId, Instant virtualTimestamp, List<AccountSnapshotEntry> accounts) {
+    if (accounts == null || accounts.isEmpty()) {
+      return;
+    }
+
+    Map<String, BigDecimal> netCreditsByCurrency = new LinkedHashMap<>();
+    List<PostingLine> lines = new ArrayList<>();
+    List<AccountSnapshotEntry> holdsToRestore = new ArrayList<>();
+
+    for (AccountSnapshotEntry account : accounts) {
+      BigDecimal settled = LedgerInvariants.normalize(account.settledBalance());
+      BigDecimal reserved = LedgerInvariants.normalize(account.reservedBalance());
+      AccountRef accountRef = AccountRef.of(account.institutionId(), account.accountReference());
+      if (settled.signum() > 0) {
+        lines.add(
+            new PostingLine(
+                accountRef, PostingDirection.CREDIT, new Money(settled, account.currency())));
+        netCreditsByCurrency.merge(account.currency(), settled, BigDecimal::add);
+      } else if (settled.signum() < 0) {
+        BigDecimal abs = settled.abs();
+        lines.add(
+            new PostingLine(
+                accountRef, PostingDirection.DEBIT, new Money(abs, account.currency())));
+        netCreditsByCurrency.merge(account.currency(), abs.negate(), BigDecimal::add);
+      }
+      if (reserved.signum() > 0) {
+        holdsToRestore.add(account);
+      }
+    }
+
+    for (Map.Entry<String, BigDecimal> entry : netCreditsByCurrency.entrySet()) {
+      BigDecimal net = LedgerInvariants.normalize(entry.getValue());
+      if (net.signum() > 0) {
+        lines.add(
+            new PostingLine(
+                LedgerService.FIXTURE_EQUITY,
+                PostingDirection.DEBIT,
+                new Money(net, entry.getKey())));
+      } else if (net.signum() < 0) {
+        lines.add(
+            new PostingLine(
+                LedgerService.FIXTURE_EQUITY,
+                PostingDirection.CREDIT,
+                new Money(net.abs(), entry.getKey())));
+      }
+    }
+
+    if (!lines.isEmpty()) {
+      ledgerService.postEntry(
+          new PostJournalCommand(
+              targetRunId,
+              "restore-" + targetRunId,
+              "restore-opening-" + targetRunId,
+              JournalEntryType.OPENING,
+              null,
+              null,
+              virtualTimestamp,
+              "Snapshot restore opening balances for run " + targetRunId,
+              lines));
+    }
+
+    for (AccountSnapshotEntry held : holdsToRestore) {
+      ledgerService.placeHold(
+          targetRunId,
+          AccountRef.of(held.institutionId(), held.accountReference()),
+          new Money(LedgerInvariants.normalize(held.reservedBalance()), held.currency()));
+    }
+  }
+
+  private void upsertState(String runId, SimulationLifecycleState lifecycleStatus, String bootId) {
+    Instant now = Instant.now(wallClock);
+    SimulationStateEntity state =
+        stateRepository
+            .findById(SimulationStateEntity.SINGLETON_ID)
+            .map(
+                existing -> {
+                  existing.update(runId, lifecycleStatus, bootId, now);
+                  return existing;
+                })
+            .orElseGet(() -> new SimulationStateEntity(runId, lifecycleStatus, bootId, now));
+    stateRepository.save(state);
+  }
+
+  private void markDbStateFailedRestore(SimulationRestoreFailedException cause) {
+    try {
+      transactionTemplate.executeWithoutResult(
+          status -> {
+            advisoryLock.acquireInTransaction();
+            String runId = coordinator.status().activeRunId();
+            String bootId = coordinator.status().bootId();
+            upsertState(runId, SimulationLifecycleState.FAILED_RESTORE, bootId);
+          });
+    } catch (RuntimeException dbEx) {
+      log.error("Failed to persist FAILED_RESTORE status in simulation_state.", dbEx);
+      cause.addSuppressed(dbEx);
+    }
+  }
+
+  private <T> T extractParticipantState(
+      CapturedSimulationSnapshot snapshot, String participantId, Class<T> type) {
+    ParticipantStateEntry entry = snapshot.participants().get(participantId);
+    if (entry == null || !type.isInstance(entry.state())) {
+      throw new IllegalStateException(
+          "Captured snapshot '%s' missing participant '%s' of type %s."
+              .formatted(snapshot.snapshotId(), participantId, type.getSimpleName()));
+    }
+    return type.cast(entry.state());
+  }
+
+  private String serializePayload(SimulationSnapshotPayload payload) {
+    try {
+      return objectMapper.writeValueAsString(payload);
+    } catch (JsonProcessingException ex) {
+      throw new IllegalStateException("Failed to serialize simulation snapshot payload.", ex);
+    }
+  }
+
+  private SimulationSnapshotPayload deserializePayload(String snapshotId, String json) {
+    try {
+      return objectMapper.readValue(json, SimulationSnapshotPayload.class);
+    } catch (JsonProcessingException ex) {
+      throw new SnapshotIntegrityException(
+          "Snapshot '%s' payload could not be parsed.".formatted(snapshotId), ex);
+    }
+  }
+
+  private static String sha256Hex(String input) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      byte[] bytes = digest.digest(input.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(bytes);
+    } catch (NoSuchAlgorithmException ex) {
+      throw new IllegalStateException("SHA-256 algorithm unavailable.", ex);
+    }
+  }
+
+  private static String nextRunId() {
+    return "run-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+  }
+
+  private static SimulationSnapshotSummary toSummary(SimulationSnapshotEntity entity) {
+    return new SimulationSnapshotSummary(
+        entity.getSnapshotId(),
+        entity.getName(),
+        entity.getDescription(),
+        entity.getSourceRunId(),
+        entity.getBootId(),
+        entity.getVirtualTimestamp(),
+        entity.getCreatedAt(),
+        entity.getChecksumSha256());
+  }
+}

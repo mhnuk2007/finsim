@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.simulation;
 
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.WorkPermit;
 import io.github.mhnuk2007.finsim.sim.VirtualClock;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.AdvanceClockRequest;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.AdvanceClockResponse;
@@ -10,22 +11,34 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.concurrent.locks.ReentrantLock;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
  * Thread-safe application service managing shared {@link VirtualClock} queries and lock-serialized
- * time advances behind {@link SimulationControlGuard}.
+ * time advances behind {@link SimulationControlGuard} and the shared simulation lifecycle gate
+ * (fixed lock order: lifecycle gate {@code ->} virtual clock lock).
  */
 @Service
 public class VirtualClockService {
 
   private final VirtualClock virtualClock;
   private final SimulationControlGuard controlGuard;
+  private final SimulationRunContext runContext;
   private final ReentrantLock clockLock = new ReentrantLock();
 
-  public VirtualClockService(VirtualClock virtualClock, SimulationControlGuard controlGuard) {
+  @Autowired
+  public VirtualClockService(
+      VirtualClock virtualClock,
+      SimulationControlGuard controlGuard,
+      SimulationRunContext runContext) {
     this.virtualClock = virtualClock;
     this.controlGuard = controlGuard;
+    this.runContext = runContext;
+  }
+
+  public VirtualClockService(VirtualClock virtualClock, SimulationControlGuard controlGuard) {
+    this(virtualClock, controlGuard, null);
   }
 
   public VirtualClockState currentState() {
@@ -57,31 +70,35 @@ public class VirtualClockService {
 
     if (hasAdvanceBy) {
       Duration delta = parsePositiveDuration(request.advanceBy());
+      try (WorkPermit ignored = SimulationRunContext.acquirePermitOrDefault(runContext)) {
+        clockLock.lock();
+        try {
+          Instant previous = virtualClock.now();
+          int drained = virtualClock.advanceBy(delta);
+          Instant now = virtualClock.now();
+          return new AdvanceClockResponse(previous, now, drained);
+        } finally {
+          clockLock.unlock();
+        }
+      }
+    }
+
+    Instant target = parseTargetInstant(request.advanceTo());
+    try (WorkPermit ignored = SimulationRunContext.acquirePermitOrDefault(runContext)) {
       clockLock.lock();
       try {
         Instant previous = virtualClock.now();
-        int drained = virtualClock.advanceBy(delta);
+        if (target.isBefore(previous)) {
+          throw new InvalidSimulationRequestException(
+              "advanceTo target '%s' must not precede current virtualNow '%s'."
+                  .formatted(target, previous));
+        }
+        int drained = virtualClock.advanceTo(target);
         Instant now = virtualClock.now();
         return new AdvanceClockResponse(previous, now, drained);
       } finally {
         clockLock.unlock();
       }
-    }
-
-    Instant target = parseTargetInstant(request.advanceTo());
-    clockLock.lock();
-    try {
-      Instant previous = virtualClock.now();
-      if (target.isBefore(previous)) {
-        throw new InvalidSimulationRequestException(
-            "advanceTo target '%s' must not precede current virtualNow '%s'."
-                .formatted(target, previous));
-      }
-      int drained = virtualClock.advanceTo(target);
-      Instant now = virtualClock.now();
-      return new AdvanceClockResponse(previous, now, drained);
-    } finally {
-      clockLock.unlock();
     }
   }
 

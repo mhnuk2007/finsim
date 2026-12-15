@@ -98,7 +98,41 @@ public class TransferTraceEventEntity {
       String toState,
       Instant createdAt,
       Instant virtualAt) {
+    return of(
+        LedgerInvariants.DEFAULT_SIMULATION_RUN_ID,
+        transferId,
+        kind,
+        stage,
+        target,
+        requestPayload,
+        responsePayload,
+        durationMs,
+        faultId,
+        fromState,
+        toState,
+        createdAt,
+        virtualAt);
+  }
+
+  public static TransferTraceEventEntity of(
+      String simulationRunId,
+      String transferId,
+      String kind,
+      String stage,
+      String target,
+      String requestPayload,
+      String responsePayload,
+      Long durationMs,
+      String faultId,
+      String fromState,
+      String toState,
+      Instant createdAt,
+      Instant virtualAt) {
     TransferTraceEventEntity entity = new TransferTraceEventEntity();
+    entity.simulationRunId =
+        simulationRunId != null && !simulationRunId.isBlank()
+            ? simulationRunId
+            : LedgerInvariants.DEFAULT_SIMULATION_RUN_ID;
     entity.transferId = transferId;
     entity.kind = kind;
     entity.stage = stage;

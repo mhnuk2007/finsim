@@ -3,6 +3,7 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.mhnuk2007.finsim.core.TransferState;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.TraceEventDto;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.TraceResponse;
 import java.time.Instant;
@@ -21,16 +22,30 @@ public class TransferTraceRecorder {
 
   private final TransferTraceEventRepository repository;
   private final ObjectMapper objectMapper;
+  private final SimulationRunContext runContext;
 
   @Autowired
+  public TransferTraceRecorder(
+      TransferTraceEventRepository repository, SimulationRunContext runContext) {
+    this(repository, new ObjectMapper().findAndRegisterModules(), runContext);
+  }
+
   public TransferTraceRecorder(TransferTraceEventRepository repository) {
-    this(repository, new ObjectMapper().findAndRegisterModules());
+    this(repository, new ObjectMapper().findAndRegisterModules(), null);
   }
 
   public TransferTraceRecorder(TransferTraceEventRepository repository, ObjectMapper objectMapper) {
+    this(repository, objectMapper, null);
+  }
+
+  public TransferTraceRecorder(
+      TransferTraceEventRepository repository,
+      ObjectMapper objectMapper,
+      SimulationRunContext runContext) {
     this.repository = repository;
     this.objectMapper =
         objectMapper != null ? objectMapper : new ObjectMapper().findAndRegisterModules();
+    this.runContext = runContext;
   }
 
   @Transactional(propagation = Propagation.REQUIRED)
@@ -42,7 +57,19 @@ public class TransferTraceRecorder {
   public void recordStage(String transferId, String stage, Instant at, Instant virtualAt) {
     repository.save(
         TransferTraceEventEntity.of(
-            transferId, "STAGE", stage, null, null, null, null, null, null, null, at, virtualAt));
+            SimulationRunContext.resolveRunId(runContext),
+            transferId,
+            "STAGE",
+            stage,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            at,
+            virtualAt));
   }
 
   @Transactional(propagation = Propagation.REQUIRED)
@@ -61,6 +88,7 @@ public class TransferTraceRecorder {
       Instant virtualAt) {
     repository.save(
         TransferTraceEventEntity.of(
+            SimulationRunContext.resolveRunId(runContext),
             transferId,
             "STATE_CHANGE",
             stage,
@@ -91,6 +119,7 @@ public class TransferTraceRecorder {
       Instant virtualAt) {
     repository.save(
         TransferTraceEventEntity.of(
+            SimulationRunContext.resolveRunId(runContext),
             transferId,
             "FAULT_INJECTED",
             stage,
@@ -131,6 +160,7 @@ public class TransferTraceRecorder {
     String responseJson = toJson(response);
     repository.save(
         TransferTraceEventEntity.of(
+            SimulationRunContext.resolveRunId(runContext),
             transferId,
             "OUTBOUND_CALL",
             stage,
@@ -159,6 +189,7 @@ public class TransferTraceRecorder {
     String responseJson = toJson(response);
     repository.save(
         TransferTraceEventEntity.of(
+            SimulationRunContext.resolveRunId(runContext),
             transferId,
             "TIME_ADVANCED",
             stage,

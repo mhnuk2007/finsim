@@ -2,7 +2,9 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 
 import io.github.mhnuk2007.finsim.core.StageEntry;
 import io.github.mhnuk2007.finsim.core.Transfer;
+import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,11 +21,21 @@ public class TransferPersistenceHelper {
 
   private final TransferRepository transferRepository;
   private final TransferStageRepository stageRepository;
+  private final SimulationRunContext runContext;
+
+  @Autowired
+  public TransferPersistenceHelper(
+      TransferRepository transferRepository,
+      TransferStageRepository stageRepository,
+      SimulationRunContext runContext) {
+    this.transferRepository = transferRepository;
+    this.stageRepository = stageRepository;
+    this.runContext = runContext;
+  }
 
   public TransferPersistenceHelper(
       TransferRepository transferRepository, TransferStageRepository stageRepository) {
-    this.transferRepository = transferRepository;
-    this.stageRepository = stageRepository;
+    this(transferRepository, stageRepository, null);
   }
 
   @Transactional
@@ -40,7 +52,7 @@ public class TransferPersistenceHelper {
       shouldIncrementVersion = existing.getVersion() != null && changed;
       entity = existing;
     } else {
-      entity = TransferEntity.from(transfer);
+      entity = TransferEntity.from(SimulationRunContext.resolveRunId(runContext), transfer);
     }
 
     transferRepository.save(entity);

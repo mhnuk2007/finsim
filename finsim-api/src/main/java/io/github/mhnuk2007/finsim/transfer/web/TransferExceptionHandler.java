@@ -1,6 +1,8 @@
 package io.github.mhnuk2007.finsim.transfer.web;
 
 import io.github.mhnuk2007.finsim.core.ApiErrorCode;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationBusyException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.ErrorResponse;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.ConflictingDispenseOutcomeException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.IdempotencyConflictException;
@@ -75,6 +77,19 @@ public class TransferExceptionHandler {
   public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex) {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST)
         .body(new ErrorResponse(ApiErrorCode.INVALID_REQUEST.code(), ex.getMessage()));
+  }
+
+  @ExceptionHandler(SimulationBusyException.class)
+  public ResponseEntity<ErrorResponse> handleSimulationBusy(SimulationBusyException ex) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(new ErrorResponse("SIMULATION_BUSY", ex.getMessage()));
+  }
+
+  @ExceptionHandler(SimulationRestoreFailedException.class)
+  public ResponseEntity<ErrorResponse> handleSimulationRestoreFailed(
+      SimulationRestoreFailedException ex) {
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(new ErrorResponse("RESTORE_FAILED", ex.getMessage()));
   }
 
   @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)

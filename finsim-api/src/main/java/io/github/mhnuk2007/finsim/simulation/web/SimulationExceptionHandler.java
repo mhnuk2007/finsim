@@ -1,6 +1,8 @@
 package io.github.mhnuk2007.finsim.simulation.web;
 
 import io.github.mhnuk2007.finsim.core.ApiErrorCode;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationBusyException;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationErrorResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.InvalidSimulationRequestException;
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SimulationControlDisabledException;
@@ -24,6 +26,19 @@ public class SimulationExceptionHandler {
   public ResponseEntity<SimulationErrorResponse> handleBadRequest(Exception ex) {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST)
         .body(new SimulationErrorResponse(ApiErrorCode.INVALID_REQUEST.code(), ex.getMessage()));
+  }
+
+  @ExceptionHandler(SimulationBusyException.class)
+  public ResponseEntity<SimulationErrorResponse> handleSimulationBusy(SimulationBusyException ex) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(new SimulationErrorResponse("SIMULATION_BUSY", ex.getMessage()));
+  }
+
+  @ExceptionHandler(SimulationRestoreFailedException.class)
+  public ResponseEntity<SimulationErrorResponse> handleRestoreFailed(
+      SimulationRestoreFailedException ex) {
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(new SimulationErrorResponse("RESTORE_FAILED", ex.getMessage()));
   }
 
   @ExceptionHandler(HttpMessageNotReadableException.class)

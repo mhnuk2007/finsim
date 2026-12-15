@@ -126,6 +126,52 @@ public class FaultService {
     evaluator.resetAll();
   }
 
+  /** Exposes the shared {@link FaultEvaluator} for coordinator snapshot/restore wiring. */
+  public FaultEvaluator evaluator() {
+    return evaluator;
+  }
+
+  /** Captures all currently active fault rules for simulation snapshot persistence. */
+  @Transactional(readOnly = true)
+  public List<FaultRuleDto> snapshotActiveRules() {
+    return repository.findAll().stream()
+        .filter(FaultRuleEntity::isActive)
+        .map(this::toDto)
+        .toList();
+  }
+
+  /**
+   * Replaces persisted fault rules atomically during a simulation reset or snapshot restore without
+   * resetting {@link FaultEvaluator} PRNG state (handled separately by coordinator commit).
+   */
+  @Transactional
+  public void replaceRules(List<FaultRuleDto> rules) {
+    repository.deleteAllInBatch();
+    if (rules == null || rules.isEmpty()) {
+      return;
+    }
+    Instant now = Instant.now(clock);
+    List<FaultRuleEntity> entities =
+        rules.stream()
+            .map(
+                dto ->
+                    new FaultRuleEntity(
+                        dto.faultId(),
+                        dto.target().trim(),
+                        dto.type(),
+                        dto.type() == FaultType.DELAY ? dto.delayMs() : null,
+                        dto.probability() != null ? dto.probability() : 1.0,
+                        dto.times(),
+                        dto.seed(),
+                        dto.stage() != null && !dto.stage().isBlank()
+                            ? dto.stage().trim().toUpperCase(Locale.ROOT)
+                            : null,
+                        dto.behavior() != null ? dto.behavior() : FaultBehavior.BEFORE_PROCESSING,
+                        now))
+            .toList();
+    repository.saveAll(entities);
+  }
+
   public FaultDecision evaluateOutboundCall(String targetInstitution) {
     return evaluateOutboundCall(targetInstitution, null);
   }

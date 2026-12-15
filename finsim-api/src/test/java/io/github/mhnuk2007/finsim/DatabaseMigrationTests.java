@@ -44,6 +44,8 @@ class DatabaseMigrationTests {
               "journal_entries",
               "journal_postings",
               "fault_rules",
+              "simulation_state",
+              "simulation_snapshots",
               "flyway_schema_history");
 
       List<String> atmColumns = new ArrayList<>();
@@ -93,6 +95,35 @@ class DatabaseMigrationTests {
       assertThat(traceColumns)
           .as("Table transfer_trace_events must contain expected columns including virtual_at")
           .contains("id", "transfer_id", "kind", "created_at", "virtual_at");
+
+      List<String> stateColumns = new ArrayList<>();
+      try (ResultSet rs = metaData.getColumns(null, null, "simulation_state", "%")) {
+        while (rs.next()) {
+          stateColumns.add(rs.getString("COLUMN_NAME").toLowerCase());
+        }
+      }
+      assertThat(stateColumns)
+          .as("Table simulation_state must contain V10 ADR 0005 columns")
+          .contains("id", "active_run_id", "lifecycle_status", "boot_id", "updated_at");
+
+      List<String> snapshotColumns = new ArrayList<>();
+      try (ResultSet rs = metaData.getColumns(null, null, "simulation_snapshots", "%")) {
+        while (rs.next()) {
+          snapshotColumns.add(rs.getString("COLUMN_NAME").toLowerCase());
+        }
+      }
+      assertThat(snapshotColumns)
+          .as("Table simulation_snapshots must contain V10 ADR 0005 columns")
+          .contains(
+              "snapshot_id",
+              "name",
+              "description",
+              "source_run_id",
+              "boot_id",
+              "virtual_timestamp",
+              "payload_json",
+              "checksum_sha256",
+              "created_at");
     }
   }
 }
