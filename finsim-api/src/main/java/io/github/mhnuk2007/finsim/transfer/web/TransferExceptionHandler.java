@@ -82,14 +82,14 @@ public class TransferExceptionHandler {
   @ExceptionHandler(SimulationBusyException.class)
   public ResponseEntity<ErrorResponse> handleSimulationBusy(SimulationBusyException ex) {
     return ResponseEntity.status(HttpStatus.CONFLICT)
-        .body(new ErrorResponse("SIMULATION_BUSY", ex.getMessage()));
+        .body(new ErrorResponse(ApiErrorCode.SIMULATION_BUSY.code(), ex.getMessage()));
   }
 
   @ExceptionHandler(SimulationRestoreFailedException.class)
   public ResponseEntity<ErrorResponse> handleSimulationRestoreFailed(
       SimulationRestoreFailedException ex) {
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-        .body(new ErrorResponse("SIMULATION_RESTORE_FAILED", ex.getMessage()));
+        .body(new ErrorResponse(ApiErrorCode.SIMULATION_RESTORE_FAILED.code(), ex.getMessage()));
   }
 
   @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)

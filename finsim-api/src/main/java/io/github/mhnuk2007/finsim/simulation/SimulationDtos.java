@@ -18,6 +18,8 @@ public final class SimulationDtos {
 
   public record SimulationErrorResponse(String code, String message) {}
 
+  public record CreateSnapshotRequest(String name, String description) {}
+
   public record SimulationSnapshotSummary(
       String snapshotId,
       String name,

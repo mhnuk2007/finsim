@@ -30,14 +30,15 @@ public class FaultExceptionHandler {
   @ExceptionHandler(SimulationBusyException.class)
   public ResponseEntity<FaultErrorResponse> handleSimulationBusy(SimulationBusyException ex) {
     return ResponseEntity.status(HttpStatus.CONFLICT)
-        .body(new FaultErrorResponse("SIMULATION_BUSY", ex.getMessage()));
+        .body(new FaultErrorResponse(ApiErrorCode.SIMULATION_BUSY.code(), ex.getMessage()));
   }
 
   @ExceptionHandler(SimulationRestoreFailedException.class)
   public ResponseEntity<FaultErrorResponse> handleSimulationRestoreFailed(
       SimulationRestoreFailedException ex) {
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-        .body(new FaultErrorResponse("SIMULATION_RESTORE_FAILED", ex.getMessage()));
+        .body(
+            new FaultErrorResponse(ApiErrorCode.SIMULATION_RESTORE_FAILED.code(), ex.getMessage()));
   }
 
   @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)

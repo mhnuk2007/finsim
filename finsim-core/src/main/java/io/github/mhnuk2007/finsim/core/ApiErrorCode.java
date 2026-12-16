@@ -45,6 +45,31 @@ public enum ApiErrorCode {
   SIMULATION_CONTROL_DISABLED(
       "SIMULATION_CONTROL_DISABLED",
       "Simulation-control mutation endpoint is disabled in this environment"),
+  SIMULATION_BUSY(
+      "SIMULATION_BUSY", "Simulation lifecycle transition is in progress; retry once active"),
+  SNAPSHOT_NOT_FOUND("SNAPSHOT_NOT_FOUND", "The requested simulation snapshot does not exist"),
+  SNAPSHOT_INCOMPATIBLE(
+      "SNAPSHOT_INCOMPATIBLE", "Snapshot cannot be restored in this runtime or JVM boot"),
+  SNAPSHOT_INTEGRITY_FAILED(
+      "SNAPSHOT_INTEGRITY_FAILED", "Snapshot checksum or payload integrity validation failed"),
+  SIMULATION_RESTORE_FAILED(
+      "SIMULATION_RESTORE_FAILED",
+      "Simulation restore failed after persistence commit; reset required"),
+  SIMULATION_BUSY(
+      "SIMULATION_BUSY",
+      "Simulation lifecycle transition is in progress; retry once active"),
+  SNAPSHOT_NOT_FOUND(
+      "SNAPSHOT_NOT_FOUND",
+      "The requested simulation snapshot does not exist"),
+  SNAPSHOT_INCOMPATIBLE(
+      "SNAPSHOT_INCOMPATIBLE",
+      "Snapshot cannot be restored in this runtime or JVM boot"),
+  SNAPSHOT_INTEGRITY_FAILED(
+      "SNAPSHOT_INTEGRITY_FAILED",
+      "Snapshot checksum or payload integrity validation failed"),
+  SIMULATION_RESTORE_FAILED(
+      "SIMULATION_RESTORE_FAILED",
+      "Simulation restore failed after persistence commit; reset required"),
   ADMIN_DISABLED(
       "ADMIN_DISABLED",
       "Administrative endpoints are disabled on this deployment and no valid admin token was sent");

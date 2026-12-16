@@ -30,7 +30,7 @@ tags:
   - name: Network API
     description: Implemented by FinSim; called by developers and the CLI.
   - name: Simulation Control
-    description: Implemented by FinSim; inspects or controls synthetic virtual clock state (guarded by finsim.simulation.control-enabled).
+    description: Implemented by FinSim; inspects or controls synthetic virtual clock, snapshots, restore, and reset state (mutations guarded by finsim.simulation.control-enabled).
 
 paths:
   /finsim/v1/institution/health:
@@ -783,6 +783,154 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: A simulation lifecycle transition is draining or in progress (`SIMULATION_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Simulation is in `FAILED_RESTORE` state until reset recovers (`SIMULATION_RESTORE_FAILED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/simulations/snapshots:
+    post:
+      tags: [Simulation Control]
+      operationId: captureSimulationSnapshot
+      summary: Capture a named simulation snapshot.
+      description: |
+        Captures active virtual clock state (boot-scoped in memory), persisted active fault rules,
+        per-rule PRNG state, and ledger account balances under exclusive quiescence into
+        `simulation_snapshots`. Virtual-clock scheduled callbacks remain boot-scoped and can only
+        be restored within the same JVM `bootId` (ADR 0005 D5). Blocked with 403
+        `SIMULATION_CONTROL_DISABLED` when `finsim.simulation.control-enabled=false`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSnapshotRequest" }
+      responses:
+        "201":
+          description: Named simulation snapshot captured cleanly.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulationSnapshotSummary" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Cannot capture snapshot while lifecycle transition or work quiescence conflicts (`SIMULATION_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Simulation is in `FAILED_RESTORE` state; reset required (`SIMULATION_RESTORE_FAILED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/simulations/snapshots/{snapshotId}/restore:
+    post:
+      tags: [Simulation Control]
+      operationId: restoreSimulationSnapshot
+      summary: Restore a saved simulation snapshot into a new run.
+      description: |
+        Verifies the snapshot's SHA-256 content checksum and same-JVM `bootId` compatibility,
+        then restores ledger account balances/holds, active fault rules, per-rule PRNG positions,
+        and virtual clock state into a fresh `simulationRunId` without mutating historical run
+        records (ADR 0005 D4/D5). Restoring a snapshot captured in another JVM boot fails with
+        422 `SNAPSHOT_INCOMPATIBLE` due to non-serializable scheduled virtual-clock callbacks.
+        Blocked with 403 `SIMULATION_CONTROL_DISABLED` when `finsim.simulation.control-enabled=false`.
+      parameters:
+        - $ref: "#/components/parameters/SnapshotId"
+      responses:
+        "200":
+          description: Simulation snapshot restored cleanly into a new simulationRunId.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulationTransitionResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Snapshot ID was not found (`SNAPSHOT_NOT_FOUND`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Another lifecycle transition is in progress (`SIMULATION_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Snapshot belongs to an incompatible JVM boot (`SNAPSHOT_INCOMPATIBLE`) or failed SHA-256 checksum / payload integrity checks (`SNAPSHOT_INTEGRITY_FAILED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Post-commit activation failed and simulation entered `FAILED_RESTORE` (`SIMULATION_RESTORE_FAILED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/simulations/reset:
+    post:
+      tags: [Simulation Control]
+      operationId: resetSimulation
+      summary: Reset mutable simulation state to the baseline fixture.
+      description: |
+        Clears active fault rules and PRNG state, resets the virtual clock to `baseline`,
+        and initializes configured baseline ledger balances against `FIXTURE_EQUITY` in a fresh
+        `simulationRunId`. Permitted even when in `FAILED_RESTORE` state so operators can recover
+        without restarting. Blocked with 403 `SIMULATION_CONTROL_DISABLED` when
+        `finsim.simulation.control-enabled=false`.
+      responses:
+        "200":
+          description: Simulation reset to baseline cleanly in a new simulationRunId.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulationTransitionResponse" }
+        "403":
+          description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Another lifecycle transition is in progress (`SIMULATION_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: Post-commit reset activation failed (`SIMULATION_RESTORE_FAILED`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/simulations/status:
+    get:
+      tags: [Simulation Control]
+      operationId: getSimulationStatus
+      summary: Inspect active simulation run and lifecycle state.
+      description: |
+        Read-only view of the active `simulationRunId`, `lifecycleStatus` (`ACTIVE`,
+        `RESTORE_PENDING`, or `FAILED_RESTORE`), process `bootId`, current `virtualNow`, active
+        in-flight permit count, draining state, and whether mutating simulation controls are
+        enabled (`controlEnabled`).
+      responses:
+        "200":
+          description: Current simulation lifecycle status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulationStatusResponse" }
 
 components:
   parameters:
@@ -798,6 +946,12 @@ components:
       required: true
       description: Business identifier. Not an authentication credential.
       schema: { type: string }
+    SnapshotId:
+      name: snapshotId
+      in: path
+      required: true
+      description: Snapshot identifier returned when capturing a snapshot.
+      schema: { type: string, minLength: 1, maxLength: 64 }
 
   securitySchemes:
     adminBearer:
@@ -1226,7 +1380,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED]
         message: { type: string }
         stage: { type: string }
         emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
@@ -1282,4 +1436,58 @@ components:
         previousVirtualTime: { type: string, format: date-time }
         virtualNow: { type: string, format: date-time }
         drainedEvents: { type: integer, minimum: 0 }
+
+    SimulationLifecycleStatus:
+      type: string
+      enum: [ACTIVE, RESTORE_PENDING, FAILED_RESTORE]
+
+    CreateSnapshotRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Human-readable snapshot label.
+          examples: [post-bank-a-deposit-baseline]
+        description:
+          type: string
+          nullable: true
+          description: Optional description of the captured simulation state.
+
+    SimulationSnapshotSummary:
+      type: object
+      required: [snapshotId, name, sourceRunId, bootId, virtualTimestamp, createdAt, checksumSha256]
+      properties:
+        snapshotId: { type: string, examples: [snap-1234abcd] }
+        name: { type: string, examples: [post-bank-a-deposit-baseline] }
+        description: { type: string, nullable: true }
+        sourceRunId: { type: string, examples: [run-abcd1234] }
+        bootId: { type: string }
+        virtualTimestamp: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        checksumSha256: { type: string }
+
+    SimulationTransitionResponse:
+      type: object
+      required: [simulationRunId, lifecycleStatus, virtualNow, durationMs]
+      properties:
+        simulationRunId: { type: string, examples: [run-ef567890] }
+        snapshotId: { type: string, nullable: true }
+        lifecycleStatus: { $ref: "#/components/schemas/SimulationLifecycleStatus" }
+        virtualNow: { type: string, format: date-time }
+        durationMs: { type: integer, format: int64, minimum: 0 }
+
+    SimulationStatusResponse:
+      type: object
+      required: [activeRunId, lifecycleStatus, bootId, virtualNow, inFlightOperations, draining, controlEnabled]
+      properties:
+        activeRunId: { type: string }
+        lifecycleStatus: { $ref: "#/components/schemas/SimulationLifecycleStatus" }
+        bootId: { type: string }
+        virtualNow: { type: string, format: date-time }
+        inFlightOperations: { type: integer, minimum: 0 }
+        draining: { type: boolean }
+        controlEnabled: { type: boolean }
 

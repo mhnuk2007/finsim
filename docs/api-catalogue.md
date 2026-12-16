@@ -27,7 +27,7 @@ Per [`CONTRIBUTING.md`](../CONTRIBUTING.md), an **Architecture Decision Record**
 
 - **Local-sandbox authentication boundary:** Per [`SECURITY.md`](../SECURITY.md), FinSim has **no user accounts or RBAC**. Hosted `prod` deployments guard administrative registry/fault routes behind an optional operator bearer token (`FINSIM_ADMIN_TOKEN`), while synthetic transfer, resolve, and ATM withdrawal endpoints remain open and must not be exposed to untrusted networks if a public shared sandbox is unacceptable.
 - **`prod` profile SSRF protection ([`application-prod.yml`](../finsim-api/src/main/resources/application-prod.yml)):** `finsim.registry.allow-private-addresses` defaults to `false` (`FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false`), blocking RFC 1918, loopback, CGNAT (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and link-local cloud metadata addresses (`169.254.169.254`, `fe80::/10`) while allowing only explicit `FINSIM_REGISTRY_INTERNAL_HOSTS` (see [`docs/deployment-oracle-cloud.md`](deployment-oracle-cloud.md)).
-- **`prod` simulation-control guard ([ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md)):** `finsim.simulation.control-enabled` defaults to `true` locally and `false` in `prod` (`FINSIM_SIMULATION_CONTROL_ENABLED=false`). `SimulationControlGuard` rejects mutating simulation-control endpoints (`POST /api/v1/clock/advance` today, plus proposed `/api/v1/simulations/*` snapshots and reset) with `403 SIMULATION_CONTROL_DISABLED` when disabled.
+- **`prod` simulation-control guard ([ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md), [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md)):** `finsim.simulation.control-enabled` defaults to `true` locally and `false` in `prod` (`FINSIM_SIMULATION_CONTROL_ENABLED=false`). `SimulationControlGuard` rejects mutating simulation-control endpoints (`POST /api/v1/clock/advance`, `POST /api/v1/simulations/snapshots`, `POST /api/v1/simulations/snapshots/{snapshotId}/restore`, and `POST /api/v1/simulations/reset`) with `403 SIMULATION_CONTROL_DISABLED` when disabled.
 - **Hosted mutating-endpoint & Cockpit guards ([#177](https://github.com/mhnuk2007/finsim/issues/177)):** `AdminGuardInterceptor` enforces two `prod`-default-`false` toggles—`finsim.platform.admin-enabled` (`FINSIM_PLATFORM_ADMIN_ENABLED`) for registry mutations (`POST /api/v1/networks`, `POST /api/v1/institutions`, `PATCH /api/v1/institutions/{id}`, `POST /api/v1/networks/{networkId}/members`, `DELETE /api/v1/networks/{networkId}/members/{institutionId}`) and `finsim.platform.fault-injection-enabled` (`FINSIM_PLATFORM_FAULT_INJECTION_ENABLED`) for fault mutations (`POST /api/v1/faults`, `DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}`)—returning `403 ADMIN_DISABLED` unless an operator supplies `Authorization: Bearer $FINSIM_ADMIN_TOKEN` (minimum 32 characters). Transfer rate limits and Web Cockpit token/read-only `prod` mode (`#214`) remain tracked as `#177` follow-ups.
 
 ---
@@ -108,12 +108,16 @@ Registration and network administration calls use natural-key idempotency instea
 | `DELETE /api/v1/faults` | `[Implemented]` | `204`, `403` | Atomically remove all active fault rules and reset PRNG evaluator state (`#193`/`#266`; `403 ADMIN_DISABLED` without `adminBearer`). |
 | `DELETE /api/v1/faults/{faultId}` | `[Implemented]` | `204`, `403`, `404` | Remove one fault rule by `faultId` (`403 ADMIN_DISABLED` without `adminBearer`). |
 
-### 2.5 Virtual Clock & Simulation Control (`VirtualClockController`)
+### 2.5 Virtual Clock & Simulation Control (`VirtualClockController`, `SimulationController`)
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `GET /api/v1/clock` | `[Implemented]` | `200` | Inspect current `virtualNow`, `baseline`, `pendingEvents`, and `controlEnabled` flag (`#173`/`#256`, [ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md)). |
-| `POST /api/v1/clock/advance` | `[Implemented]` | `200`, `400`, `403` | Advance virtual business time by strictly XOR `advanceBy` (ISO-8601 duration) or `advanceTo` (UTC instant), draining due scheduled callbacks. Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` when `finsim.simulation.control-enabled=false`). |
+| `POST /api/v1/clock/advance` | `[Implemented]` | `200`, `400`, `403`, `409`, `500` | Advance virtual business time by strictly XOR `advanceBy` (ISO-8601 duration) or `advanceTo` (UTC instant), draining due scheduled callbacks. Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED`); rejects overlapping lifecycle drains (`409 SIMULATION_BUSY`) and `FAILED_RESTORE` (`500 SIMULATION_RESTORE_FAILED`). |
+| `POST /api/v1/simulations/snapshots` | `[Implemented]` | `201`, `400`, `403`, `409`, `500` | Capture a named simulation state snapshot (virtual clock, fault rules, per-rule PRNG state, and ledger balances/holds) under exclusive quiescence (`#32`, [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md)). Scheduled clock callbacks are boot-scoped in memory (`422 SNAPSHOT_INCOMPATIBLE` across restarts). |
+| `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | `[Implemented]` | `200`, `400`, `403`, `404`, `409`, `422`, `500` | Verify SHA-256 checksum & `bootId` and restore a saved snapshot into a fresh `simulationRunId` (`404 SNAPSHOT_NOT_FOUND`, `422 SNAPSHOT_INCOMPATIBLE` / `SNAPSHOT_INTEGRITY_FAILED`, `409 SIMULATION_BUSY`, `500 SIMULATION_RESTORE_FAILED`). |
+| `POST /api/v1/simulations/reset` | `[Implemented]` | `200`, `403`, `409`, `500` | Reset virtual clock, clear fault rules, and open baseline ledger balances against `FIXTURE_EQUITY` in a fresh `simulationRunId` (also recovers from `FAILED_RESTORE`). Guarded by `SimulationControlGuard`. |
+| `GET /api/v1/simulations/status` | `[Implemented]` | `200` | Read-only active `activeRunId`, `lifecycleStatus`, `bootId`, `virtualNow`, `inFlightOperations`, `draining`, and `controlEnabled`. |
 
 *(Platform observability & documentation routes outside `/api/v1`: `/actuator/health`, `/actuator/info`, `/v3/api-docs`, and `/swagger-ui`.)*
 
@@ -141,20 +145,9 @@ The double-entry ledger core (`accounts`, `journal_entries`, `journal_postings` 
 
 > **Canonical naming note:** Account ledger reads live exclusively under `/api/v1/ledger/...` keyed by `(institutionId, accountReference)` + `currency`. Do **not** add duplicate `/api/v1/accounts/...` endpoints.
 
-### 3.3 Simulation Snapshots & Reset (`#32`, Accepted ADR 0005)
+> **Canonical naming note:** Always use plural **`/api/v1/simulations/*`** (not singular `/api/v1/simulation/*`) — implemented in section 2.5 per [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#32`).
 
-| Method & Path | Status | Tracking | Notes |
-|---|---|---|---|
-| `POST /api/v1/simulations/snapshots` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Capture a named simulation state snapshot (clock, ledger run, scenario baseline). Guarded by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` in `prod`). |
-| `POST /api/v1/simulations/snapshots/{snapshotId}/restore` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Restore a saved snapshot (`SimulationControlGuard`). |
-| `POST /api/v1/simulations/reset` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Reset active simulation state / start a clean `simulationRunId` (`SimulationControlGuard`). |
-| `GET /api/v1/simulations/status` | `[Proposed]` | `#32` / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) (`#255`) | Read-only active `simulationRunId`, virtual clock baseline, and saved snapshot metadata. |
-
-> **Implementation status (`#32`):** The `finsim-sim` `SimulationCoordinator` / PRNG / clock / fault participants ([#290](https://github.com/mhnuk2007/finsim/pull/290)) and `finsim-api` Flyway `V10`, `SimulationLifecycleService`, `SimulationRunContext`, and active-run transfer/ATM/clock/fault wiring ([#291](https://github.com/mhnuk2007/finsim/pull/291)) are now merged on `main`. The HTTP endpoints above remain **`[Proposed]`** until the controller & OpenAPI PR (PR 3/4) lands.
->
-> **Canonical naming note:** Always use plural **`/api/v1/simulations/*`** (not singular `/api/v1/simulation/*`), and enforce `finsim.simulation.control-enabled` (`SimulationControlGuard`) on every mutating snapshot/reset operation.
-
-### 3.4 Card Authorizations (`#204`, Accepted ADR 0004)
+### 3.3 Card Authorizations (`#204`, Accepted ADR 0004)
 
 Sibling aggregate to `Transfer` with lifecycle `AUTHORIZED -> PARTIALLY_CAPTURED -> CAPTURED | VOIDED | EXPIRED` (defined in accepted [ADR 0004](adr/0004-card-authorization-lifecycle.md) / `#261`; see [`docs/roadmap.md`](roadmap.md#6-card-authorization-model-planned-for-m2)):
 
@@ -186,7 +179,7 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Rule / Convention | Canonical Choice | Avoid |
 |---|---|---|
 | Participant core | 4 mandatory endpoints under `/finsim/v1/*`; extensions must be capability-gated | Adding `/reversals`, `/transfers`, `/settlements`, `/refunds` to `/finsim/v1/*` |
-| Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` |
+| Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,snapshots/{snapshotId}/restore,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` or `?snapshotId=` query restore |
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
 | Flyway migrations | Sequential after `V10__simulation_snapshot_reset_restore.sql` (`V11+`) | Colliding version numbers across PRs |

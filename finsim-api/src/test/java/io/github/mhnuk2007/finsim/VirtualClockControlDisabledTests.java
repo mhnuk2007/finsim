@@ -63,6 +63,39 @@ class VirtualClockControlDisabledTests {
     assertThatThrownBy(() -> controlGuard.requireControlEnabled("POST /api/v1/simulations/reset"))
         .isInstanceOf(SimulationControlDisabledException.class)
         .hasMessageContaining("simulations/reset");
+
+    HttpResponse<String> statusRes =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + port + "/api/v1/simulations/status"))
+                .GET()
+                .build(),
+            BodyHandlers.ofString());
+    assertThat(statusRes.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<Boolean>read(statusRes.body(), "$.controlEnabled")).isFalse();
+
+    for (HttpRequest blocked :
+        new HttpRequest[] {
+          HttpRequest.newBuilder(
+                  URI.create("http://localhost:" + port + "/api/v1/simulations/snapshots"))
+              .header("Content-Type", "application/json")
+              .POST(BodyPublishers.ofString("{\"name\":\"blocked\"}"))
+              .build(),
+          HttpRequest.newBuilder(
+                  URI.create(
+                      "http://localhost:" + port + "/api/v1/simulations/snapshots/snap-1/restore"))
+              .POST(BodyPublishers.noBody())
+              .build(),
+          HttpRequest.newBuilder(
+                  URI.create("http://localhost:" + port + "/api/v1/simulations/reset"))
+              .POST(BodyPublishers.noBody())
+              .build()
+        }) {
+      HttpResponse<String> res = http.send(blocked, BodyHandlers.ofString());
+      assertThat(res.statusCode()).isEqualTo(403);
+      assertThat(JsonPath.<String>read(res.body(), "$.code"))
+          .isEqualTo("SIMULATION_CONTROL_DISABLED");
+    }
   }
 
   @Test
