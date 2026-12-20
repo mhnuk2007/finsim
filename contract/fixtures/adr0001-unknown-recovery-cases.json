@@ -1,0 +1,220 @@
+{
+  "version": "1",
+  "description": "Canonical ADR 0001 four-case UNKNOWN transfer recovery fixture shared across Demo Engine (Vitest), Java scenario executor (finsim-sim), and Spring Boot orchestrator with stub banks (finsim-api).",
+  "network": "sandbox",
+  "transfer": {
+    "from": {
+      "institutionId": "bank-a",
+      "accountReference": "ACC-1"
+    },
+    "to": {
+      "institutionId": "bank-b",
+      "accountReference": "ACC-2"
+    },
+    "money": {
+      "amount": "100.00",
+      "currency": "USD"
+    },
+    "reference": "ADR0001-FOUR-CASE"
+  },
+  "initialBalances": {
+    "bank-a:ACC-1": "1000.00",
+    "bank-b:ACC-2": "500.00"
+  },
+  "cases": [
+    {
+      "id": "debit_before_processing",
+      "fault": {
+        "target": "bank-a",
+        "type": "TIMEOUT",
+        "stage": "DEBIT",
+        "behavior": "BEFORE_PROCESSING",
+        "probability": 1.0,
+        "times": 1
+      },
+      "initialTransfer": {
+        "state": "UNKNOWN",
+        "pendingAction": "NONE",
+        "balances": {
+          "bank-a:ACC-1": "1000.00",
+          "bank-b:ACC-2": "500.00"
+        }
+      },
+      "resolve": {
+        "expectedStatusCalls": [
+          {
+            "target": "bank-a",
+            "leg": "DEBIT",
+            "httpStatus": 404,
+            "paymentStatus": null
+          }
+        ],
+        "expectedResentCredit": false,
+        "expectedState": "REJECTED",
+        "expectedPendingAction": "NONE",
+        "expectedReasonCode": "FINSIM_TIMEOUT",
+        "expectedEmittedBy": "FINSIM",
+        "expectedNeedsManualReview": false,
+        "expectedBalances": {
+          "bank-a:ACC-1": "1000.00",
+          "bank-b:ACC-2": "500.00"
+        },
+        "expectedEffects": {
+          "debitCount": 0,
+          "creditCount": 0,
+          "reversalCount": 0
+        }
+      }
+    },
+    {
+      "id": "debit_response_lost_after_processing",
+      "fault": {
+        "target": "bank-a",
+        "type": "TIMEOUT",
+        "stage": "DEBIT",
+        "behavior": "RESPONSE_LOST_AFTER_PROCESSING",
+        "probability": 1.0,
+        "times": 1
+      },
+      "initialTransfer": {
+        "state": "UNKNOWN",
+        "pendingAction": "NONE",
+        "balances": {
+          "bank-a:ACC-1": "900.00",
+          "bank-b:ACC-2": "500.00"
+        }
+      },
+      "resolve": {
+        "expectedStatusCalls": [
+          {
+            "target": "bank-a",
+            "leg": "DEBIT",
+            "httpStatus": 200,
+            "paymentStatus": "COMPLETED"
+          },
+          {
+            "target": "bank-b",
+            "leg": "CREDIT",
+            "httpStatus": 404,
+            "paymentStatus": null
+          }
+        ],
+        "expectedResentCredit": true,
+        "expectedState": "COMPLETED",
+        "expectedPendingAction": "NONE",
+        "expectedReasonCode": null,
+        "expectedEmittedBy": null,
+        "expectedNeedsManualReview": false,
+        "expectedBalances": {
+          "bank-a:ACC-1": "900.00",
+          "bank-b:ACC-2": "600.00"
+        },
+        "expectedEffects": {
+          "debitCount": 1,
+          "creditCount": 1,
+          "reversalCount": 0
+        }
+      }
+    },
+    {
+      "id": "credit_before_processing",
+      "fault": {
+        "target": "bank-b",
+        "type": "TIMEOUT",
+        "stage": "CREDIT",
+        "behavior": "BEFORE_PROCESSING",
+        "probability": 1.0,
+        "times": 1
+      },
+      "initialTransfer": {
+        "state": "UNKNOWN",
+        "pendingAction": "RETRY_CREDIT",
+        "balances": {
+          "bank-a:ACC-1": "900.00",
+          "bank-b:ACC-2": "500.00"
+        }
+      },
+      "resolve": {
+        "expectedStatusCalls": [
+          {
+            "target": "bank-a",
+            "leg": "DEBIT",
+            "httpStatus": 200,
+            "paymentStatus": "COMPLETED"
+          },
+          {
+            "target": "bank-b",
+            "leg": "CREDIT",
+            "httpStatus": 404,
+            "paymentStatus": null
+          }
+        ],
+        "expectedResentCredit": true,
+        "expectedState": "COMPLETED",
+        "expectedPendingAction": "NONE",
+        "expectedReasonCode": null,
+        "expectedEmittedBy": null,
+        "expectedNeedsManualReview": false,
+        "expectedBalances": {
+          "bank-a:ACC-1": "900.00",
+          "bank-b:ACC-2": "600.00"
+        },
+        "expectedEffects": {
+          "debitCount": 1,
+          "creditCount": 1,
+          "reversalCount": 0
+        }
+      }
+    },
+    {
+      "id": "credit_response_lost_after_processing",
+      "fault": {
+        "target": "bank-b",
+        "type": "TIMEOUT",
+        "stage": "CREDIT",
+        "behavior": "RESPONSE_LOST_AFTER_PROCESSING",
+        "probability": 1.0,
+        "times": 1
+      },
+      "initialTransfer": {
+        "state": "UNKNOWN",
+        "pendingAction": "RETRY_CREDIT",
+        "balances": {
+          "bank-a:ACC-1": "900.00",
+          "bank-b:ACC-2": "600.00"
+        }
+      },
+      "resolve": {
+        "expectedStatusCalls": [
+          {
+            "target": "bank-a",
+            "leg": "DEBIT",
+            "httpStatus": 200,
+            "paymentStatus": "COMPLETED"
+          },
+          {
+            "target": "bank-b",
+            "leg": "CREDIT",
+            "httpStatus": 200,
+            "paymentStatus": "COMPLETED"
+          }
+        ],
+        "expectedResentCredit": false,
+        "expectedState": "COMPLETED",
+        "expectedPendingAction": "NONE",
+        "expectedReasonCode": null,
+        "expectedEmittedBy": null,
+        "expectedNeedsManualReview": false,
+        "expectedBalances": {
+          "bank-a:ACC-1": "900.00",
+          "bank-b:ACC-2": "600.00"
+        },
+        "expectedEffects": {
+          "debitCount": 1,
+          "creditCount": 1,
+          "reversalCount": 0
+        }
+      }
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import sharedFixtureJson from "../../../contract/fixtures/adr0001-unknown-recovery-cases.json";
 import { createFinSimApi } from "../api/client";
 import {
   DemoApiError,
@@ -6,6 +7,8 @@ import {
   getDemoAccounts,
   getDemoBalances,
   resetDemoEngine,
+  setDemoPaymentPostOverride,
+  setDemoStatusQueryOverride,
 } from "./demoEngine";
 
 describe("demoEngine (ADR 0001 invariants & Presets)", () => {
@@ -257,7 +260,7 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     expect(demoEngine.listFaults()).toHaveLength(1);
   });
 
-  it("canonical REVERSAL matches RESOLVE_REVERSAL during debit timeout resolution", () => {
+  it("canonical REVERSAL matches RESOLVE_REVERSAL during reversal execution and does not block DEBIT status query", () => {
     demoEngine.addFault({
       target: "bank-a",
       type: "TIMEOUT",
@@ -273,23 +276,50 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
       probability: 1.0,
     });
 
-    const tx = demoEngine.createTransfer("sandbox", "key-alias-reversal", {
+    // DEBIT_SOURCE BEFORE_PROCESSING times out -> resolveTransfer queries DEBIT (404) without
+    // consuming RESOLVE_REVERSAL, then finalizes REJECTED (FINSIM_TIMEOUT).
+    const txDebit = demoEngine.createTransfer("sandbox", "key-debit-no-rev", {
       from: { institutionId: "bank-a", accountReference: "ACC-1" },
       to: { institutionId: "bank-b", accountReference: "ACC-2" },
       money: { amount: "30.00", currency: "USD" },
+      reference: "DEBIT-404-NO-REV",
+    });
+    expect(txDebit.state).toBe("UNKNOWN");
+    const debitResolved = demoEngine.resolveTransfer(txDebit.transactionId);
+    expect(debitResolved.state).toBe("REJECTED");
+    expect(debitResolved.reasonCode).toBe("FINSIM_TIMEOUT");
+    // REVERSAL fault must still be unconsumed because no reversal ran
+    expect(demoEngine.listFaults()).toHaveLength(1);
+
+    // Trigger an actual reversal during resolve (CREDIT timeout -> destination ACC-CLOSED AC04)
+    demoEngine.addFault({
+      target: "bank-b",
+      type: "TIMEOUT",
+      stage: "CREDIT",
+      times: 1,
+      probability: 1.0,
+    });
+    const txRev = demoEngine.createTransfer("sandbox", "key-alias-reversal", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "30.00", currency: "USD" },
       reference: "ALIAS-REVERSAL",
     });
-    expect(tx.state).toBe("UNKNOWN");
-    expect(tx.currentStage).toBe("DEBIT_LEG");
+    expect(txRev.state).toBe("UNKNOWN");
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(970);
 
-    // First resolve hits canonical REVERSAL -> RESOLVE_REVERSAL alias and remains UNKNOWN
-    const stillUnknown = demoEngine.resolveTransfer(tx.transactionId);
+    // First resolve hits canonical REVERSAL -> RESOLVE_REVERSAL alias and stays UNKNOWN (REVERSE_DEBIT)
+    const stillUnknown = demoEngine.resolveTransfer(txRev.transactionId);
     expect(stillUnknown.state).toBe("UNKNOWN");
+    expect(stillUnknown.pendingAction).toBe("REVERSE_DEBIT");
     expect(demoEngine.listFaults()).toHaveLength(0);
 
-    // Second resolve completes cleanly
-    const rejected = demoEngine.resolveTransfer(tx.transactionId);
+    // Second resolve queries reversal status (404), resends reversal, and refunds once
+    const rejected = demoEngine.resolveTransfer(txRev.transactionId);
     expect(rejected.state).toBe("REJECTED");
+    expect(rejected.reasonCode).toBe("AC04");
+    expect(rejected.emittedBy).toBe("DESTINATION");
+    expect(getDemoBalances()["bank-a:ACC-1"]).toBe(1000);
   });
 
   it("advances virtual clock via advanceBy/advanceTo, enforces validation, and resets cleanly", () => {
@@ -654,5 +684,302 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     expect(() =>
       demoEngine.addFault({ target: "bank-a", type: "TIMEOUT", probability: 1.5 }),
     ).toThrowError(expect.objectContaining({ status: 400, code: "INVALID_REQUEST" }));
+  });
+});
+
+interface SharedFourCaseFixture {
+  network: string;
+  transfer: {
+    from: { institutionId: string; accountReference: string };
+    to: { institutionId: string; accountReference: string };
+    money: { amount: string; currency: string };
+    reference: string;
+  };
+  initialBalances: Record<string, string>;
+  cases: Array<{
+    id: string;
+    fault: {
+      target: string;
+      type: "TIMEOUT";
+      stage: "DEBIT" | "CREDIT";
+      behavior: "BEFORE_PROCESSING" | "RESPONSE_LOST_AFTER_PROCESSING";
+      probability: number;
+      times: number;
+    };
+    initialTransfer: {
+      state: "UNKNOWN";
+      pendingAction: "NONE" | "RETRY_CREDIT" | "REVERSE_DEBIT";
+      balances: Record<string, string>;
+    };
+    resolve: {
+      expectedStatusCalls: Array<{
+        target: string;
+        leg: "DEBIT" | "CREDIT";
+        httpStatus: number;
+        paymentStatus: string | null;
+      }>;
+      expectedResentCredit: boolean;
+      expectedState: "COMPLETED" | "REJECTED";
+      expectedPendingAction: "NONE";
+      expectedReasonCode: string | null;
+      expectedEmittedBy: string | null;
+      expectedNeedsManualReview: boolean;
+      expectedBalances: Record<string, string>;
+    };
+  }>;
+}
+
+describe("Issue #301: ADR 0001 shared four-case recovery fixture and resolution parity", () => {
+  const sharedFixture = sharedFixtureJson as unknown as SharedFourCaseFixture;
+
+  beforeEach(() => {
+    resetDemoEngine();
+  });
+
+  it.each(sharedFixture.cases)(
+    "executes shared ADR 0001 case '$id' with ordered status calls, exact balances, and replay idempotency",
+    (testCase) => {
+      for (const [acc, expected] of Object.entries(sharedFixture.initialBalances)) {
+        expect(getDemoAccounts()[acc].balance).toBe(expected);
+      }
+
+      demoEngine.addFault({
+        target: testCase.fault.target,
+        type: testCase.fault.type,
+        stage: testCase.fault.stage,
+        behavior: testCase.fault.behavior,
+        probability: testCase.fault.probability,
+        times: testCase.fault.times,
+      });
+
+      const idemKey = `key-301-${testCase.id}`;
+      const initial = demoEngine.createTransfer(
+        sharedFixture.network,
+        idemKey,
+        sharedFixture.transfer,
+      );
+
+      expect(initial.state).toBe(testCase.initialTransfer.state);
+      expect(initial.pendingAction).toBe(testCase.initialTransfer.pendingAction);
+      for (const [acc, expected] of Object.entries(testCase.initialTransfer.balances)) {
+        expect(getDemoAccounts()[acc].balance).toBe(expected);
+      }
+
+      // Retry while UNKNOWN must be blocked with 409 RECONCILIATION_REQUIRED
+      expect(() =>
+        demoEngine.createTransfer(sharedFixture.network, idemKey, sharedFixture.transfer),
+      ).toThrowError(expect.objectContaining({ status: 409, code: "RECONCILIATION_REQUIRED" }));
+
+      const resolved = demoEngine.resolveTransfer(initial.transactionId);
+      expect(resolved.state).toBe(testCase.resolve.expectedState);
+      expect(resolved.pendingAction).toBe(testCase.resolve.expectedPendingAction);
+      expect(resolved.reasonCode).toBe(testCase.resolve.expectedReasonCode);
+      expect(resolved.emittedBy).toBe(testCase.resolve.expectedEmittedBy);
+      expect(resolved.needsManualReview).toBe(testCase.resolve.expectedNeedsManualReview);
+      for (const [acc, expected] of Object.entries(testCase.resolve.expectedBalances)) {
+        expect(getDemoAccounts()[acc].balance).toBe(expected);
+      }
+
+      // Verify ordered status GET calls and optional resent CREDIT key in trace
+      const resolutionCalls = demoEngine
+        .getTrace(initial.transactionId)
+        .events.filter((e) => e.kind === "OUTBOUND_CALL" && e.stage === "RESOLUTION");
+      const statusCalls = resolutionCalls.filter(
+        (e) =>
+          typeof e.request === "object" &&
+          e.request !== null &&
+          (e.request as { method?: string }).method === "GET",
+      );
+      expect(statusCalls).toHaveLength(testCase.resolve.expectedStatusCalls.length);
+      testCase.resolve.expectedStatusCalls.forEach((expectedCall, idx) => {
+        const call = statusCalls[idx];
+        const req = call.request as { method: string; path: string };
+        const res = call.response as { status: number; paymentStatus?: string };
+        expect(call.target).toBe(expectedCall.target);
+        expect(req.path).toBe(`/finsim/v1/payments/${initial.transactionId}?leg=${expectedCall.leg}`);
+        expect(res.status).toBe(expectedCall.httpStatus);
+        if (expectedCall.paymentStatus) {
+          expect(res.paymentStatus).toBe(expectedCall.paymentStatus);
+        }
+      });
+
+      const resentCreditCalls = resolutionCalls.filter(
+        (e) =>
+          typeof e.request === "object" &&
+          e.request !== null &&
+          (e.request as { leg?: string; retry?: boolean }).leg === "CREDIT" &&
+          (e.request as { retry?: boolean }).retry === true,
+      );
+      if (testCase.resolve.expectedResentCredit) {
+        expect(resentCreditCalls).toHaveLength(1);
+        expect(
+          (resentCreditCalls[0].request as { idempotencyKey?: string }).idempotencyKey,
+        ).toBe(`${initial.transactionId}-credit`);
+      } else {
+        expect(resentCreditCalls).toHaveLength(0);
+      }
+
+      // Replaying the original idempotency key after resolution changes no balance
+      const replayed = demoEngine.createTransfer(
+        sharedFixture.network,
+        idemKey,
+        sharedFixture.transfer,
+      );
+      expect(replayed.transactionId).toBe(initial.transactionId);
+      expect(replayed.state).toBe(testCase.resolve.expectedState);
+      for (const [acc, expected] of Object.entries(testCase.resolve.expectedBalances)) {
+        expect(getDemoAccounts()[acc].balance).toBe(expected);
+      }
+    },
+  );
+
+  it("handles pending (ACCEPTED) and unavailable status queries cleanly before completing on retry", () => {
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "DEBIT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      times: 1,
+    });
+    const tx = demoEngine.createTransfer("sandbox", "key-301-pending-status", sharedFixture.transfer);
+    expect(tx.state).toBe("UNKNOWN");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+
+    // 1. Unavailable DEBIT status query keeps transfer UNKNOWN and does not touch bank-b
+    setDemoStatusQueryOverride("bank-a", tx.transactionId, "DEBIT", {
+      kind: "UNAVAILABLE",
+      once: true,
+    });
+    const afterUnavailDebit = demoEngine.resolveTransfer(tx.transactionId);
+    expect(afterUnavailDebit.state).toBe("UNKNOWN");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("500.00");
+
+    // 2. Pending ACCEPTED on CREDIT query keeps transfer UNKNOWN with pendingAction=RETRY_CREDIT
+    setDemoStatusQueryOverride("bank-b", tx.transactionId, "CREDIT", {
+      kind: "ACCEPTED",
+      once: true,
+    });
+    const afterAcceptedCredit = demoEngine.resolveTransfer(tx.transactionId);
+    expect(afterAcceptedCredit.state).toBe("UNKNOWN");
+    expect(afterAcceptedCredit.pendingAction).toBe("RETRY_CREDIT");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("500.00");
+
+    // 3. Resent CREDIT timed out (RESPONSE_LOST_AFTER_PROCESSING) preserves RETRY_CREDIT and applies credit once
+    demoEngine.addFault({
+      target: "bank-b",
+      type: "TIMEOUT",
+      stage: "RESOLVE_CREDIT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      times: 1,
+    });
+    const afterResendTimeout = demoEngine.resolveTransfer(tx.transactionId);
+    expect(afterResendTimeout.state).toBe("UNKNOWN");
+    expect(afterResendTimeout.pendingAction).toBe("RETRY_CREDIT");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("600.00");
+
+    // 4. Final resolve queries CREDIT -> 200 COMPLETED -> finishes without double-crediting
+    const completed = demoEngine.resolveTransfer(tx.transactionId);
+    expect(completed.state).toBe("COMPLETED");
+    expect(completed.pendingAction).toBe("NONE");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("600.00");
+  });
+
+  it("reverses a confirmed debit (lost reply) when destination explicitly refuses credit (AC04)", () => {
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "DEBIT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      times: 1,
+    });
+    const tx = demoEngine.createTransfer("sandbox", "key-301-debit-lost-ac04", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "100.00", currency: "USD" },
+      reference: "DEBIT-LOST-DEST-AC04",
+    });
+    expect(tx.state).toBe("UNKNOWN");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+
+    const resolved = demoEngine.resolveTransfer(tx.transactionId);
+    expect(resolved.state).toBe("REJECTED");
+    expect(resolved.reasonCode).toBe("AC04");
+    expect(resolved.emittedBy).toBe("DESTINATION");
+    expect(resolved.pendingAction).toBe("NONE");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+  });
+
+  it("queries reversal leg (-rev) on REVERSE_DEBIT retry and never refunds source twice on lost reversal ACK", () => {
+    // Variant A: lost reversal reply AFTER source processed refund (RESPONSE_LOST_AFTER_PROCESSING)
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "REVERSAL",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      times: 1,
+    });
+    const txLostRev = demoEngine.createTransfer("sandbox", "key-301-lost-rev-ack", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "100.00", currency: "USD" },
+      reference: "LOST-REV-ACK",
+    });
+    expect(txLostRev.state).toBe("UNKNOWN");
+    expect(txLostRev.pendingAction).toBe("REVERSE_DEBIT");
+    // Reversal actually ran at source before ACK was lost, so balance is already 1000.00
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+
+    // Retrying resolve queries <txId>-rev?leg=CREDIT -> 200 COMPLETED -> finalizes REJECTED without refunding twice
+    const finalizedA = demoEngine.resolveTransfer(txLostRev.transactionId);
+    expect(finalizedA.state).toBe("REJECTED");
+    expect(finalizedA.reasonCode).toBe("AC04");
+    expect(finalizedA.emittedBy).toBe("DESTINATION");
+    expect(finalizedA.pendingAction).toBe("NONE");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+
+    const revQueryCallsA = demoEngine
+      .getTrace(txLostRev.transactionId)
+      .events.filter(
+        (e) =>
+          e.kind === "OUTBOUND_CALL" &&
+          e.stage === "RESOLUTION" &&
+          typeof e.request === "object" &&
+          e.request !== null &&
+          (e.request as { method?: string; path?: string }).method === "GET" &&
+          (e.request as { path?: string }).path ===
+            `/finsim/v1/payments/${txLostRev.transactionId}-rev?leg=CREDIT`,
+      );
+    expect(revQueryCallsA).toHaveLength(1);
+
+    // Variant B: reversal timed out BEFORE_PROCESSING, then source rejects reversal -> needsManualReview=true
+    resetDemoEngine();
+    demoEngine.addFault({
+      target: "bank-a",
+      type: "TIMEOUT",
+      stage: "REVERSAL",
+      behavior: "BEFORE_PROCESSING",
+      times: 1,
+    });
+    const txRejRev = demoEngine.createTransfer("sandbox", "key-301-rev-rejected", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "100.00", currency: "USD" },
+      reference: "REV-REJECTED",
+    });
+    expect(txRejRev.state).toBe("UNKNOWN");
+    expect(txRejRev.pendingAction).toBe("REVERSE_DEBIT");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+
+    setDemoPaymentPostOverride("bank-a", `${txRejRev.transactionId}-rev`, "CREDIT", {
+      kind: "REJECTED",
+      reasonCode: "BE04",
+      once: true,
+    });
+    const manualReview = demoEngine.resolveTransfer(txRejRev.transactionId);
+    expect(manualReview.state).toBe("UNKNOWN");
+    expect(manualReview.pendingAction).toBe("REVERSE_DEBIT");
+    expect(manualReview.needsManualReview).toBe(true);
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
   });
 });

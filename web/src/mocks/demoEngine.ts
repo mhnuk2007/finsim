@@ -92,6 +92,15 @@ export class DemoApiError extends Error {
   }
 }
 
+export type DemoStatusQueryOverride =
+  | { kind: "UNAVAILABLE"; message?: string; once?: boolean }
+  | { kind: "ACCEPTED"; once?: boolean }
+  | { kind: "REJECTED"; reasonCode: string; message?: string; once?: boolean };
+
+export type DemoPaymentPostOverride =
+  | { kind: "ACCEPTED"; once?: boolean }
+  | { kind: "REJECTED"; reasonCode: string; message?: string; once?: boolean };
+
 interface DemoState {
   institutions: Institution[];
   networks: Network[];
@@ -99,8 +108,10 @@ interface DemoState {
   prngs: Map<string, () => number>;
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
-  appliedLegs: Map<string, Set<"DEBIT" | "CREDIT">>;
+  appliedLegs: Map<string, Set<"DEBIT" | "CREDIT" | "REVERSAL">>;
   pendingRejectionReasons: Map<string, string>;
+  statusQueryOverrides: Map<string, DemoStatusQueryOverride>;
+  paymentPostOverrides: Map<string, DemoPaymentPostOverride>;
   idempotencyIndex: Map<string, { fingerprint: string; transactionId: string }>;
   accounts: Map<string, DemoAccount>;
   seq: number;
@@ -161,6 +172,8 @@ function createInitialState(): DemoState {
     traces: new Map(),
     appliedLegs: new Map(),
     pendingRejectionReasons: new Map(),
+    statusQueryOverrides: new Map(),
+    paymentPostOverrides: new Map(),
     idempotencyIndex: new Map(),
     accounts,
     seq: 1,
@@ -173,6 +186,60 @@ let state: DemoState = createInitialState();
 
 export function resetDemoEngine(): void {
   state = createInitialState();
+}
+
+export function setDemoStatusQueryOverride(
+  institutionId: string,
+  transactionId: string,
+  leg: "DEBIT" | "CREDIT",
+  override: DemoStatusQueryOverride | null,
+): void {
+  const key = `${institutionId}:${transactionId}:${leg}`;
+  if (override === null) {
+    state.statusQueryOverrides.delete(key);
+  } else {
+    state.statusQueryOverrides.set(key, override);
+  }
+}
+
+export function setDemoPaymentPostOverride(
+  institutionId: string,
+  idempotencyKey: string,
+  leg: "DEBIT" | "CREDIT",
+  override: DemoPaymentPostOverride | null,
+): void {
+  const key = `${institutionId}:${idempotencyKey}:${leg}`;
+  if (override === null) {
+    state.paymentPostOverrides.delete(key);
+  } else {
+    state.paymentPostOverrides.set(key, override);
+  }
+}
+
+function consumeStatusQueryOverride(
+  institutionId: string,
+  transactionId: string,
+  leg: "DEBIT" | "CREDIT",
+): DemoStatusQueryOverride | null {
+  const key = `${institutionId}:${transactionId}:${leg}`;
+  const existing = state.statusQueryOverrides.get(key) ?? null;
+  if (existing?.once) {
+    state.statusQueryOverrides.delete(key);
+  }
+  return existing;
+}
+
+function consumePaymentPostOverride(
+  institutionId: string,
+  idempotencyKey: string,
+  leg: "DEBIT" | "CREDIT",
+): DemoPaymentPostOverride | null {
+  const key = `${institutionId}:${idempotencyKey}:${leg}`;
+  const existing = state.paymentPostOverrides.get(key) ?? null;
+  if (existing?.once) {
+    state.paymentPostOverrides.delete(key);
+  }
+  return existing;
 }
 
 export function getDemoBalances(): Record<string, number> {
@@ -287,8 +354,8 @@ function shouldTriggerFault(rule: FaultRuleDto): boolean {
   return Math.random() < prob;
 }
 
-function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT"): void {
-  const existing = state.appliedLegs.get(txId) ?? new Set<"DEBIT" | "CREDIT">();
+function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT" | "REVERSAL"): void {
+  const existing = state.appliedLegs.get(txId) ?? new Set<"DEBIT" | "CREDIT" | "REVERSAL">();
   existing.add(leg);
   state.appliedLegs.set(txId, existing);
 }
@@ -559,6 +626,128 @@ function evaluateAccountLeg(
   return { ok: true, account };
 }
 
+type DemoLegQueryOutcome =
+  | { kind: "COMPLETED" }
+  | { kind: "NOT_FOUND" }
+  | { kind: "ACCEPTED" }
+  | { kind: "UNAVAILABLE" }
+  | { kind: "REJECTED"; reasonCode: string };
+
+function queryDemoLegStatus(
+  events: TraceEventDto[],
+  step: (ms: number) => { at: string; virtualAt: string },
+  institutionId: string,
+  queryTxId: string,
+  leg: "DEBIT" | "CREDIT",
+  appliedLookup: { txId: string; leg: "DEBIT" | "CREDIT" | "REVERSAL" },
+  labels: {
+    completedMsg: string;
+    notFoundMsg: string;
+  },
+): DemoLegQueryOutcome {
+  const path = `/finsim/v1/payments/${queryTxId}?leg=${leg}`;
+  const override = consumeStatusQueryOverride(institutionId, queryTxId, leg);
+  if (override?.kind === "UNAVAILABLE") {
+    events.push({
+      ...step(110),
+      kind: "OUTBOUND_CALL",
+      stage: "RESOLUTION",
+      target: institutionId,
+      request: { method: "GET", path },
+      response: {
+        error: "SOCKET_TIMEOUT",
+        message: override.message ?? "Participant status query unavailable; remains UNKNOWN",
+      },
+      durationMs: 110,
+    });
+    return { kind: "UNAVAILABLE" };
+  }
+  if (override?.kind === "ACCEPTED") {
+    events.push({
+      ...step(24),
+      kind: "OUTBOUND_CALL",
+      stage: "RESOLUTION",
+      target: institutionId,
+      request: { method: "GET", path },
+      response: {
+        status: 200,
+        transactionId: queryTxId,
+        leg,
+        paymentStatus: "ACCEPTED",
+        provenance: "SYNTHETIC",
+        message: "Participant is still processing leg; remains UNKNOWN",
+      },
+      durationMs: 24,
+    });
+    return { kind: "ACCEPTED" };
+  }
+  if (override?.kind === "REJECTED") {
+    events.push({
+      ...step(24),
+      kind: "OUTBOUND_CALL",
+      stage: "RESOLUTION",
+      target: institutionId,
+      request: { method: "GET", path },
+      response: {
+        status: 200,
+        transactionId: queryTxId,
+        leg,
+        paymentStatus: "REJECTED",
+        reasonCode: override.reasonCode,
+        provenance: "SYNTHETIC",
+        message: override.message ?? `Participant reported REJECTED (${override.reasonCode})`,
+      },
+      durationMs: 24,
+    });
+    return { kind: "REJECTED", reasonCode: override.reasonCode };
+  }
+
+  const applied = state.appliedLegs.get(appliedLookup.txId)?.has(appliedLookup.leg) ?? false;
+  if (applied) {
+    events.push({
+      ...step(24),
+      kind: "OUTBOUND_CALL",
+      stage: "RESOLUTION",
+      target: institutionId,
+      request: { method: "GET", path },
+      response: {
+        status: 200,
+        transactionId: queryTxId,
+        leg,
+        paymentStatus: "COMPLETED",
+        provenance: "SYNTHETIC",
+        message: labels.completedMsg,
+      },
+      durationMs: 24,
+    });
+    return { kind: "COMPLETED" };
+  }
+
+  events.push({
+    ...step(24),
+    kind: "OUTBOUND_CALL",
+    stage: "RESOLUTION",
+    target: institutionId,
+    request: { method: "GET", path },
+    response: {
+      status: 404,
+      code: "LEG_NOT_FOUND",
+      message: labels.notFoundMsg,
+    },
+    durationMs: 24,
+  });
+  return { kind: "NOT_FOUND" };
+}
+
+function applyReversalCreditOnce(txId: string, institutionId: string, accountReference: string, amountScaled: bigint): void {
+  const legs = state.appliedLegs.get(txId);
+  const fromAcct = state.accounts.get(accountKey(institutionId, accountReference));
+  if (fromAcct && legs?.has("DEBIT") && !legs.has("REVERSAL")) {
+    fromAcct.balanceScaled += amountScaled;
+    markLegApplied(txId, "REVERSAL");
+  }
+}
+
 function reverseAppliedDebitAndReject(
   txId: string,
   transfer: TransferResponse,
@@ -571,8 +760,27 @@ function reverseAppliedDebitAndReject(
   step: (ms: number) => { at: string; virtualAt: string },
   reversalStage: DemoExecutionStage,
 ): TransferResponse {
+  const revId = `${txId}-rev`;
+  const revRequest = {
+    transactionId: revId,
+    idempotencyKey: revId,
+    leg: "CREDIT",
+    reversalOf: txId,
+    accountReference: transfer.from.accountReference,
+    money: transfer.money,
+    provenance: "SYNTHETIC",
+  };
   const reversalFault = consumeMatchingFault(transfer.from.institutionId, reversalStage);
-  if (reversalFault?.type === "TIMEOUT") {
+  const revCheck = evaluateAccountLeg(
+    transfer.from.institutionId,
+    transfer.from.accountReference,
+    transfer.money.currency,
+    "CREDIT",
+    amountScaled,
+  );
+  const postOverride = consumePaymentPostOverride(transfer.from.institutionId, revId, "CREDIT");
+
+  if (reversalFault) {
     events.push({
       ...step(5),
       kind: "FAULT_INJECTED",
@@ -580,19 +788,33 @@ function reverseAppliedDebitAndReject(
       target: transfer.from.institutionId,
       faultId: reversalFault.faultId,
     });
+  }
+
+  if (reversalFault?.type === "TIMEOUT") {
+    const lostAckAfterProcessing =
+      reversalFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" &&
+      revCheck.ok &&
+      postOverride === null;
+    if (lostAckAfterProcessing) {
+      applyReversalCreditOnce(
+        txId,
+        transfer.from.institutionId,
+        transfer.from.accountReference,
+        amountScaled,
+      );
+    }
     events.push({
       ...step(110),
       kind: "OUTBOUND_CALL",
       stage: "RESOLUTION",
       target: transfer.from.institutionId,
-      request: {
-        method: "POST",
-        path: "/finsim/v1/payments",
-        reversalOf: txId,
-      },
+      request: revRequest,
       response: {
         error: "SOCKET_TIMEOUT",
-        message: "Compensating reversal timed out; remains UNKNOWN (REVERSE_DEBIT)",
+        behavior: reversalFault.behavior ?? "BEFORE_PROCESSING",
+        message: lostAckAfterProcessing
+          ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): reversal applied at source, response lost; remains UNKNOWN (REVERSE_DEBIT)"
+          : "Compensating reversal timed out; remains UNKNOWN (REVERSE_DEBIT)",
       },
       durationMs: 110,
     });
@@ -613,6 +835,7 @@ function reverseAppliedDebitAndReject(
       reasonCode: null,
       emittedBy: null,
       pendingAction: "REVERSE_DEBIT",
+      needsManualReview: false,
       stageHistory: [
         ...stages,
         {
@@ -628,29 +851,117 @@ function reverseAppliedDebitAndReject(
     return updated;
   }
 
-  const fromAcct = state.accounts.get(
-    accountKey(transfer.from.institutionId, transfer.from.accountReference),
-  );
-  if (fromAcct && (state.appliedLegs.get(txId)?.has("DEBIT") ?? false)) {
-    fromAcct.balanceScaled += amountScaled;
-    state.appliedLegs.get(txId)?.delete("DEBIT");
+  if (postOverride?.kind === "ACCEPTED") {
+    events.push({
+      ...step(26),
+      kind: "OUTBOUND_CALL",
+      stage: "REVERSAL",
+      target: transfer.from.institutionId,
+      request: revRequest,
+      response: { status: "ACCEPTED", leg: "CREDIT", reversalOf: txId, provenance: "SYNTHETIC" },
+      durationMs: 26,
+    });
+    if (transfer.state !== "UNKNOWN") {
+      events.push({
+        ...step(2),
+        kind: "STATE_CHANGE",
+        stage: reversalStage,
+        fromState: transfer.state,
+        toState: "UNKNOWN",
+      });
+    }
+    state.pendingRejectionReasons.set(txId, reasonCode);
+    const updated: TransferResponse = {
+      ...transfer,
+      state: "UNKNOWN",
+      currentStage: "REVERSAL",
+      reasonCode: null,
+      emittedBy: null,
+      pendingAction: "REVERSE_DEBIT",
+      needsManualReview: false,
+      stageHistory: [
+        ...stages,
+        {
+          stage: "REVERSAL",
+          outcome: "UNKNOWN",
+          at: step(0).at,
+          details: `${details}; compensating reversal accepted and still processing`,
+        },
+      ],
+    };
+    state.transfers.set(txId, updated);
+    state.traces.set(txId, events);
+    return updated;
   }
 
+  if (postOverride?.kind === "REJECTED" || !revCheck.ok) {
+    const rejectedCheck = revCheck.ok ? null : revCheck;
+    const revErrCode =
+      postOverride?.kind === "REJECTED"
+        ? postOverride.reasonCode
+        : (rejectedCheck?.reasonCode ?? "MS03");
+    const revErrMsg =
+      postOverride?.kind === "REJECTED"
+        ? (postOverride.message ?? `Reversal rejected by source (${revErrCode})`)
+        : (rejectedCheck?.message ?? `Reversal rejected by source (${revErrCode})`);
+    events.push({
+      ...step(26),
+      kind: "OUTBOUND_CALL",
+      stage: "REVERSAL",
+      target: transfer.from.institutionId,
+      request: revRequest,
+      response: { status: "REJECTED", leg: "CREDIT", reversalOf: txId, reasonCode: revErrCode, message: revErrMsg },
+      durationMs: 26,
+    });
+    if (transfer.state !== "UNKNOWN") {
+      events.push({
+        ...step(2),
+        kind: "STATE_CHANGE",
+        stage: reversalStage,
+        fromState: transfer.state,
+        toState: "UNKNOWN",
+      });
+    }
+    state.pendingRejectionReasons.set(txId, reasonCode);
+    const updated: TransferResponse = {
+      ...transfer,
+      state: "UNKNOWN",
+      currentStage: "REVERSAL",
+      reasonCode: null,
+      emittedBy: null,
+      pendingAction: "REVERSE_DEBIT",
+      needsManualReview: true,
+      stageHistory: [
+        ...stages,
+        {
+          stage: "REVERSAL",
+          outcome: "FAILED",
+          at: step(0).at,
+          details: `Reversal rejected by source (${revErrCode}); manual review required`,
+        },
+      ],
+    };
+    state.transfers.set(txId, updated);
+    state.traces.set(txId, events);
+    return updated;
+  }
+
+  const revDelay = reversalFault?.type === "DELAY" ? reversalFault.delayMs ?? 350 : 26;
+  applyReversalCreditOnce(
+    txId,
+    transfer.from.institutionId,
+    transfer.from.accountReference,
+    amountScaled,
+  );
+
   events.push({
-    ...step(26),
+    ...step(revDelay),
     kind: "OUTBOUND_CALL",
     stage: "REVERSAL",
     target: transfer.from.institutionId,
-    request: {
-      transactionId: `${txId}-rev`,
-      leg: "CREDIT",
-      reversalOf: txId,
-      accountReference: transfer.from.accountReference,
-      money: transfer.money,
-      provenance: "SYNTHETIC",
-    },
-    response: { status: "COMPLETED", leg: "CREDIT", reversalOf: txId },
-    durationMs: 26,
+    request: revRequest,
+    response: { status: "COMPLETED", leg: "CREDIT", reversalOf: txId, provenance: "SYNTHETIC" },
+    durationMs: revDelay,
   });
   events.push({
     ...step(3),
@@ -668,6 +979,7 @@ function reverseAppliedDebitAndReject(
     reasonCode,
     emittedBy: emitter,
     pendingAction: "NONE",
+    needsManualReview: false,
     stageHistory: [
       ...stages,
       {
@@ -681,6 +993,156 @@ function reverseAppliedDebitAndReject(
   state.transfers.set(txId, updated);
   state.traces.set(txId, events);
   return updated;
+}
+
+function finalizeTransferRejected(
+  transactionId: string,
+  tx: TransferResponse,
+  reasonCode: string,
+  emitter: "FINSIM" | "SOURCE" | "DESTINATION",
+  details: string,
+  events: TraceEventDto[],
+  step: (ms: number) => { at: string; virtualAt: string },
+  stage: string = "RESOLUTION",
+): TransferResponse {
+  const transition = step(3);
+  events.push({
+    ...transition,
+    kind: "STATE_CHANGE",
+    stage,
+    fromState: "UNKNOWN",
+    toState: "REJECTED",
+  });
+  state.pendingRejectionReasons.delete(transactionId);
+  const updated: TransferResponse = {
+    ...tx,
+    state: "REJECTED",
+    currentStage: stage,
+    reasonCode,
+    emittedBy: emitter,
+    pendingAction: "NONE",
+    needsManualReview: false,
+    stageHistory: [
+      ...tx.stageHistory,
+      {
+        stage,
+        outcome: "REJECTED",
+        at: transition.at,
+        details,
+      },
+    ],
+  };
+  state.transfers.set(transactionId, updated);
+  return updated;
+}
+
+function finalizeTransferCompleted(
+  transactionId: string,
+  tx: TransferResponse,
+  details: string,
+  events: TraceEventDto[],
+  step: (ms: number) => { at: string; virtualAt: string },
+): TransferResponse {
+  const transition = step(3);
+  events.push({
+    ...transition,
+    kind: "STATE_CHANGE",
+    stage: "RESOLUTION",
+    fromState: "UNKNOWN",
+    toState: "COMPLETED",
+  });
+  const updated: TransferResponse = {
+    ...tx,
+    state: "COMPLETED",
+    currentStage: "RESOLUTION",
+    reasonCode: null,
+    emittedBy: null,
+    pendingAction: "NONE",
+    needsManualReview: false,
+    stageHistory: [
+      ...tx.stageHistory,
+      {
+        stage: "RESOLUTION",
+        outcome: "COMPLETED",
+        at: transition.at,
+        details,
+      },
+    ],
+  };
+  state.transfers.set(transactionId, updated);
+  return updated;
+}
+
+function resolvePendingReversal(
+  transactionId: string,
+  tx: TransferResponse,
+  amountScaled: bigint,
+  events: TraceEventDto[],
+  step: (ms: number) => { at: string; virtualAt: string },
+): TransferResponse {
+  const pendingReason = state.pendingRejectionReasons.get(transactionId) ?? "MS03";
+  const revId = `${transactionId}-rev`;
+  const revStatus = queryDemoLegStatus(
+    events,
+    step,
+    tx.from.institutionId,
+    revId,
+    "CREDIT",
+    { txId: transactionId, leg: "REVERSAL" },
+    {
+      completedMsg: "Source confirmed reversal already applied; completing rejection without duplicate refund",
+      notFoundMsg: "Reversal leg not found at source; re-sending reversal with original key",
+    },
+  );
+
+  if (revStatus.kind === "UNAVAILABLE" || revStatus.kind === "ACCEPTED") {
+    return tx;
+  }
+  if (revStatus.kind === "REJECTED") {
+    const updated: TransferResponse = {
+      ...tx,
+      state: "UNKNOWN",
+      currentStage: "REVERSAL",
+      pendingAction: "REVERSE_DEBIT",
+      needsManualReview: true,
+      stageHistory: [
+        ...tx.stageHistory,
+        {
+          stage: "REVERSAL",
+          outcome: "FAILED",
+          at: step(0).at,
+          details: `Source rejected reversal (${revStatus.reasonCode}); manual review required`,
+        },
+      ],
+    };
+    state.transfers.set(transactionId, updated);
+    return updated;
+  }
+  if (revStatus.kind === "COMPLETED") {
+    return finalizeTransferRejected(
+      transactionId,
+      tx,
+      pendingReason,
+      "DESTINATION",
+      `Source confirmed pending debit reversal (${pendingReason}) already completed without duplicate refund`,
+      events,
+      step,
+      "REVERSAL",
+    );
+  }
+
+  return reverseAppliedDebitAndReject(
+    transactionId,
+    tx,
+    amountScaled,
+    pendingReason,
+    "DESTINATION",
+    `Completed pending debit reversal after destination rejection (${pendingReason})`,
+    events,
+    tx.stageHistory,
+    step,
+    "RESOLVE_REVERSAL",
+  );
 }
 
 export const demoEngine = {
@@ -1444,126 +1906,126 @@ export const demoEngine = {
 
     events.push({ ...step(0), kind: "STAGE", stage: "RESOLUTION" });
 
-    // Case 0: Destination credit definitively rejected earlier; complete pending reversal
+    // Pending debit reversal: query reversal status before retrying POST reversal
     if (tx.pendingAction === "REVERSE_DEBIT") {
-      const pendingReason = state.pendingRejectionReasons.get(transactionId) ?? "MS03";
-      return reverseAppliedDebitAndReject(
+      return resolvePendingReversal(transactionId, tx, amountScaled, events, step);
+    }
+
+    // Unified ADR 0001 sequence: query DEBIT first -> if COMPLETED, query CREDIT ->
+    // 200 COMPLETED (reconcile) | 404 (resend CREDIT with <txId>-credit) | REJECTED (REVERSE_DEBIT)
+    const debitStatus = queryDemoLegStatus(
+      events,
+      step,
+      tx.from.institutionId,
+      transactionId,
+      "DEBIT",
+      { txId: transactionId, leg: "DEBIT" },
+      {
+        completedMsg: "Source confirmed DEBIT applied; checking destination CREDIT status",
+        notFoundMsg: "Leg not found at source; nothing applied",
+      },
+    );
+
+    if (debitStatus.kind === "UNAVAILABLE" || debitStatus.kind === "ACCEPTED") {
+      return tx;
+    }
+    if (debitStatus.kind === "REJECTED") {
+      return finalizeTransferRejected(
         transactionId,
         tx,
-        amountScaled,
-        pendingReason,
-        "DESTINATION",
-        `Completed pending debit reversal after destination rejection (${pendingReason})`,
+        debitStatus.reasonCode,
+        "SOURCE",
+        `Source reported DEBIT rejected (${debitStatus.reasonCode}); marked REJECTED`,
         events,
-        tx.stageHistory,
         step,
-        "RESOLVE_REVERSAL",
+      );
+    }
+    if (debitStatus.kind === "NOT_FOUND") {
+      return finalizeTransferRejected(
+        transactionId,
+        tx,
+        "FINSIM_TIMEOUT",
+        "FINSIM",
+        "Source confirmed DEBIT not applied (404); marked REJECTED (FINSIM_TIMEOUT)",
+        events,
+        step,
       );
     }
 
-    // Case 1: DEBIT leg timed out -> query source -> 404 or reverse if debited -> REJECTED FINSIM_TIMEOUT
-    if (tx.currentStage === "DEBIT_LEG") {
-      const debitApplied = state.appliedLegs.get(transactionId)?.has("DEBIT") ?? false;
-      const stillFaulted = consumeMatchingFault(tx.from.institutionId, "RESOLVE_REVERSAL");
-      if (stillFaulted?.type === "TIMEOUT") {
-        events.push({
-          ...step(5),
-          kind: "FAULT_INJECTED",
-          stage: "RESOLUTION",
-          target: tx.from.institutionId,
-          faultId: stillFaulted.faultId,
-        });
-        events.push({
-          ...step(110),
-          kind: "OUTBOUND_CALL",
-          stage: "RESOLUTION",
-          target: tx.from.institutionId,
-          request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=DEBIT` },
-          response: { error: "SOCKET_TIMEOUT", message: "Status query timed out; stays UNKNOWN" },
-          durationMs: 110,
-        });
-        return tx;
-      }
+    const creditStatus = queryDemoLegStatus(
+      events,
+      step,
+      tx.to.institutionId,
+      transactionId,
+      "CREDIT",
+      { txId: transactionId, leg: "CREDIT" },
+      {
+        completedMsg:
+          "Credit already applied at participant (RESPONSE_LOST_AFTER_PROCESSING); reconciled without duplicate credit",
+        notFoundMsg: "Credit leg never arrived; safe to retry with same Idempotency-Key",
+      },
+    );
 
-      if (debitApplied) {
-        const fromAcct = state.accounts.get(
-          accountKey(tx.from.institutionId, tx.from.accountReference),
-        );
-        if (fromAcct) {
-          fromAcct.balanceScaled += amountScaled;
-        }
-        state.appliedLegs.get(transactionId)?.delete("DEBIT");
-
-        events.push({
-          ...step(24),
-          kind: "OUTBOUND_CALL",
-          stage: "RESOLUTION",
-          target: tx.from.institutionId,
-          request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=DEBIT` },
-          response: {
-            status: 200,
-            paymentStatus: "COMPLETED",
-            message: "Source confirmed DEBIT applied; issuing reversal",
-          },
-          durationMs: 24,
-        });
-        events.push({
-          ...step(26),
-          kind: "OUTBOUND_CALL",
-          stage: "RESOLUTION",
-          target: tx.from.institutionId,
-          request: {
-            method: "POST",
-            path: "/finsim/v1/payments",
-            reversalOf: transactionId,
-          },
-          response: { status: "COMPLETED", leg: "CREDIT", reversalOf: transactionId },
-          durationMs: 26,
-        });
-      } else {
-        events.push({
-          ...step(24),
-          kind: "OUTBOUND_CALL",
-          stage: "RESOLUTION",
-          target: tx.from.institutionId,
-          request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=DEBIT` },
-          response: { status: 404, message: "Leg not found at source; nothing applied" },
-          durationMs: 24,
-        });
-      }
-      events.push({
-        ...step(3),
-        kind: "STATE_CHANGE",
-        stage: "RESOLUTION",
-        fromState: "UNKNOWN",
-        toState: "REJECTED",
-      });
+    if (creditStatus.kind === "UNAVAILABLE") {
+      return tx;
+    }
+    if (creditStatus.kind === "ACCEPTED") {
       const updated: TransferResponse = {
         ...tx,
-        state: "REJECTED",
+        pendingAction: "RETRY_CREDIT",
         currentStage: "RESOLUTION",
-        reasonCode: "FINSIM_TIMEOUT",
-        emittedBy: "FINSIM",
-        pendingAction: "NONE",
         stageHistory: [
           ...tx.stageHistory,
           {
             stage: "RESOLUTION",
-            outcome: "REJECTED",
-            at: nowIso(t),
-            details: debitApplied
-              ? "Source confirmed DEBIT applied; reversed cleanly and marked REJECTED (FINSIM_TIMEOUT)"
-              : "Source confirmed DEBIT not applied (404); marked REJECTED (FINSIM_TIMEOUT)",
+            outcome: "UNKNOWN",
+            at: step(0).at,
+            details: `Destination reported CREDIT status ACCEPTED; awaiting completion`,
           },
         ],
       };
       state.transfers.set(transactionId, updated);
       return updated;
     }
+    if (creditStatus.kind === "REJECTED") {
+      return reverseAppliedDebitAndReject(
+        transactionId,
+        tx,
+        amountScaled,
+        creditStatus.reasonCode,
+        "DESTINATION",
+        `Destination reported CREDIT rejected (${creditStatus.reasonCode}); reversed source debit cleanly`,
+        events,
+        tx.stageHistory,
+        step,
+        "RESOLVE_REVERSAL",
+      );
+    }
+    if (creditStatus.kind === "COMPLETED") {
+      return finalizeTransferCompleted(
+        transactionId,
+        tx,
+        `Status query confirmed CREDIT already completed at ${tx.to.institutionId}; reconciled without duplicate credit`,
+        events,
+        step,
+      );
+    }
 
-    // Case 2: CREDIT leg timed out -> query destination -> COMPLETED (lost ACK) or 404 -> retry CREDIT
+    // ADR 0001 Row 4: CREDIT returned 404 -> re-send CREDIT with <transactionId>-credit idempotency key
+    const creditKey = `${transactionId}-credit`;
+    const resendReqPayload = {
+      transactionId,
+      idempotencyKey: creditKey,
+      leg: "CREDIT",
+      accountReference: tx.to.accountReference,
+      money: tx.money,
+      reference: tx.reference,
+      provenance: "SYNTHETIC",
+      retry: true,
+    };
+
     const destFault = consumeMatchingFault(tx.to.institutionId, "RESOLVE_CREDIT");
-    if (destFault?.type === "TIMEOUT") {
+    if (destFault) {
       events.push({
         ...step(5),
         kind: "FAULT_INJECTED",
@@ -1571,138 +2033,161 @@ export const demoEngine = {
         target: tx.to.institutionId,
         faultId: destFault.faultId,
       });
+    }
+
+    const creditCheck = evaluateAccountLeg(
+      tx.to.institutionId,
+      tx.to.accountReference,
+      tx.money.currency,
+      "CREDIT",
+      amountScaled,
+    );
+    const creditPostOverride = consumePaymentPostOverride(tx.to.institutionId, creditKey, "CREDIT");
+
+    if (destFault?.type === "TIMEOUT") {
+      const lostAckAfterProcessing =
+        destFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" &&
+        creditCheck.ok &&
+        creditPostOverride === null;
+      if (lostAckAfterProcessing && !state.appliedLegs.get(transactionId)?.has("CREDIT")) {
+        creditCheck.account.balanceScaled += amountScaled;
+        markLegApplied(transactionId, "CREDIT");
+      }
       events.push({
         ...step(120),
         kind: "OUTBOUND_CALL",
         stage: "RESOLUTION",
         target: tx.to.institutionId,
-        request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
-        response: { error: "SOCKET_TIMEOUT", message: "Destination unreachable; remains UNKNOWN" },
+        request: resendReqPayload,
+        response: {
+          error: "SOCKET_TIMEOUT",
+          behavior: destFault.behavior ?? "BEFORE_PROCESSING",
+          message: lostAckAfterProcessing
+            ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT applied on retry, response lost"
+            : "Retried CREDIT timed out; remains UNKNOWN (RETRY_CREDIT)",
+        },
         durationMs: 120,
       });
-      return tx;
+      const updated: TransferResponse = {
+        ...tx,
+        state: "UNKNOWN",
+        currentStage: "RESOLUTION",
+        pendingAction: "RETRY_CREDIT",
+        needsManualReview: false,
+        stageHistory: [
+          ...tx.stageHistory,
+          {
+            stage: "RESOLUTION",
+            outcome: "UNKNOWN",
+            at: step(0).at,
+            details: `Retried CREDIT with key ${creditKey} timed out; awaiting retry resolution`,
+          },
+        ],
+      };
+      state.transfers.set(transactionId, updated);
+      return updated;
     }
 
-    const creditAlreadyApplied = state.appliedLegs.get(transactionId)?.has("CREDIT") ?? false;
-    if (creditAlreadyApplied) {
-      events.push({
-        ...step(22),
-        kind: "OUTBOUND_CALL",
-        stage: "RESOLUTION",
-        target: tx.to.institutionId,
-        request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
-        response: {
-          status: 200,
-          paymentStatus: "COMPLETED",
-          leg: "CREDIT",
-          message:
-            "Credit already applied at participant (RESPONSE_LOST_AFTER_PROCESSING); reconciled without duplicate credit",
-        },
-        durationMs: 22,
-      });
-    } else {
-      events.push({
-        ...step(22),
-        kind: "OUTBOUND_CALL",
-        stage: "RESOLUTION",
-        target: tx.to.institutionId,
-        request: { method: "GET", path: `/finsim/v1/payments/${transactionId}?leg=CREDIT` },
-        response: {
-          status: 404,
-          message: "Credit leg never arrived; safe to retry with same Idempotency-Key",
-        },
-        durationMs: 22,
-      });
-
-      const creditCheck = evaluateAccountLeg(
-        tx.to.institutionId,
-        tx.to.accountReference,
-        tx.money.currency,
-        "CREDIT",
-        amountScaled,
-      );
-      if (!creditCheck.ok) {
-        events.push({
-          ...step(34),
-          kind: "OUTBOUND_CALL",
-          stage: "RESOLUTION",
-          target: tx.to.institutionId,
-          request: {
-            transactionId,
-            leg: "CREDIT",
-            accountReference: tx.to.accountReference,
-            money: tx.money,
-            reference: tx.reference,
-            retry: true,
-          },
-          response: {
-            status: "REJECTED",
-            reasonCode: creditCheck.reasonCode,
-            message: creditCheck.message,
-          },
-          durationMs: 34,
-        });
-        return reverseAppliedDebitAndReject(
-          transactionId,
-          tx,
-          amountScaled,
-          creditCheck.reasonCode,
-          "DESTINATION",
-          `Destination rejected retried credit (${creditCheck.reasonCode}); reversed source debit cleanly`,
-          events,
-          tx.stageHistory,
-          step,
-          "RESOLVE_REVERSAL",
-        );
-      }
-
-      creditCheck.account.balanceScaled += amountScaled;
-      markLegApplied(transactionId, "CREDIT");
-
+    if (creditPostOverride?.kind === "ACCEPTED") {
       events.push({
         ...step(34),
         kind: "OUTBOUND_CALL",
         stage: "RESOLUTION",
         target: tx.to.institutionId,
-        request: {
-          transactionId,
-          leg: "CREDIT",
-          accountReference: tx.to.accountReference,
-          money: tx.money,
-          reference: tx.reference,
-          retry: true,
-        },
-        response: { status: "COMPLETED", leg: "CREDIT", forwardRecovery: true },
+        request: resendReqPayload,
+        response: { status: "ACCEPTED", leg: "CREDIT", provenance: "SYNTHETIC" },
         durationMs: 34,
       });
+      const updated: TransferResponse = {
+        ...tx,
+        state: "UNKNOWN",
+        currentStage: "RESOLUTION",
+        pendingAction: "RETRY_CREDIT",
+        needsManualReview: false,
+        stageHistory: [
+          ...tx.stageHistory,
+          {
+            stage: "RESOLUTION",
+            outcome: "UNKNOWN",
+            at: step(0).at,
+            details: `Retried CREDIT returned ACCEPTED; awaiting completion`,
+          },
+        ],
+      };
+      state.transfers.set(transactionId, updated);
+      return updated;
+    }
+
+    if (creditPostOverride?.kind === "REJECTED" || !creditCheck.ok) {
+      const rejectedCheck = creditCheck.ok ? null : creditCheck;
+      const rejectCode =
+        creditPostOverride?.kind === "REJECTED"
+          ? creditPostOverride.reasonCode
+          : (rejectedCheck?.reasonCode ?? "REJECTED");
+      const rejectMsg =
+        creditPostOverride?.kind === "REJECTED"
+          ? (creditPostOverride.message ?? `Credit rejected (${rejectCode})`)
+          : (rejectedCheck?.message ?? `Credit rejected (${rejectCode})`);
+      events.push({
+        ...step(34),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: tx.to.institutionId,
+        request: resendReqPayload,
+        response: {
+          status: "REJECTED",
+          reasonCode: rejectCode,
+          message: rejectMsg,
+        },
+        durationMs: 34,
+      });
+      return reverseAppliedDebitAndReject(
+        transactionId,
+        tx,
+        amountScaled,
+        rejectCode,
+        "DESTINATION",
+        `Destination rejected retried credit (${rejectCode}); reversed source debit cleanly`,
+        events,
+        tx.stageHistory,
+        step,
+        "RESOLVE_REVERSAL",
+      );
+    }
+
+    const creditResendDelay = destFault?.type === "DELAY" ? destFault.delayMs ?? 350 : 34;
+    if (!state.appliedLegs.get(transactionId)?.has("CREDIT")) {
+      creditCheck.account.balanceScaled += amountScaled;
+      markLegApplied(transactionId, "CREDIT");
     }
 
     events.push({
-      ...step(3),
-      kind: "STATE_CHANGE",
+      ...step(creditResendDelay),
+      kind: "OUTBOUND_CALL",
       stage: "RESOLUTION",
-      fromState: "UNKNOWN",
-      toState: "COMPLETED",
+      target: tx.to.institutionId,
+      request: resendReqPayload,
+      response: { status: "COMPLETED", leg: "CREDIT", forwardRecovery: true, idempotentReplay: false },
+      durationMs: creditResendDelay,
     });
+    if (destFault?.type === "DUPLICATE_DELIVERY") {
+      events.push({
+        ...step(16),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: tx.to.institutionId,
+        request: resendReqPayload,
+        response: { status: "COMPLETED", leg: "CREDIT", forwardRecovery: true, idempotentReplay: true },
+        durationMs: 16,
+      });
+    }
 
-    const updated: TransferResponse = {
-      ...tx,
-      state: "COMPLETED",
-      currentStage: "RESOLUTION",
-      pendingAction: "NONE",
-      stageHistory: [
-        ...tx.stageHistory,
-        {
-          stage: "RESOLUTION",
-          outcome: "COMPLETED",
-          at: nowIso(t),
-          details: creditAlreadyApplied
-            ? `Status query confirmed CREDIT already completed at ${tx.to.institutionId}; reconciled without duplicate credit`
-            : `Forward-recovered CREDIT at ${tx.to.institutionId} per ADR 0001`,
-        },
-      ],
-    };
-    state.transfers.set(transactionId, updated);
-    return updated;
+    return finalizeTransferCompleted(
+      transactionId,
+      tx,
+      `Forward-recovered CREDIT at ${tx.to.institutionId} per ADR 0001`,
+      events,
+      step,
+    );
   },
 };
