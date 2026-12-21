@@ -31,7 +31,7 @@ export function DocsShell({
           description,
         })}
       />
-      <div className="w-full max-w-[1200px] mx-auto px-6 py-12 grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-12">
+      <div className="w-full max-w-[1200px] mx-auto px-6 py-12 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-12">
         <aside className="lg:sticky lg:top-[96px] lg:self-start">
           <nav aria-label="Documentation navigation" className="border-t border-[var(--border-strong)]">
             {DOCS_NAV.map((item) => {
@@ -66,7 +66,7 @@ export function DocsShell({
           )}
         </aside>
 
-        <article className="min-w-0 max-w-[74ch]">
+        <article className="min-w-0 max-w-[74ch] [overflow-wrap:anywhere]">
           <h1 className="text-[clamp(2rem,3.4vw,2.75rem)] font-bold tracking-[-0.03em] leading-[1.1] text-[var(--ink)]">
             {title}
           </h1>

@@ -2,6 +2,8 @@
 
 FinSim implements an append-only, immutable double-entry ledger (`io.github.mhnuk2007.finsim.core` in `finsim-core`, persisted by `io.github.mhnuk2007.finsim.ledger` in `finsim-api`) satisfying **Roadmap Locked Rules 5, 6, 7, and 9** ([roadmap.md](../roadmap.md#7-locked-rules)) and coordinated with **ADR 0005** run-scoped lineage (`simulation_run_id`).
 
+The ledger records platform effects by simulation run. Participant account balances live in independent services. The [read API design](../adr/0006-ledger-read-api.md) is accepted, with implementation tracked in [#172](https://github.com/mhnuk2007/finsim/issues/172) and Cockpit inspection in [#211](https://github.com/mhnuk2007/finsim/issues/211). The Java bank helper `/sample/accounts` only exposes that bank’s balances.
+
 ## 1. Core Accounting Model
 
 1. **Journal postings are the sole source of financial truth.** Direct mutation of balances without a balanced journal entry is prohibited.

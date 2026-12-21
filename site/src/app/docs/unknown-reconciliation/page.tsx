@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { REPO_ISSUES } from "@/lib/site-config";
 import { DocsShell } from "@/components/DocsShell";
 import { createPageMetadata } from "@/lib/metadata";
 
@@ -26,10 +27,17 @@ export default function UnknownReconciliationPage() {
           definitively refuses a leg (or a leg never left the network). When a leg times out after
           submission, the participant may have already committed the balance change. FinSim
           therefore transitions the transfer to{" "}
-          <code className="font-mono text-[var(--ink)]">UNKNOWN</code> and blocks naive caller
+          <code className="font-mono text-[var(--ink)]">UNKNOWN</code> and blocks identical same-key
           retries with{" "}
           <code className="font-mono text-[var(--ink)]">409 RECONCILIATION_REQUIRED</code>.
         </p>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="type-heading">Read the trace before acting</h2>
+        <p>Save the transaction ID. For an uncertain debit, check the sender first. For a confirmed debit with a missing credit reply, check the recipient. Resolve uses the existing transfer. A new key can start a separate payment.</p>
+        <p>Try the <a className="underline" href="/quickstart#demo">lost credit exercise</a>. Expect UNKNOWN, then a successful status lookup and COMPLETED. The recipient balance stays at $550 after resolution in a fresh Demo tab.</p>
+        <p>For a lost <strong>debit</strong> reply, the Java resolver can continue to the credit. Demo currently reverses that debit instead (<a className="underline" href={`${REPO_ISSUES}/301`}>#301</a>). Use a compliant participant for these cases. Empty status responses can be misread as absence (<a className="underline" href={`${REPO_ISSUES}/305`}>#305</a>).</p>
       </section>
 
       <section>
@@ -37,13 +45,13 @@ export default function UnknownReconciliationPage() {
         <p className="mt-2 text-[var(--muted)]">
           Calling{" "}
           <code className="font-mono text-[var(--ink)]">
-            POST /api/v1/transfers/&#123;id&#125;/resolve
+            POST /api/v1/transfers/&#123;transactionId&#125;/resolve
           </code>{" "}
           queries each leg via{" "}
           <code className="font-mono text-[var(--ink)]">
             GET /finsim/v1/payments/&#123;transactionId&#125;?leg=...
           </code>{" "}
-          and applies forward recovery first, backward recovery only on a definitive rejection:
+          and checks the evidence before retrying or compensating. If a reversal is already pending, continue that reversal and never dispatch a fresh destination credit.
         </p>
 
         <div className="mt-4 overflow-x-auto">
@@ -57,25 +65,25 @@ export default function UnknownReconciliationPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              <tr>
+              <tr id="missing-debit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">404 not found</td>
                 <td className="py-3 pr-3">Not sent</td>
                 <td className="py-3 pr-3">Nothing was applied.</td>
                 <td className="py-3 font-mono">REJECTED (FINSIM_TIMEOUT)</td>
               </tr>
-              <tr>
+              <tr id="rejected-debit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">REJECTED</td>
                 <td className="py-3 pr-3">Not sent</td>
                 <td className="py-3 pr-3">Nothing was applied.</td>
                 <td className="py-3 font-mono">REJECTED (source reason)</td>
               </tr>
-              <tr>
+              <tr id="confirmed-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3">Original response was lost after commit.</td>
                 <td className="py-3 font-mono text-[var(--emerald)]">COMPLETED</td>
               </tr>
-              <tr>
+              <tr id="missing-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3 font-mono">404 not found</td>
                 <td className="py-3 pr-3">
@@ -83,7 +91,7 @@ export default function UnknownReconciliationPage() {
                 </td>
                 <td className="py-3 font-mono">Re-evaluate</td>
               </tr>
-              <tr>
+              <tr id="rejected-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3 font-mono">REJECTED</td>
                 <td className="py-3 pr-3">
@@ -91,13 +99,13 @@ export default function UnknownReconciliationPage() {
                 </td>
                 <td className="py-3 font-mono">REJECTED (after reversal)</td>
               </tr>
-              <tr>
+              <tr id="pending-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3 font-mono">ACCEPTED</td>
                 <td className="py-3 pr-3">Destination is still processing.</td>
                 <td className="py-3 font-mono text-[var(--amber)]">Stays UNKNOWN</td>
               </tr>
-              <tr>
+              <tr id="timeout" className="scroll-mt-24">
                 <td className="py-3 pr-3">Query times out</td>
                 <td className="py-3 pr-3">Any</td>
                 <td className="py-3 pr-3">Cannot decide without evidence.</td>

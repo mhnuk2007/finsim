@@ -2,6 +2,8 @@
 
 **Goal:** a stranger clones the repo and sees a traced payment between two independent services in under five minutes.
 
+Milestone 1 is complete. For current priorities see the [Milestone 2 tracker](https://github.com/mhnuk2007/finsim/issues/300).
+
 Each item below corresponds to an issue in the Milestone 1 roadmap. Status tags: `[done]`, `[in-progress]`, `[partially-done]`, or `[milestone-1]` (backlog). `gfi` = good first issue.
 
 ---
@@ -66,7 +68,7 @@ A timed-out outbound call moves the transfer to `UNKNOWN` (never `REJECTED`). Re
 *Status:* Completed. Verified state transition to `UNKNOWN`, pendingAction population (aligned with ADR 0001 in [#91](https://github.com/mhnuk2007/finsim/pull/91) to set `NONE` on initial debit timeout, closing [#82](https://github.com/mhnuk2007/finsim/issues/82)), participant 400/409 classification (closed [#83](https://github.com/mhnuk2007/finsim/issues/83)), and retry blocking with HTTP 409.
 
 **13. Resolve endpoint** `[milestone-1]` `[done]`
-`POST /api/v1/transfers/{id}/resolve` queries each leg via `GET /finsim/v1/payments/{id}` and applies the decision table in [ADR 0001](adr/0001-resolving-unknown-transfers.md): re-send a lost credit with the same idempotency key, reverse the debit only after a definitive rejection, never guess.
+`POST /api/v1/transfers/{transactionId}/resolve` queries each leg via `GET /finsim/v1/payments/{id}` and applies the decision table in [ADR 0001](adr/0001-resolving-unknown-transfers.md): re-send a lost credit with the same idempotency key, reverse the debit only after a definitive rejection, never guess.
 *Status:* Completed. Implemented in `TransferOrchestrator.resolve` and `TransferController`, covering all decision table rows with dedicated scenario tests. Hardened against concurrent resolve race conditions and optimistic lock failure in [#91](https://github.com/mhnuk2007/finsim/pull/91) (closing [#84](https://github.com/mhnuk2007/finsim/issues/84)).
 
 **14. Reason codes** `[milestone-1]` `[done]` `[gfi]`
@@ -86,7 +88,7 @@ Implement `/api/v1/faults` and apply rules on outbound calls, with optional prob
 *Status:* Completed in [#89](https://github.com/mhnuk2007/finsim/pull/89) (closed [#22](https://github.com/mhnuk2007/finsim/issues/22)). Deterministic rule engine in `finsim-sim`, REST endpoints in `finsim-api`, Flyway migration `V4__add_fault_rule_seed.sql`, and participant outbound HTTP interception in `TransferOrchestrator`. Extended in [#167](https://github.com/mhnuk2007/finsim/pull/167) with stage-targeted rule matching (`stage`) and `RESPONSE_LOST_AFTER_PROCESSING`, hardened in [#166](https://github.com/mhnuk2007/finsim/pull/166) (closing [#149](https://github.com/mhnuk2007/finsim/issues/149)) with `target` length (`<= 64`) validation, server-generated `faultId` UUIDs matching OpenAPI `readOnly: true`, and PRNG reset on registration, and persisted/exposed across `/api/v1/faults`, Flyway `V6__add_fault_rule_stage_and_behavior.sql`, `FaultService` validation (all 7 `FaultEvaluator` stage aliases and `TIMEOUT`-only `RESPONSE_LOST_AFTER_PROCESSING`), `TransferOrchestrator.sendLeg()` delivery diagnostics, `contract/finsim-v1.openapi.yaml`, `finsim fault add --stage`/`--behavior`, and `ScenarioCommand --live` by @innocentjasmine in [#239](https://github.com/mhnuk2007/finsim/pull/239) (closing [#189](https://github.com/mhnuk2007/finsim/issues/189)).
 
 **17. Trace recording and endpoint** `[milestone-1]` `[done]`
-Record stages, outbound calls (request, response, duration), injected faults, and state changes; expose `GET /api/v1/transfers/{id}/trace`.
+Record stages, outbound calls (request, response, duration), injected faults, and state changes; expose `GET /api/v1/transfers/{transactionId}/trace`.
 *Status:* Completed in [#23](https://github.com/mhnuk2007/finsim/issues/23). Transfer trace recording across stages, state changes, outbound participant calls, and injected faults via `TransferTraceRecorder`, PostgreSQL Flyway migration `V5__add_transfer_trace_events.sql`, `GET /api/v1/transfers/{transactionId}/trace` endpoint, and CLI `finsim trace --id <id>`.
 *Done when:* a faulted transfer's trace shows the fault and the resulting `UNKNOWN`.
 *Issue:* [#23](https://github.com/mhnuk2007/finsim/issues/23)

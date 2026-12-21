@@ -2,148 +2,100 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCode } from "@/components/CopyCode";
 import { createPageMetadata } from "@/lib/metadata";
-import { COCKPIT_HREF, IS_EXTERNAL_COCKPIT, REPO_BLOB } from "@/lib/site-config";
+import { DEMO_HREF, IS_EXTERNAL_COCKPIT, REPO_BLOB } from "@/lib/site-config";
+import { faultCommand, resolveCommands, scenarioCommand, transferCommand } from "@/lib/tutorial";
 
 export const metadata: Metadata = createPageMetadata({
   title: "Quickstart Guide",
-  description:
-    "Launch the FinSim Simulation Cockpit in zero-backend Demo Mode or boot PostgreSQL 17, FinSim API, and sample banks with Docker Compose in five minutes.",
+  description: "Resolve a lost credit reply in Demo Mode, replay a local scenario or trace a transfer between two Java banks.",
   path: "/quickstart",
 });
+
+const link = "text-[var(--accent)] underline underline-offset-4";
+const paths = [
+  ["demo", "Browser demo", "No install"],
+  ["scenario", "Offline replay", "Git and JDK 21"],
+  ["local", "Local banks", "Git, JDK 21 and Docker Compose"],
+] as const;
 
 export default function QuickstartPage() {
   return (
     <main className="pt-[68px]">
-      <section className="py-16 border-b border-[var(--border)]">
-        <div className="w-full max-w-[1200px] mx-auto px-6">
-          <h1 className="text-[clamp(2.25rem,4vw,3.5rem)] font-bold tracking-[-0.035em] leading-[1.06] max-w-[20ch]">
-            Run a fault-injected interbank transfer in under five minutes.
+      <div className="max-w-[960px] mx-auto px-6 py-14 space-y-12 leading-relaxed [overflow-wrap:anywhere]">
+        <header>
+          <h1 className="text-[clamp(2rem,4vw,3.5rem)] font-bold tracking-tight leading-tight">
+            Trace a $50 payment when the bank’s reply is lost
           </h1>
-          <p className="mt-5 text-base text-[var(--muted)] max-w-[62ch]">
-            Start directly in the browser with the Simulation Cockpit&apos;s zero-backend Demo
-            Mode, or boot the full PostgreSQL 17 + FinSim API + Java sample bank stack with Docker
-            Compose. For full prerequisites, see{" "}
-            <a
-              href={`${REPO_BLOB}/docs/quickstart.md`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[var(--accent)] hover:underline"
-            >
-              docs/quickstart.md
-            </a>
-            .
+          <p className="mt-5 max-w-[70ch]">
+            The recipient has the money. The switch has no confirmation. Choose one way to
+            check the outcome without sending a second payment. All balances are synthetic.
           </p>
-        </div>
-      </section>
+          <nav aria-label="Choose an environment" className="mt-7 grid gap-3 sm:grid-cols-3">
+            {paths.map(([id, name, tools]) => (
+              <a key={id} href={`#${id}`} className="border border-[var(--border-strong)] rounded-md p-4 hover:border-[var(--accent)]">
+                <strong className="block text-[var(--accent)]">{name} ↓</strong>
+                <span className="text-sm text-[var(--muted)]">{tools}</span>
+              </a>
+            ))}
+          </nav>
+        </header>
 
-      <section className="py-16">
-        <div className="w-full max-w-[1200px] mx-auto px-6">
-          <div className="max-w-[72ch] space-y-12">
-          <div>
-            <h2 className="type-heading">
-              1. Explore Cockpit Demo Mode (zero backend required)
-            </h2>
-            <p className="mt-2 text-base text-[var(--muted)]">
-              {IS_EXTERNAL_COCKPIT ? (
-                <>
-                  Launch the hosted Cockpit at{" "}
-                  <a
-                    href={COCKPIT_HREF}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[var(--accent)] hover:underline"
-                  >
-                    {COCKPIT_HREF}
-                  </a>{" "}
-                  or run <code className="font-mono text-[var(--ink)]">web/</code> locally:
-                </>
-              ) : (
-                <>
-                  Run the <code className="font-mono text-[var(--ink)]">web/</code> Simulation
-                  Cockpit locally in zero-backend Demo Mode:
-                </>
-              )}
-            </p>
-            <div className="mt-4">
-              <CopyCode
-                code={`git clone https://github.com/mhnuk2007/finsim.git
-cd finsim/web
-npm install
-npm run dev`}
-              />
-            </div>
-          </div>
+        <section id="demo" className="scroll-mt-24 space-y-4">
+          <h2 className="type-heading">Browser demo</h2>
+          {!IS_EXTERNAL_COCKPIT && (
+            <p>For this local site, start the Cockpit in a separate terminal from the repository root.</p>
+          )}
+          {!IS_EXTERNAL_COCKPIT && <CopyCode code={"cd web\nnpm ci\nnpm run dev"} />}
+          <a className="inline-block rounded-md px-5 py-3 bg-[var(--accent)] text-[var(--accent-ink)] font-semibold" href={DEMO_HREF}>
+            Open Demo Mode →
+          </a>
+          <ol className="list-decimal pl-6 space-y-2">
+            <li>Check that the header says Demo Mode. Start in a fresh tab with no custom rules. Presets can clear existing rules.</li>
+            <li>Choose <strong>Lost Ack After Processing ($50)</strong> once. It sends immediately. Look for UNKNOWN in the transfer details.</li>
+            <li>Check the balances. ACC-1 at bank-a moves from $1,000 to $950. ACC-2 at bank-b moves from $500 to $550.</li>
+            <li>Choose <strong>Resolve Transfer</strong>. The trace confirms the existing credit. The state becomes COMPLETED and the recipient still has $550.</li>
+          </ol>
+          <p>Use Reset to start another demo. Transaction links depend on this tab’s session. For a repeatable result, use the fixture below.</p>
+        </section>
 
-          <div>
-            <h2 className="type-heading">
-              2. Boot the local Docker Compose environment
-            </h2>
-            <p className="mt-2 text-base text-[var(--muted)]">
-              Starts PostgreSQL 17 (<code className="font-mono">5433</code>), FinSim Platform API (
-              <code className="font-mono">8080</code>), Java sample banks{" "}
-              <code className="font-mono">bank-a</code> (<code className="font-mono">9001</code>)
-              and <code className="font-mono">bank-b</code> (<code className="font-mono">9002</code>
-              ), and Java sample ATM <code className="font-mono">atm-01</code> (
-              <code className="font-mono">9005</code>):
-            </p>
-            <div className="mt-4">
-              <CopyCode code={`docker compose up -d`} />
-            </div>
-          </div>
+        <section id="setup" className="scroll-mt-24 space-y-4 border-t border-[var(--border)] pt-8">
+          <h2 className="type-heading">Prepare the CLI for either local path</h2>
+          <p>Clone once, or start in your existing checkout. Run all remaining commands in the repository root in the same terminal. The first build downloads dependencies.</p>
+          <CopyCode code={"git clone https://github.com/mhnuk2007/finsim.git\ncd finsim"} />
+          <h3 className="font-semibold">Bash</h3>
+          <CopyCode code={'./gradlew :finsim-cli:installDist\nexport PATH="$PWD/finsim-cli/build/install/finsim/bin:$PATH"\nfinsim --version'} />
+          <h3 className="font-semibold">PowerShell</h3>
+          <CopyCode code={'.\\gradlew.bat :finsim-cli:installDist\nSet-Alias finsim "$PWD\\finsim-cli\\build\\install\\finsim\\bin\\finsim.bat"\nfinsim --version'} />
+        </section>
 
-          <div>
-            <h2 className="type-heading">
-              3. Verify service health
-            </h2>
-            <div className="mt-4">
-              <CopyCode
-                code={`curl http://localhost:8080/actuator/health
-curl http://localhost:9001/finsim/v1/institution/health
-curl http://localhost:9002/finsim/v1/institution/health
-curl http://localhost:9005/finsim/v1/institution/health`}
-              />
-            </div>
-          </div>
+        <section id="scenario" className="scroll-mt-24 space-y-4">
+          <h2 className="type-heading">Offline replay</h2>
+          <p>After <a href="#setup" className={link}>CLI setup</a>, run the Java scenario in memory. No running server is needed.</p>
+          <CopyCode code={scenarioCommand} />
+          <p>The <a href={`${REPO_BLOB}/docs/scenarios/lost-credit-timeout-and-recovery.yaml`} className={link}>fixture</a> starts with $500 and $100. Expect UNKNOWN, then COMPLETED, final balances of $450 and $150, and a passing replay comparison.</p>
+        </section>
 
-          <div>
-            <h2 className="type-heading">
-              4. Execute a transfer, inject a fault, and reconcile
-            </h2>
-            <p className="mt-2 text-base text-[var(--muted)]">
-              Use the FinSim CLI to run a transfer, add a fault rule, inspect the execution trace,
-              and resolve an <code className="font-mono text-[var(--ink)]">UNKNOWN</code> outcome:
-            </p>
-            <div className="mt-4">
-              <CopyCode
-                code={`finsim transfer --help
-finsim fault add --help
-finsim trace --help
-finsim resolve --help`}
-              />
-            </div>
-          </div>
-
-          <div>
-            <h2 className="type-heading">
-              5. Replay a declarative scenario and verify participant conformance
-            </h2>
-            <div className="mt-4">
-              <CopyCode
-                code={`finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay
-finsim verify --url http://localhost:9001`}
-              />
-            </div>
-            <p className="mt-4 text-sm text-[var(--muted)]">
-              Ready to build your own participant bank in Java, Python, Node.js, or Go? Continue to{" "}
-              <Link href="/docs/contract" className="text-[var(--accent)] hover:underline">
-                finsim/v1 Contract
-              </Link>
-              .
-            </p>
-          </div>
-          </div>
-        </div>
-      </section>
+        <section id="local" className="scroll-mt-24 space-y-4 border-t border-[var(--border)] pt-8">
+          <h2 className="type-heading">Local banks with Docker Compose</h2>
+          <p>After <a href="#setup" className={link}>CLI setup</a>, use a clean, private sandbox. Leave FINSIM_URL unset so the CLI uses localhost:8080. Wait for the API and both banks to report UP.</p>
+          <CopyCode code={"docker compose up -d --wait\ndocker compose ps\ncurl http://localhost:8080/actuator/health\ncurl http://localhost:9001/finsim/v1/institution/health\ncurl http://localhost:9002/finsim/v1/institution/health"} />
+          <p>Check that no competing faults are active.</p>
+          <CopyCode code="finsim fault list" />
+          <p>Register a single lost credit reply and send once. Save the transactionId from the UNKNOWN result.</p>
+          <CopyCode code={`${faultCommand}\n${transferCommand}`} />
+          <p>Set the ID in your shell, then run the three commands below. The first trace should contain the timeout.</p>
+          <h3 className="font-semibold">Bash</h3>
+          <CopyCode code={'read -r -p "Transaction ID? " tx'} />
+          <h3 className="font-semibold">PowerShell</h3>
+          <CopyCode code={'$tx = Read-Host "Transaction ID"'} />
+          <h3 className="font-semibold">Both shells</h3>
+          <CopyCode code={resolveCommands} />
+          <p>Look for the status lookup and COMPLETED. On freshly started Java banks, the sender moves from $1,000 to $950 and the recipient from $100 to $150. Check both directly.</p>
+          <CopyCode code={"curl http://localhost:9001/sample/accounts\ncurl http://localhost:9002/sample/accounts"} />
+          <p>The rule expires after one match. If the result stays UNKNOWN, inspect the <Link href="/docs/unknown-reconciliation" className={link}>decision table</Link> before retrying. Stop the local stack with <code>docker compose down</code>. This keeps the database volume. The sample banks hold balances in memory.</p>
+          <p>Continue with the <Link className={link} href="/docs/fault-injection">fault guide</Link>, <Link className={link} href="/docs/contract">participant contract</Link> or <a className={link} href={`${REPO_BLOB}/docs/quickstart.md`}>full setup and troubleshooting guide</a>.</p>
+        </section>
+      </div>
     </main>
   );
 }

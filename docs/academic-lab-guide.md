@@ -2,11 +2,15 @@
 
 Welcome, educators, researchers, and lab instructors! 
 
-FinSim is designed as a **zero-liability, reproducible experimental laboratory** for teaching and researching distributed systems, interbank financial infrastructure, and resilience engineering.
+FinSim is designed as a **synthetic experimental laboratory** for teaching and researching distributed systems, interbank financial infrastructure, and resilience engineering.
 
 Teaching financial systems is notoriously difficult because real banking rails are inaccessible, proprietary, and heavily regulated. FinSim provides universities with an open-source, reproducible testbed where students build real banking microservices, connect them across networks, deliberately break them, and verify that no money is created or lost.
 
 ---
+
+## Reproduce the baseline
+
+Use one isolated checkout per experiment. Follow the [offline exercise](quickstart.md#offline-replay) and record the commit, scenario, seed, expected leg outcomes and exact balance changes. Compare with [the three environments](known-limitations.md#choose-the-right-environment) before grading. Use disposable local participants for conformance and chaos tests. The hosted sandbox is shared.
 
 ## Ready-Made Course Modules & Lab Assignments
 
@@ -19,7 +23,7 @@ FinSim can be integrated as a multi-week project or a capstone assignment across
   - **Objective:** Students observe why distributed transactions cannot simply be classified as `SUCCESS` or `FAILED`.
   - **Task:** Inject random HTTP timeouts during outbound credit calls using FinSim's fault engine. Students implement [ADR 0001 (Resolving UNKNOWN Transfers)](adr/0001-resolving-unknown-transfers.md) to query transaction status, distinguish between lost requests vs. lost responses, and prevent duplicate debit reversals.
 - **Lab 2: Property-Based Verification of Zero Duplicate Financial Effects**
-  - **Objective:** Mathematically verify that random chaos sequences never produce duplicate side effects.
+  - **Objective:** Test generated failure sequences for duplicate effects and record any counterexample with its seed.
   - **Task:** Write property-based tests using `jqwik` (Java), `Hypothesis` (Python), or `rapid` (Go) that bombard the payment network with duplicate deliveries, concurrent retries, and network delays to formally verify the conservation-of-value invariant.
 
 ---
@@ -53,7 +57,7 @@ FinSim can be integrated as a multi-week project or a capstone assignment across
 
 | Criteria | Weight | Description |
 |---|:---:|---|
-| **Contract Compliance** | 30% | Participant microservice passes all 7 phases of `finsim verify`. |
+| **Contract Compliance** | 30% | Participant microservice passes all eight phases of `finsim verify`. |
 | **Idempotency & Resilience** | 25% | System handles duplicate requests, retries, and timeouts without balance drift. |
 | **Financial Integrity** | 20% | Strict adherence to decimal precision (no floating-point) and balanced double-entry journals. |
 | **Test Quality & Coverage** | 15% | Unit tests, contract tests, and property-based chaos tests with Testcontainers. |

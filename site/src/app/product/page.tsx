@@ -104,7 +104,8 @@ export default function ProductPage() {
 
       <section className="py-16">
         <div className="w-full max-w-[1200px] mx-auto px-6">
-          <h2 className="type-heading">Shipped today vs. planned milestones</h2>
+          <h2 className="type-heading">Available features and planned work</h2>
+          <p className="mt-3">Some features currently require the API. Check <Link href="/roadmap#availability" className="text-[var(--accent)] underline">availability by interface</Link> before starting.</p>
           <div className="mt-6 overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead>
@@ -229,7 +230,7 @@ export default function ProductPage() {
                   <td className="py-3.5 pr-4 font-medium">
                     Ledger HTTP read APIs (/api/v1/ledger/*) and paginated transfer history (ADRs 0006 &amp; 0008 accepted)
                   </td>
-                  <td className="py-3.5 pr-4 font-mono text-[var(--amber)]">In Review / Planned (M2)</td>
+                  <td className="py-3.5 pr-4 font-mono text-[var(--amber)]">Planned (M2)</td>
                   <td className="py-3.5">
                     <Link href="/roadmap" className="text-[var(--accent)] hover:underline">
                       View Roadmap

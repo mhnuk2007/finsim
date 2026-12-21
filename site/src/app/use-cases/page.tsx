@@ -12,7 +12,7 @@ export const metadata: Metadata = createPageMetadata({
 const USE_CASES = [
   {
     title: "Verify participant idempotency before production",
-    body: "Connect your bank or ledger service to FinSim over finsim/v1, enable DUPLICATE_DELIVERY and RESPONSE_LOST_AFTER_PROCESSING, and confirm your account balances never suffer double debits or double credits.",
+    body: "Connect your bank or ledger service to FinSim over finsim/v1, test DUPLICATE_DELIVERY and a TIMEOUT with RESPONSE_LOST_AFTER_PROCESSING in separate runs, and confirm your account balances never suffer double debits or double credits.",
     link: { label: "Read the finsim/v1 Contract", href: "/docs/contract" },
   },
   {
@@ -22,12 +22,12 @@ const USE_CASES = [
   },
   {
     title: "Run deterministic chaos suites in CI",
-    body: "Package multi-step failure scenarios as finsim/scenario/v1 YAML fixtures and execute finsim scenario run --verify-replay in continuous integration to catch regression in trace determinism.",
+    body: "Package multi-step failure scenarios as finsim/scenario/v1 YAML fixtures and execute finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay in continuous integration to catch regression in trace determinism.",
     link: { label: "See Fault Injection & Replay", href: "/docs/fault-injection" },
   },
   {
     title: "Onboard engineers to interbank payment mechanics",
-    body: "Give new backend engineers a safe, local Sandbox Cockpit where they can trigger faults, watch live balance updates across bank-a and bank-b, and inspect raw HTTP traces without touching real rails.",
+    body: "Give new backend engineers a safe, local Sandbox Cockpit where they can trigger faults, watch Demo balances change for bank-a and bank-b, and inspect raw HTTP traces without touching real rails.",
     link: { label: "Open Quickstart", href: "/quickstart" },
   },
 ];
@@ -52,7 +52,7 @@ export default function UseCasesPage() {
           {USE_CASES.map((item) => (
             <article
               key={item.title}
-              className="p-8 border-r border-b border-[var(--border)] flex flex-col justify-between gap-6"
+              className="p-8 [overflow-wrap:anywhere] border-r border-b border-[var(--border)] flex flex-col justify-between gap-6"
             >
               <div>
                 <h2 className="text-base font-bold text-[var(--ink)]">{item.title}</h2>

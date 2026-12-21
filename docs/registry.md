@@ -46,6 +46,8 @@ Errors always look like `{"code": "...", "message": "..."}`:
 | `INSTITUTION_ALREADY_EXISTS`, `NETWORK_ALREADY_EXISTS` | 409 | Same id, different definition |
 | `INSTITUTION_SUSPENDED`, `NOT_A_MEMBER`, `CAPABILITY_NOT_SUPPORTED` | 422 | Raised by routing checks inside FinSim |
 
+These are registry errors. During ordinary transfer creation, an unknown network returns 404. A missing capability or a failed routing check can produce a created transfer with `state: REJECTED`. Inspect its `reasonCode` even after HTTP 201.
+
 ## Creating a custom network
 
 ```bash
@@ -71,12 +73,15 @@ The shared production administration guard uses `finsim.platform.admin-enabled`
 
 ## CLI
 
+These examples assume administration is enabled and both the API and your bank run on the host. For Compose, use the [service address](#seed-data) visible to the API. The operator token setting above belongs to the server. The CLI does not send it yet ([#280](https://github.com/mhnuk2007/finsim/issues/280)).
+
 ```bash
 finsim register --id my-bank --name "My Bank" --base-url http://localhost:9100 \
   --capabilities ACCOUNT_DEBIT,ACCOUNT_CREDIT,STATUS_QUERY
 finsim institutions                  # list
 finsim institutions --id my-bank     # show one
 finsim institutions status --id my-bank --status SUSPENDED
+finsim institutions status --id my-bank --status ACTIVE
 finsim join --network sandbox --institution my-bank
 finsim networks --id sandbox
 finsim networks create --id custom-net --name "Custom Network" --currencies USD,EUR
@@ -89,9 +94,17 @@ The CLI talks to `http://localhost:8080` by default. Use `--finsim <url>` or the
 
 ## Seed data
 
-On startup FinSim creates the `sandbox` network and registers `bank-a` (`http://localhost:9001`) and `bank-b` (`http://localhost:9002`) as members, matching the Java sample bank's two profiles (and also seeds `atm-01` (`http://atm-01:9005`, capabilities `[CASH_DISPENSE, STATUS_QUERY]`) under the `docker` profile). The seed is idempotent and never overwrites an institution you changed.
+At startup, Spring Boot runs `RegistrySeeder` to create the `sandbox` network and add its configured participants. The API calls each participant at its registered address. In Compose, `localhost` inside the API container points back to the API container itself.
 
-Configure it under `finsim.registry.seed` in `application.yml`, for example to point at container hostnames in Docker Compose:
+| Participant | API running on the host (default profile) | API running in Compose (`docker` profile) |
+| --- | --- | --- |
+| `bank-a` | `http://localhost:9001` | `http://bank-a:9001` |
+| `bank-b` | `http://localhost:9002` | `http://bank-b:9002` |
+| `atm-01` | Not seeded | `http://atm-01:9005` |
+
+The CLI can still reach the API at `http://localhost:8080` through the published port. Seeding preserves existing institution definitions. If you switch profiles while reusing a database, check `finsim institutions` for stale addresses before running a payment.
+
+Configure participants under `finsim.registry.seed`. The following excerpt shows one bank. See the full [default](../finsim-api/src/main/resources/application.yml) and [Docker](../finsim-api/src/main/resources/application-docker.yml) settings.
 
 ```yaml
 finsim:
@@ -106,7 +119,7 @@ finsim:
           capabilities: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY]
 ```
 
-Set `finsim.registry.seed.enabled: false` to start empty.
+Set `finsim.registry.seed.enabled: false` to skip startup seeding. Existing records remain in the database.
 
 ## Base URL safety (SSRF)
 

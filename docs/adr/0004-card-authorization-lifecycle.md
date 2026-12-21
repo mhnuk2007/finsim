@@ -7,7 +7,7 @@
 
 ## Context
 
-[Section 6 of `docs/roadmap.md`](../roadmap.md#6-card-authorization-model-planned-for-m2) commits FinSim Milestone 2 to a two-phase **Card Authorization** lifecycle separating initial funds reservation (**authorize**) from financial movement (**capture**), cancellation (**void**), and virtual-time expiration (**expiry**). Issue [#204](https://github.com/mhnuk2007/finsim/issues/204) tracks this capability alongside Web Cockpit visualization ([#213](https://github.com/mhnuk2007/finsim/issues/213)).
+[Section 6 of `docs/roadmap.md`](../roadmap.md#6-card-authorization-model-m2) commits FinSim Milestone 2 to a two-phase **Card Authorization** lifecycle separating initial funds reservation (**authorize**) from financial movement (**capture**), cancellation (**void**), and virtual-time expiration (**expiry**). Issue [#204](https://github.com/mhnuk2007/finsim/issues/204) tracks this capability alongside Web Cockpit visualization ([#213](https://github.com/mhnuk2007/finsim/issues/213)).
 
 The prerequisites from Milestone 1 and early Milestone 2 are now in place or specified:
 

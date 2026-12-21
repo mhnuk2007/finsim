@@ -71,8 +71,10 @@ export default function DocsHubPage() {
             >
               docs/roadmap.md
             </a>{" "}
-            for shipped Milestone 1 vs. planned Milestone 2/3 status.
+            for completed Milestone 1, active Milestone 2 and planned Milestone 3 work.
           </li>
+          <li><a className="text-[var(--accent)] underline" href={`${REPO_BLOB}/docs/api-catalogue.md`}>API catalogue</a> with implemented and proposed endpoints.</li>
+          <li><a className="text-[var(--accent)] underline" href={`${REPO_BLOB}/docs/known-limitations.md`}>Known limitations</a> and safe ways to reproduce results.</li>
         </ul>
       </section>
     </DocsShell>

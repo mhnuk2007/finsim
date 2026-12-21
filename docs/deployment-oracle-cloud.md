@@ -1,6 +1,6 @@
 # Deploying FinSim to Oracle Cloud Infrastructure (Always Free Tier)
 
-This guide walks you through deploying a production-ready FinSim instance onto an **Oracle Cloud Infrastructure (OCI) Always Free** virtual machine using Docker Compose and the Caddy automated TLS reverse proxy.
+This guide walks you through deploying a hosted pre-alpha FinSim sandbox onto an **Oracle Cloud Infrastructure (OCI) Always Free** virtual machine using Docker Compose and the Caddy automated TLS reverse proxy.
 
 ---
 
@@ -283,6 +283,12 @@ Verify the deployment from your local machine:
   docker compose -f docker-compose.prod.yml logs -f finsim-api
   docker compose -f docker-compose.prod.yml logs -f caddy
   ```
+- **Publishing site-only documentation changes** after the reviewed revision reaches your deployment checkout. Confirm `NEXT_PUBLIC_SITE_URL` matches your public HTTPS origin and `NEXT_PUBLIC_COCKPIT_URL` points to `/cockpit/` before rebuilding. The static export embeds both values. A GitHub PR alone does not update Caddy.
+  ```bash
+  docker compose -f docker-compose.prod.yml up -d --no-deps --build finsim-site
+  docker compose -f docker-compose.prod.yml ps finsim-site
+  ```
+  Check `/quickstart/` and `/docs/fault-injection/`. Follow the Demo link and check the selected mode without submitting a transfer.
 - **Updating to latest version:**
   ```bash
   git pull origin main

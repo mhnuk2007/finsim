@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import example from "@/lib/payment-example.json";
 import { CopyCode } from "@/components/CopyCode";
 import {
   COCKPIT_HREF,
+  DEMO_HREF,
   IS_EXTERNAL_COCKPIT,
   REPO_BLOB,
   SITE_TAGLINE,
@@ -29,33 +31,33 @@ const HERO_MODES: Record<
   }
 > = {
   happy: {
-    balA: "$1,000 -> $900.00",
-    balB: "$500 -> $600.00",
-    legA: "DEBIT $100 OK",
-    legB: "CREDIT $100 OK",
+    balA: "$1,000 -> $950.00",
+    balB: "$500 -> $550.00",
+    legA: "DEBIT $50 OK",
+    legB: "CREDIT $50 OK",
     state: "COMPLETED",
     stateVar: "var(--emerald)",
     legBColor: "var(--emerald)",
     legBDashed: false,
     verdict:
-      "Standard $100.00 transfer: both bank-a and bank-b confirm cleanly with zero injected faults.",
+      "Standard $50.00 transfer: both bank-a and bank-b confirm cleanly with zero injected faults.",
   },
   unknown: {
-    balA: "$1,000 -> $900.00",
-    balB: "$600.00 (unacked)",
-    legA: "DEBIT $100 OK",
+    balA: "$1,000 -> $950.00",
+    balB: "$550.00 (unacked)",
+    legA: "DEBIT $50 OK",
     legB: "ACK LOST",
     state: "UNKNOWN",
     stateVar: "var(--amber)",
     legBColor: "var(--amber)",
     legBDashed: true,
     verdict:
-      "bank-b credited $100.00, then its response dropped. FinSim isolates the transfer in UNKNOWN and blocks naive retries with 409 RECONCILIATION_REQUIRED.",
+      "bank-b credited $50.00, then its response dropped. FinSim isolates the transfer in UNKNOWN and blocks naive retries with 409 RECONCILIATION_REQUIRED.",
   },
   resolved: {
-    balA: "$900.00 (settled)",
-    balB: "$600.00 (verified)",
-    legA: "DEBIT $100 OK",
+    balA: "$950.00 (settled)",
+    balB: "$550.00 (verified)",
+    legA: "DEBIT $50 OK",
     legB: "QUERY VERIFIED",
     state: "COMPLETED",
     stateVar: "var(--emerald)",
@@ -70,32 +72,27 @@ const RECORDER_STEPS = [
   {
     label: "1. bank-a confirms DEBIT",
     tag: "201 Created",
-    desc: "FinSim submits the DEBIT leg to bank-a via POST /finsim/v1/payments with an Idempotency-Key. bank-a deducts $100.00 and returns 201 Created (200 OK on replay).",
-    code: `POST /finsim/v1/payments
-Idempotency-Key: idem-9f2a-debit
-{ "direction": "DEBIT", "accountReference": "acct-a-001", "money": { "amount": "100.00", "currency": "USD" }, "reference": "tx_9f2a", "provenance": "SYNTHETIC" }
--> 201 Created { "transactionId": "tx_9f2a", "direction": "DEBIT", "status": "COMPLETED", "provenance": "SYNTHETIC" }`,
+    desc: "POST /finsim/v1/payments to bank-a. Use Idempotency-Key: tx_9f2a-debit. Bank A applies the debit and returns 201 with status COMPLETED.",
+    code: JSON.stringify(example.debit, null, 2),
   },
   {
     label: "2. FinSim dispatches CREDIT",
     tag: "IN_PROGRESS",
-    desc: "With the debit confirmed, FinSim dispatches the $100.00 CREDIT leg to bank-b over POST /finsim/v1/payments.",
-    code: `POST /finsim/v1/payments
-Idempotency-Key: idem-9f2a-credit
-{ "direction": "CREDIT", "accountReference": "acct-b-001", "money": { "amount": "100.00", "currency": "USD" }, "reference": "tx_9f2a", "provenance": "SYNTHETIC" }`,
+    desc: "POST /finsim/v1/payments to bank-b. Use Idempotency-Key: tx_9f2a-credit. Both legs share a transaction ID. Each has its own stable key.",
+    code: JSON.stringify(example.credit, null, 2),
   },
   {
     label: "3. bank-b credits, response lost",
     tag: "TIMEOUT",
     desc: "bank-b commits the credit internally, but RESPONSE_LOST_AFTER_PROCESSING drops the HTTP acknowledgement before it reaches FinSim.",
     code: `FAULT: RESPONSE_LOST_AFTER_PROCESSING
--> bank-b balance updated to $600.00
--> FinSim socket timeout (no response body received)`,
+-> bank-b balance updated to $550.00
+-> FinSim records a simulated timeout`,
   },
   {
     label: "4. Transfer enters UNKNOWN",
-    tag: "409 BLOCKED",
-    desc: "FinSim never guesses that a timeout means failure. It isolates tx_9f2a in UNKNOWN and rejects duplicate retries with 409 RECONCILIATION_REQUIRED.",
+    tag: "UNKNOWN",
+    desc: "FinSim never guesses that a timeout means failure. It isolates tx_9f2a in UNKNOWN and rejects same-key retries with 409 RECONCILIATION_REQUIRED.",
     code: `STATE: IN_PROGRESS -> UNKNOWN
 POST /api/v1/networks/sandbox/transfers (retry)
 -> 409 Conflict { "code": "RECONCILIATION_REQUIRED" }`,
@@ -156,8 +153,8 @@ function CockpitCtaButton() {
 
   if (IS_EXTERNAL_COCKPIT) {
     return (
-      <a href={COCKPIT_HREF} target="_blank" rel="noopener noreferrer" className={classes}>
-        <span>Launch Simulation Cockpit</span>
+      <a href={DEMO_HREF} target="_blank" rel="noopener noreferrer" className={classes}>
+        <span>Open Demo Mode</span>
         <ArrowRight className="h-4 w-4" />
       </a>
     );
@@ -165,7 +162,7 @@ function CockpitCtaButton() {
 
   return (
     <Link href={COCKPIT_HREF} className={classes}>
-      <span>Launch Simulation Cockpit</span>
+      <span>Choose a quickstart</span>
       <ArrowRight className="h-4 w-4" />
     </Link>
   );
@@ -336,7 +333,7 @@ export function HeroFlightDeck() {
             <div
               role="tablist"
               aria-label="Hero simulation mode"
-              className="inline-flex items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
+              className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
             >
               {(
                 [
@@ -467,10 +464,10 @@ export function FlightRecorderWalkthrough() {
           One transaction. Multiple services. Unexpected outcomes.
         </h2>
         <p className="mt-4 text-base text-[var(--muted)] max-w-[58ch]">
-          Step through a $100 transfer from{" "}
+          Using fresh Demo balances, step through a $50 transfer from{" "}
           <code className="font-mono text-[var(--ink)]">bank-a</code> to{" "}
           <code className="font-mono text-[var(--ink)]">bank-b</code> to see how ADR 0001
-          resolves an ambiguous timeout without creating a duplicate credit.
+          confirms a lost reply. The first two steps show copyable participant request bodies.
         </p>
 
         <div className="mt-6">
@@ -486,11 +483,11 @@ export function FlightRecorderWalkthrough() {
           </button>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-[1fr_1.15fr] border-y border-[var(--border-strong)]">
+        <div className="mt-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] border-y border-[var(--border-strong)]">
           <div
             role="tablist"
             aria-label="ADR 0001 steps"
-            className="border-b lg:border-b-0 lg:border-r border-[var(--border)] divide-y divide-[var(--border)]"
+            className="min-w-0 border-b lg:border-b-0 lg:border-r border-[var(--border)] divide-y divide-[var(--border)]"
           >
             {RECORDER_STEPS.map((s, idx) => (
               <button
@@ -502,7 +499,7 @@ export function FlightRecorderWalkthrough() {
                   setPlaying(false);
                   setStepIdx(idx);
                 }}
-                className={`w-full text-left px-5 py-4 flex items-baseline justify-between gap-4 text-base transition-colors duration-150 ${
+                className={`w-full text-left px-5 py-4 flex flex-wrap items-baseline justify-between gap-4 text-base transition-colors duration-150 ${
                   stepIdx === idx
                     ? "bg-[var(--surface-elevated)] text-[var(--ink)] font-bold shadow-[inset_3px_0_0_var(--accent)]"
                     : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
@@ -514,12 +511,16 @@ export function FlightRecorderWalkthrough() {
             ))}
           </div>
 
-          <div className="p-8 bg-[var(--surface-elevated)] flex flex-col justify-between gap-6">
+          <div className="min-w-0 p-4 sm:p-8 bg-[var(--surface-elevated)] flex flex-col justify-between gap-6 [overflow-wrap:anywhere]">
             <div>
               <h3 className="text-base font-bold text-[var(--ink)]">{current.label}</h3>
               <p className="mt-2 text-base text-[var(--muted)]">{current.desc}</p>
             </div>
-            <CopyCode code={current.code} />
+            {stepIdx < 2 ? (
+              <CopyCode key={current.label} code={current.code} />
+            ) : (
+              <pre className="overflow-x-auto rounded-md border border-[var(--border)] p-4 text-sm">{current.code}</pre>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <p className="pl-4 border-l-2 border-[var(--accent)] text-base font-semibold text-[var(--ink)]">
                 A timeout is not proof of failure. Establish the outcome before deciding what
@@ -558,7 +559,7 @@ export function ConformanceBench() {
           <div
             role="tablist"
             aria-label="Reference bank language"
-            className="inline-flex items-center p-1 rounded-md bg-[var(--bg)] border border-[var(--border)] gap-1"
+            className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--bg)] border border-[var(--border)] gap-1"
           >
             {(Object.keys(SAMPLE_BANKS) as BankLang[]).map((key) => (
               <button
@@ -579,7 +580,7 @@ export function ConformanceBench() {
           </div>
         </div>
 
-        <div className="mt-8 grid grid-cols-1 lg:grid-cols-[1fr_1.15fr] gap-12 items-start">
+        <div className="mt-8 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-12 items-start">
           <div>
             <table className="w-full border-collapse text-sm">
               <tbody className="divide-y divide-[var(--border)]">
@@ -651,8 +652,8 @@ export function CockpitShowcase() {
           See distributed transactions, not just API responses.
         </h2>
         <p className="mt-4 text-base text-[var(--muted)] max-w-[58ch]">
-          Run the Milestone 1 Simulation Cockpit (<code className="font-mono">web/</code>)
-          with zero backend dependencies in Demo Mode, or toggle to Live API against Docker
+          Run the Simulation Cockpit (<code className="font-mono">web/</code>)
+          with in-memory balances in Demo Mode, or toggle to Live API against Docker
           Compose.
         </p>
 
@@ -660,7 +661,7 @@ export function CockpitShowcase() {
           <div
             role="tablist"
             aria-label="Cockpit preview view"
-            className="inline-flex items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
+            className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
           >
             <button
               type="button"
@@ -724,7 +725,7 @@ export function CockpitShowcase() {
                       <div className="absolute inset-y-0 left-[14%] w-[22%] bg-[var(--emerald)]" />
                     </div>
                   </td>
-                  <td className="py-3.5 font-mono">200 OK</td>
+                  <td className="py-3.5 font-mono">201 Created</td>
                 </tr>
                 <tr>
                   <td className="py-3.5 pr-4 font-mono">CREDIT_REQUEST</td>
@@ -754,14 +755,9 @@ export function CockpitShowcase() {
             </table>
           ) : (
             <CopyCode
-              code={`# 1. Start the zero-backend Cockpit in Demo Mode
-cd web && npm install && npm run dev
-
-# 2. Or boot PostgreSQL 17 + FinSim API + Java sample banks
-docker compose up -d
-
-# 3. Replay a declarative scenario with byte-level verification
-finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay`}
+              code={`# Run from the repository root with JDK 21
+./gradlew :finsim-cli:installDist
+./finsim-cli/build/install/finsim/bin/finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay`}
             />
           )}
         </div>

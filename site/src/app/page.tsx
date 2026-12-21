@@ -59,16 +59,16 @@ export default function HomePage() {
               <p className="mt-2.5 text-base text-[var(--muted)] max-w-[54ch]">
                 Experiment with controlled{" "}
                 <code className="font-mono text-[var(--ink)]">DELAY</code>,{" "}
-                <code className="font-mono text-[var(--ink)]">TIMEOUT</code>,{" "}
-                <code className="font-mono text-[var(--ink)]">DUPLICATE_DELIVERY</code>, and{" "}
+                <code className="font-mono text-[var(--ink)]">TIMEOUT</code>, or{" "}
+                <code className="font-mono text-[var(--ink)]">DUPLICATE_DELIVERY</code> rules. Set a timeout to{" "}
                 <code className="font-mono text-[var(--ink)]">
                   RESPONSE_LOST_AFTER_PROCESSING
                 </code>{" "}
-                rules, plus replayable{" "}
+                to drop the reply after a participant applies the payment. Replay the experiment with{" "}
                 <code className="font-mono text-[var(--ink)]">finsim/scenario/v1</code> fixtures.
               </p>
               <div className="mt-3 font-mono text-sm text-[var(--accent)]">
-                Seeded PRNG · finsim scenario run --verify-replay
+                Seeded PRNG · finsim scenario run &lt;file&gt; --verify-replay
               </div>
             </article>
 
@@ -97,7 +97,7 @@ export default function HomePage() {
                 through structured execution traces and the Simulation Cockpit.
               </p>
               <div className="mt-3 font-mono text-sm text-[var(--accent)]">
-                GET /api/v1/transfers/&#123;id&#125;/trace
+                GET /api/v1/transfers/&#123;transactionId&#125;/trace
               </div>
             </article>
           </div>
@@ -178,9 +178,9 @@ export default function HomePage() {
                 Static provider sandboxes
               </h3>
               <p className="mt-2 text-base text-[var(--muted)]">
-                Hosted gateway sandboxes expose a single vendor&apos;s happy paths without stage-level{" "}
+                Use a gateway sandbox to check vendor integration. In FinSim, select a payment stage for{" "}
                 <code className="font-mono text-[var(--ink)]">RESPONSE_LOST_AFTER_PROCESSING</code>{" "}
-                fault injection or deterministic CI scenario replay.
+                and replay the same scenario in CI.
               </p>
             </div>
             <div className="pt-5 border-t border-[var(--border-strong)]">

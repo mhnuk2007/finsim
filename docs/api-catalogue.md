@@ -86,7 +86,7 @@ Registration and network administration calls use natural-key idempotency instea
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
-| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409`, `422` | Initiate a bank-to-bank transfer on `networkId`. Requires `Idempotency-Key`. Identical replay returns `200`; conflict returns `409 IDEMPOTENCY_CONFLICT`; business rejection returns `Transfer` with `state: REJECTED` and `reasonCode`; routing/capability check failures return `422`. |
+| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Supply `Idempotency-Key`. A new transfer returns `201` even if its state is `REJECTED`. Check `reasonCode` for routing or capability failures. An unknown network returns `404`. The same key and payload within the run return `200` unless the transfer is `UNKNOWN` (`409 RECONCILIATION_REQUIRED`). A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
 | `GET /api/v1/transfers/{transactionId}` | `[Implemented]` | `200`, `404` | Fetch current transfer state (`CREATED`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `REJECTED`, `UNKNOWN`) and stage history. |
 | `GET /api/v1/transfers/{transactionId}/trace` | `[Implemented]` | `200`, `404` | Fetch append-only execution trace (stages, outbound participant calls, injected faults, optional `virtualAt`, and `TIME_ADVANCED` events). |
 | `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
@@ -100,6 +100,20 @@ Registration and network administration calls use natural-key idempotency instea
 | `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` | `[Implemented]` | `200`, `400`, `404`, `409` | Deliver idempotent physical `DISPENSE_STATUS_CONFIRMED` notification; conflicting outcome returns `409 ATM_CONFLICTING_OUTCOME` without duplicate compensation. |
 
 ### 2.4 Fault Injection (`FaultController`)
+
+A lost reply is a behavior of `TIMEOUT`. To simulate a credit that reaches bank-b but loses its acknowledgement, send this JSON to `POST /api/v1/faults` on a local sandbox before the transfer. The response contains a generated `faultId`. Omit `behavior` to simulate a request lost before processing.
+
+```json
+{
+  "target": "bank-b",
+  "type": "TIMEOUT",
+  "stage": "CREDIT",
+  "behavior": "RESPONSE_LOST_AFTER_PROCESSING",
+  "times": 1
+}
+```
+
+The [Quickstart](quickstart.md#local-recovery) creates the same rule via the CLI. Choose one method to avoid registering overlapping rules.
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|

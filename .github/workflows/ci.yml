@@ -96,3 +96,41 @@ jobs:
       - name: Verify web/ Docker build
         if: steps.web-changes.outputs.run_docker == 'true'
         run: docker build --build-arg VITE_BASE_PATH=/cockpit/ ./web -t finsim-web:ci
+
+  documentation:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_COCKPIT_URL: /cockpit/
+      NEXT_PUBLIC_SITE_URL: https://finsim.mhnuk2007.tech
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build the documentation site
+        run: |
+          npm --prefix site ci
+          npm --prefix site run typecheck
+          npm --prefix site run build
+      - name: Check catalogue, examples and exported links
+        run: |
+          python -m pip install PyYAML==6.0.3 jsonschema==4.26.0
+          python scripts/check-docs.py
+      - name: Test the walkthrough in Chromium
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python scripts/check-docs-browser.py
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: docs-browser-failure
+          path: docs-failure.png
+          if-no-files-found: ignore
+          retention-days: 7

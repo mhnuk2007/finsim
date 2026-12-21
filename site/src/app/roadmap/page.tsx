@@ -13,10 +13,10 @@ const AVAILABLE_M1 = [
   "Versioned finsim/v1 HTTP/JSON participant contract (contract/finsim-v1.openapi.yaml)",
   "Four sample banks: Java 21 (Spring Boot), Python (FastAPI), Node.js/TypeScript (Fastify), and Go (net/http)",
   "Transfer orchestration, idempotency, and UNKNOWN reconciliation (ADR 0001)",
-  "Deterministic fault injection (DELAY, TIMEOUT, DUPLICATE_DELIVERY, RESPONSE_LOST_AFTER_PROCESSING) with seeded PRNG",
+  "DELAY, TIMEOUT and DUPLICATE_DELIVERY with stage filters and optional lost timeout replies",
   "Declarative Scenario DSL (finsim/scenario/v1) and --verify-replay",
-  "Execution traces (GET /api/v1/transfers/{id}/trace) and Trace Waterfall",
-  "Dynamic network directory discovery (GET /api/v1/networks/{id}/directory)",
+  "Execution traces (GET /api/v1/transfers/{transactionId}/trace) and Trace Waterfall",
+  "Dynamic network directory discovery (GET /api/v1/networks/{networkId}/directory)",
   "CLI suite and 8-phase finsim verify --url conformance runner",
   "Docker Compose quickstart and OCI/Caddy deployment stack",
   "Vite + React 19 Simulation Cockpit (web/) with zero-backend Demo Mode and URL deep-linking",
@@ -81,7 +81,21 @@ const AVAILABLE_M2 = [
   },
 ];
 
-const IN_REVIEW_M2 = [
+const INTERFACES = [
+  ["Transfers, traces and resolution", "Yes", "Yes", "Yes", "Workbench", "/quickstart#demo"],
+  ["Targeted faults", "Yes", "Guarded", "Local", "Fault Rules", "/docs/fault-injection"],
+  ["Virtual clock", "Yes", "Guarded advance", "Offline steps", "Clock header", "/docs/architecture"],
+  ["Scenario replay", "Presets only", "No runner", "Offline", "Planned", "/quickstart#scenario"],
+  ["Snapshots and restore", "Reset only", "Guarded", "—", "Planned", 210],
+  ["Journal inspection", "—", "Planned", "—", "Planned", 172],
+  ["Participant balances", "Yes", "Planned", "—", "Demo only", 211],
+  ["Card holds and capture", "—", "Yes", "—", "Planned", 213],
+  ["ATM withdrawals", "—", "Yes", "—", "Planned", 179],
+  ["Network administration", "Partial", "Guarded", "Local", "Partial", 212],
+  ["Transfer history", "This tab", "By ID", "By ID", "Browser history", 170],
+] as const;
+
+const ACCEPTED_DESIGNS = [
   {
     label: "Paginated transfer history (GET /api/v1/transfers, active-run scoped)",
     href: `${REPO_ISSUES}/170`,
@@ -91,6 +105,7 @@ const IN_REVIEW_M2 = [
 ];
 
 const PLANNED_M2 = [
+  { label: "Cockpit scenario import and replay comparison", href: `${REPO_ISSUES}/201`, refText: "#201" },
   { label: "Cockpit header snapshot & reset controls (clock widget landed in #264; unblocked by #32)", href: `${REPO_ISSUES}/210`, refText: "#210" },
   { label: "Read-only Double-Entry Ledger HTTP APIs (/api/v1/ledger/*, ADR 0006 accepted in #260)", href: `${REPO_ISSUES}/172`, refText: "#172" },
   { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
@@ -108,7 +123,7 @@ export default function RoadmapPage() {
       <section className="py-16 border-b border-[var(--border)]">
         <div className="w-full max-w-[1200px] mx-auto px-6">
           <h1 className="text-[clamp(2.25rem,4vw,3.5rem)] font-bold tracking-[-0.035em] leading-[1.06] max-w-[20ch]">
-            Shipped today vs. in review and planned.
+            What can I run today?
           </h1>
           <p className="mt-5 text-base text-[var(--muted)] max-w-[62ch]">
             FinSim only claims what runs on <code className="font-mono text-[var(--ink)]">main</code>.
@@ -127,7 +142,32 @@ export default function RoadmapPage() {
       </section>
 
       <section className="py-16 border-b border-[var(--border)]">
-        <div className="w-full max-w-[1200px] mx-auto px-6 space-y-14">
+        <div className="w-full max-w-[1200px] mx-auto px-6 space-y-14 [overflow-wrap:anywhere]">
+          <section id="availability" className="scroll-mt-24 space-y-4">
+            <h2 className="type-heading">Availability by interface</h2>
+            <p className="max-w-[74ch]">Demo runs in your tab. Live API refers to a running server. Guarded actions depend on deployment settings. A dash means there is no dedicated command or view.</p>
+            <div className="overflow-x-auto">
+              <table className="min-w-[680px] w-full text-left text-sm">
+                <thead><tr>{["Feature", "Demo", "Live API", "CLI", "Cockpit", "Next step"].map(h => (
+                  <th key={h} className="py-3 pr-4">{h}</th>
+                ))}</tr></thead>
+                <tbody>{INTERFACES.map(([name, demo, api, cli, ui, target]) => (
+                  <tr key={name} className="border-t border-[var(--border)]">
+                    <th scope="row" className="py-3 pr-4 font-medium">{name}</th>
+                    {[demo, api, cli, ui].map((value, i) => <td key={i} className="py-3 pr-4">{value}</td>)}
+                    <td><a className="underline text-[var(--accent)]" aria-label={`${name} details`}
+                      href={typeof target === "number" ? `${REPO_ISSUES}/${target}` : target}>
+                      {typeof target === "number" ? `#${target}` : "Guide"}
+                    </a></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <p>Restoring a snapshot requires the original JVM boot. External banks keep their own balances.
+              The CLI cannot supply an admin token yet. See the{" "}
+              <a href={`${REPO_BLOB}/docs/known-limitations.md`} className="underline">known limitations</a>.</p>
+            <p>Milestone 1 is complete. Milestone 2 is active. Milestone 3 remains planned.</p>
+          </section>
           <div>
             <h2 className="type-heading text-[var(--emerald)]">
               Available Today: Milestone 1
@@ -177,10 +217,10 @@ export default function RoadmapPage() {
 
           <div>
             <h2 className="type-heading text-[var(--amber)]">
-              In Review / Active Design: Milestone 2
+              Accepted design awaiting implementation
             </h2>
             <ul className="mt-5 border-t border-[var(--border-strong)] divide-y divide-[var(--border)]">
-              {IN_REVIEW_M2.map((item) => (
+              {ACCEPTED_DESIGNS.map((item) => (
                 <li
                   key={item.refText}
                   className="py-3.5 flex flex-wrap items-baseline justify-between gap-3 text-base"

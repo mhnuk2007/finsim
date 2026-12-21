@@ -4,7 +4,7 @@
 
 ## 1. How to read this
 
-For implemented registry routes, see the [API catalogue](api-catalogue.md).
+Check the [API catalogue](api-catalogue.md) for implemented endpoints, [availability by interface](https://finsim.mhnuk2007.tech/roadmap/#availability) for Cockpit and CLI support, and [known limitations](known-limitations.md) before interpreting a run. An accepted ADR describes the agreed design. The corresponding implementation can still be open.
 
 - **Committed** milestones (M1 to M3) are what the maintainers are building now, in order.
 - **Horizon** items are planned but unscheduled. They are open for contributors; see `help wanted` and `roadmap` labels.
@@ -29,7 +29,7 @@ Transfer state machine with `UNKNOWN`, idempotency, reason codes, fault injectio
 Issue list: [milestone-1-issues.md](milestone-1-issues.md) (`0` open `milestone-1` issues — release-readiness follow-ups shipped in `#177`/[#262](https://github.com/mhnuk2007/finsim/pull/262)/[#279](https://github.com/mhnuk2007/finsim/pull/279), `#198`/[#276](https://github.com/mhnuk2007/finsim/pull/276), `#207`/[#282](https://github.com/mhnuk2007/finsim/pull/282), `#208`/[#277](https://github.com/mhnuk2007/finsim/pull/277), and `#214`/[#274](https://github.com/mhnuk2007/finsim/pull/274)); canonical API endpoint catalogue: [api-catalogue.md](api-catalogue.md) ([#174](https://github.com/mhnuk2007/finsim/issues/174)).
 ### M2: Cards, time, and money movement
 - **Active M2 quality, usability & scalability tracker ([`#300`](https://github.com/mhnuk2007/finsim/issues/300)):** Coordinates open Milestone 2 work across payment correctness & Demo/Java parity (`#301`–`#308`, `#115`), website/onboarding/docs/CI (`#309`–`#320`), recovery & measured performance (`#321`–`#328`, `#281`, `#58`), and ledger/history/extended UI (`#170`–`#172`, `#179`, `#201`, `#211`, `#213`).
-- **Card authorization model** (section 6): authorize, capture, partial capture, void, expiry, refund — platform-managed lifecycle shipped by @maestro-00 in [#204](https://github.com/mhnuk2007/finsim/issues/204) / [#296](https://github.com/mhnuk2007/finsim/pull/296) (`V11`, `HOLD_CAPTURE`, `VirtualClock` expiry, `#32` snapshot extension; see [authorizations.md](architecture/authorizations.md) and accepted [ADR 0004](adr/0004-card-authorization-lifecycle.md)/[#261](https://github.com/mhnuk2007/finsim/pull/261)); issuer-managed `CARD_AUTHORIZATION` follow-up and Cockpit visualizer — [#213](https://github.com/mhnuk2007/finsim/issues/213) (unblocked).
+- **Card authorization model** (section 6): authorize, full or partial capture, void and expiry — platform-managed lifecycle shipped by @maestro-00 in [#204](https://github.com/mhnuk2007/finsim/issues/204) / [#296](https://github.com/mhnuk2007/finsim/pull/296) (`V11`, `HOLD_CAPTURE`, `VirtualClock` expiry, `#32` snapshot extension; see [authorizations.md](architecture/authorizations.md) and accepted [ADR 0004](adr/0004-card-authorization-lifecycle.md)/[#261](https://github.com/mhnuk2007/finsim/pull/261)); issuer-managed `CARD_AUTHORIZATION` follow-up and Cockpit visualizer — [#213](https://github.com/mhnuk2007/finsim/issues/213) (unblocked).
 - **Virtual clock** for business time (authorization expiry, due dates) — core `finsim-sim` engine, Two Clocks `TraceEvent.virtualAt`, Scenario DSL `startTime`/`ADVANCE_TIME`, and [virtual-clock.md](architecture/virtual-clock.md) shipped in [#27](https://github.com/mhnuk2007/finsim/issues/27) / [#185](https://github.com/mhnuk2007/finsim/pull/185) (fixed in [#191](https://github.com/mhnuk2007/finsim/issues/191) / [#235](https://github.com/mhnuk2007/finsim/pull/235)); [ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md) accepted in [#186](https://github.com/mhnuk2007/finsim/pull/186); HTTP endpoints (`GET /api/v1/clock`, `POST /api/v1/clock/advance`) & shared `prod` guard (`finsim.simulation.control-enabled`) shipped by @innocentjasmine in [#173](https://github.com/mhnuk2007/finsim/issues/173) / [#256](https://github.com/mhnuk2007/finsim/pull/256); Cockpit Virtual Clock header bar & controls (`VirtualClockWidget`, quick jumps `+15m`/`+1h`/`+24h`, custom `advanceBy`/`advanceTo`, Demo & Live modes, `Read-Only (Prod Guard)` awareness) shipped by @innocentjasmine in [#210](https://github.com/mhnuk2007/finsim/issues/210) / [#264](https://github.com/mhnuk2007/finsim/pull/264).
 - **Simple ledger** with balanced double-entry journals and invariant tests — core ledger, Flyway `V9__double_entry_ledger.sql`, `simulation_run_id` scoping, hold reservations, and [ledger.md](architecture/ledger.md) shipped by @innocentjasmine in [#28](https://github.com/mhnuk2007/finsim/issues/28) / [#258](https://github.com/mhnuk2007/finsim/pull/258), unblocking read-only `/api/v1/ledger/*` endpoints in [#172](https://github.com/mhnuk2007/finsim/issues/172) (accepted [ADR 0006](adr/0006-ledger-read-api.md)/[#260](https://github.com/mhnuk2007/finsim/pull/260)) and Cockpit live balances & ledger view in [#211](https://github.com/mhnuk2007/finsim/issues/211).
 - **Simulation state snapshot and reset engine** for CI and deterministic replay — shipped in [#32](https://github.com/mhnuk2007/finsim/issues/32) (`simulation_run_id` schema scoping in [#258](https://github.com/mhnuk2007/finsim/pull/258); accepted [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) in [#255](https://github.com/mhnuk2007/finsim/pull/255); PR 1 `finsim-sim` coordinator & participants in [#290](https://github.com/mhnuk2007/finsim/pull/290); PR 2 Flyway `V10`, `SimulationLifecycleService`, and active-run gating in [#291](https://github.com/mhnuk2007/finsim/pull/291); PR 3 `/api/v1/simulations/*` HTTP API & OpenAPI contract in [#293](https://github.com/mhnuk2007/finsim/pull/293); PR 4 50-scenario Testcontainers leakage suite, `100/500/1,000`-account p50/p95 benchmark, and [simulation-lifecycle.md](architecture/simulation-lifecycle.md) in [#294](https://github.com/mhnuk2007/finsim/pull/294)), Cockpit header snapshot/reset controls — [#210](https://github.com/mhnuk2007/finsim/issues/210) (clock controls shipped in [#264](https://github.com/mhnuk2007/finsim/pull/264); snapshot/reset unblocked by `#32`), plus interactive Web Cockpit Scenario Runner & Replay Diff inspector — [#201](https://github.com/mhnuk2007/finsim/issues/201).
@@ -86,21 +86,14 @@ The original specification contained the following problems. These are the decis
 
 FinSim supports platform-managed card holds under [ADR 0004](adr/0004-card-authorization-lifecycle.md). See [Card authorization architecture](architecture/authorizations.md) for settlement, expiry, and recovery.
 
-**`Authorization` aggregate** (sibling to the transfer aggregate):
+| Action | Effect on the hold |
+| --- | --- |
+| Authorize | Reserve funds and reduce available balance. Settled balance stays unchanged. |
+| Capture | Settle all or part of the hold through a transfer. Omitting `amount` captures the remaining hold. A successful `finalCapture: true` releases any remainder. |
+| Void or expire | Release the uncaptured amount. Earlier settlements remain intact. Expiry uses virtual time. |
+| Resolve an uncertain capture | Keep the funds reserved while the capture is `UNKNOWN`. Resolve the linked transfer before attempting another capture or void. |
 
-```
-AUTHORIZED → PARTIALLY_CAPTURED → CAPTURED
-          ↘ VOIDED
-          ↘ EXPIRED   (virtual clock reaches expiry with uncaptured amount)
-```
-
-- **Authorize:** places a hold. Amount held is tracked separately from available balance.
-- **Capture:** creates a normal transfer for the captured amount. Capture amount may be less than authorized (partial capture). The platform-managed API rejects over-capture.
-- **Void:** releases the remaining hold, including after a partial capture.
-- **Expiry:** an uncaptured hold lapses on the virtual clock.
-- **Refund:** a new transfer referencing the captured one, with its own idempotency key and lifecycle.
-- **Exposure timing for cards:** created at authorization, released at capture and finality.
-- Disputes (M3) attach to the captured transfer and never modify it.
+A **refund** is a new transfer with its own idempotency key. Use the captured transaction ID as its reference. There is no separate authorization refund endpoint. Disputes are planned for M3.
 
 ## 7. Locked rules
 

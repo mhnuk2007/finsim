@@ -9,19 +9,22 @@ interface CopyCodeProps {
 
 export function CopyCode({ code }: CopyCodeProps) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const handleCopy = async () => {
     try {
+      setFailed(false);
       await navigator.clipboard.writeText(code);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
+      setFailed(true);
     }
   };
 
   return (
-    <div className="relative rounded-md border font-mono text-sm bg-[var(--bg)] border-[var(--border)] text-[var(--ink)]">
+    <div className="relative min-w-0 max-w-full rounded-md border font-mono text-sm bg-[var(--bg)] border-[var(--border)] text-[var(--ink)]">
       <button
         type="button"
         onClick={handleCopy}
@@ -31,9 +34,12 @@ export function CopyCode({ code }: CopyCodeProps) {
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? "Copied" : "Copy"}</span>
       </button>
-      <pre className="p-4 pr-24 overflow-x-auto leading-relaxed">
+      <pre className="max-w-full p-4 pt-14 overflow-x-auto leading-relaxed">
         <code>{code}</code>
       </pre>
+      <span role="status" className={failed ? "block px-4 pb-3" : "sr-only"}>
+        {failed ? "Clipboard unavailable. Select and copy the code above." : copied ? "Code copied." : ""}
+      </span>
     </div>
   );
 }

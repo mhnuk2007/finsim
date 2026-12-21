@@ -8,11 +8,13 @@ Fonts (`Space Grotesk` and `JetBrains Mono`) are bundled locally via `@fontsourc
 
 ```bash
 cd web
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Cockpit starts in **Demo Mode** with a stateful in-browser FinSim engine (`10^-8` fixed-point balances, deterministic seeded PRNG, and seeded `bank-a`/`bank-b` accounts including `ACC-1`, `ACC-2`, `ACC-CLOSED` for `AC04`, and `ACC-EUR` for `AM03` on `sandbox`), so you can test the full `TIMEOUT → UNKNOWN → Resolve` loop and rejection paths immediately without Java or Docker. Transfer history is persisted in `localStorage` per mode and API base URL.
+Open `http://localhost:3000`. The Cockpit starts in **Demo Mode** with a stateful in-browser FinSim engine (`10^-8` fixed-point balances, deterministic seeded PRNG, and seeded `bank-a`/`bank-b` accounts including `ACC-1`, `ACC-2`, `ACC-CLOSED` for `AC04`, and `ACC-EUR` for `AM03` on `sandbox`), so you can test the full `TIMEOUT → UNKNOWN → Resolve` loop and rejection paths immediately without Java or Docker. Demo history lives in the current tab. A new tab cannot recover a payment from its ID. Live mode keeps up to 40 recent transfers in `localStorage` per API base URL. Server-side listing is tracked in [#170](https://github.com/mhnuk2007/finsim/issues/170).
+
+For the [guided exercise](../docs/quickstart.md), use a fresh [hosted Demo tab](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox). Choose **Lost Ack After Processing ($50)** once, then **Resolve Transfer**. Expect the same $550 destination balance before and after confirmation. Check the header before acting. The production Compose configuration defaults to Live. Read the [known limitations](../docs/known-limitations.md) before testing replay or changing shared rules.
 
 ## Connecting to Live `finsim-api`
 

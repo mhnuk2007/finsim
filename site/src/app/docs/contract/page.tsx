@@ -57,7 +57,7 @@ export default function ContractDocsPage() {
                   GET /finsim/v1/payments/&#123;transactionId&#125;?leg=DEBIT|CREDIT
                 </td>
                 <td className="py-3">
-                  Reports the participant&apos;s definitive status for a leg (or 404 if never seen)
+                  Reports ACCEPTED, COMPLETED or REJECTED for one leg (404 if never seen)
                   during ADR 0001 reconciliation.
                 </td>
               </tr>
@@ -76,15 +76,15 @@ export default function ContractDocsPage() {
           </li>
           <li>
             <strong className="text-[var(--ink)]">Exact decimal money:</strong> Monetary amounts are
-            serialized as exact decimal strings (never floating-point numbers).
+            serialized as decimal strings with up to eight fractional digits.
           </li>
           <li>
             <strong className="text-[var(--ink)]">ReasonCode vs. ApiErrorCode:</strong> Domain
             payment rejections use standardized ISO 20022 reason codes (such as{" "}
             <code className="font-mono">AC01</code>, <code className="font-mono">AC04</code>,{" "}
             <code className="font-mono">AM02</code>, <code className="font-mono">AM04</code>,{" "}
-            <code className="font-mono">DUPL</code>, <code className="font-mono">MS03</code>, plus{" "}
-            <code className="font-mono">FINSIM_TIMEOUT</code>), separate from transport-level API
+            <code className="font-mono">DUPL</code> and <code className="font-mono">MS03</code>) or FinSim codes such as{" "}
+            <code className="font-mono">FINSIM_TIMEOUT</code>, separate from transport-level API
             error codes.
           </li>
           <li>
@@ -97,8 +97,9 @@ export default function ContractDocsPage() {
 
       <section>
         <h2 className="type-heading">Verify conformance with the CLI</h2>
+        <p>After <a className="underline" href="/quickstart#setup">installing the CLI</a>, start the Java sample bank on port 9001.</p>
         <p className="mt-2 text-[var(--muted)]">
-          Run the 8-phase conformance suite against your participant URL. The authoritative schema
+          Run the eight-phase CLI suite against a disposable local bank. The probes submit synthetic payments and can change sample balances. The authoritative schema
           remains{" "}
           <a
             href={`${REPO_BLOB}/contract/finsim-v1.openapi.yaml`}

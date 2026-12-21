@@ -109,8 +109,7 @@ network requests and exits with usage error (`ExitCode.USAGE`) if a scenario con
 
 ## 5. Snapshot, Restore, Reset & Spring Wiring Hooks
 
-To support future deterministic fault-injection checkpoints and interactive simulation controls
-(e.g. state snapshot/rollback and chaos time-control APIs):
+The [simulation lifecycle](simulation-lifecycle.md) uses these hooks for snapshots, restore and reset. The clock advance endpoint and Cockpit header controls use the same virtual business clock.
 
 - `VirtualClock.asJavaClock()` / `asJavaClock(ZoneId)` adapts a `VirtualClock` into a standard
   `java.time.Clock` for components accepting `Clock` (such as Spring beans configured with `@Bean

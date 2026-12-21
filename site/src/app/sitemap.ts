@@ -11,28 +11,28 @@ interface SitemapRouteConfig {
 }
 
 const SITE_ROUTES: readonly SitemapRouteConfig[] = [
-  { path: "/", lastModified: "2026-12-14", changeFrequency: "weekly", priority: 1.0 },
-  { path: "/product/", lastModified: "2026-12-20", changeFrequency: "monthly", priority: 0.8 },
-  { path: "/quickstart/", lastModified: "2026-12-13", changeFrequency: "monthly", priority: 0.8 },
-  { path: "/docs/", lastModified: "2026-12-14", changeFrequency: "weekly", priority: 0.9 },
-  { path: "/docs/architecture/", lastModified: "2026-12-20", changeFrequency: "monthly", priority: 0.8 },
-  { path: "/docs/contract/", lastModified: "2026-12-13", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/", lastModified: "2026-12-21", changeFrequency: "weekly", priority: 1.0 },
+  { path: "/product/", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/quickstart/", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/docs/", lastModified: "2026-12-21", changeFrequency: "weekly", priority: 0.9 },
+  { path: "/docs/architecture/", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/docs/contract/", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.8 },
   {
     path: "/docs/unknown-reconciliation/",
-    lastModified: "2026-12-13",
+    lastModified: "2026-12-21",
     changeFrequency: "monthly",
     priority: 0.8,
   },
   {
     path: "/docs/fault-injection/",
-    lastModified: "2026-12-13",
+    lastModified: "2026-12-21",
     changeFrequency: "monthly",
     priority: 0.8,
   },
-  { path: "/use-cases/", lastModified: "2026-12-13", changeFrequency: "monthly", priority: 0.7 },
+  { path: "/use-cases/", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.7 },
   { path: "/academia/", lastModified: "2026-12-13", changeFrequency: "monthly", priority: 0.7 },
-  { path: "/roadmap/", lastModified: "2026-12-20", changeFrequency: "weekly", priority: 0.8 },
-  { path: "/contributing/", lastModified: "2026-12-13", changeFrequency: "monthly", priority: 0.6 },
+  { path: "/roadmap/", lastModified: "2026-12-21", changeFrequency: "weekly", priority: 0.8 },
+  { path: "/contributing/", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.6 },
   { path: "/about/", lastModified: "2026-12-13", changeFrequency: "monthly", priority: 0.6 },
 ];
 

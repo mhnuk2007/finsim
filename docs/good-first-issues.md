@@ -9,6 +9,10 @@ To keep documentation from drifting, **the active [GitHub Issues](https://github
 
 ---
 
+## Choosing current work
+
+Start with the [Milestone 2 tracker](https://github.com/mhnuk2007/finsim/issues/300) for payment correctness, onboarding, reliability and simulation work. Use the issue’s current state, assignee and acceptance criteria. A priority label indicates urgency, not beginner suitability. Closed items below provide historical context. Link follow-ups to the original issue and check for active pull requests before starting.
+
 ## Filter by Label on GitHub
 
 - **[Browse all Good First Issues](https://github.com/mhnuk2007/finsim/labels/good-first-issue)** (beginner-friendly, single-module scope)
@@ -72,7 +76,7 @@ To keep documentation from drifting, **the active [GitHub Issues](https://github
 | Issue | Area | Description |
 |---|---|---|
 | **[#22](https://github.com/mhnuk2007/finsim/issues/22)** *(Closed)* | `finsim-sim` / `finsim-api` | ~~**Fault injection rule engine**~~ *(Completed in [#89](https://github.com/mhnuk2007/finsim/pull/89))*: Configurable rules (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`), seeded deterministic PRNG, count limits, and HTTP client interception. |
-| **[#23](https://github.com/mhnuk2007/finsim/issues/23)** *(Closed)* | `finsim-api` | ~~**Transfer trace recording and endpoint**~~ *(Completed in [#110](https://github.com/mhnuk2007/finsim/pull/110))*: Chronological trace recording across stages, state changes, outbound calls, and injected faults via `TransferTraceRecorder`, `GET /api/v1/transfers/{id}/trace`, and CLI `finsim trace --id <id>`. |
+| **[#23](https://github.com/mhnuk2007/finsim/issues/23)** *(Closed)* | `finsim-api` | ~~**Transfer trace recording and endpoint**~~ *(Completed in [#110](https://github.com/mhnuk2007/finsim/pull/110))*: Chronological trace recording across stages, state changes, outbound calls, and injected faults via `TransferTraceRecorder`, `GET /api/v1/transfers/{transactionId}/trace`, and CLI `finsim trace --id <id>`. |
 | **[#24](https://github.com/mhnuk2007/finsim/issues/24)** *(Closed)* | `finsim-core` | ~~**Property-based tests for zero duplicate financial effects**~~ *(Completed in [#94](https://github.com/mhnuk2007/finsim/pull/94))*: Added `TransferConservationPropertyTest` with `net.jqwik:jqwik` verifying conservation of value, terminal state purity, and idempotent replay across thousands of randomized chaos sequences. |
 | **[#25](https://github.com/mhnuk2007/finsim/issues/25)** *(Closed)* | `finsim-cli` | ~~**Participant conformance test engine (`finsim verify --url`)**~~ *(Completed by @maestro-00 in [#76](https://github.com/mhnuk2007/finsim/pull/76))*: Native Java/Picocli 7-phase conformance runner with WireMock test suite and `--verbose` / `--json` diagnostic reporting. |
 | **[#26](https://github.com/mhnuk2007/finsim/issues/26)** *(Closed)* | `finsim-sim` / `finsim-api` / `finsim-cli` | ~~**Declarative scenario DSL & deterministic replay**~~ *(Completed by @innocentjasmine in [#167](https://github.com/mhnuk2007/finsim/pull/167))*: Implemented `finsim/scenario/v1` YAML/JSON parser (`ScenarioParser`), domain-separated SHA-256 ID derivation, stage-targeted faults with `RESPONSE_LOST_AFTER_PROCESSING`, `TraceNormalizer` + `ReplayComparator`, `ScenarioHttpAdapter`, sample fixture `docs/scenarios/lost-credit-timeout-and-recovery.yaml`, and `finsim scenario run [--verify-replay]` CLI command. |
@@ -83,7 +87,7 @@ To keep documentation from drifting, **the active [GitHub Issues](https://github
 ---
 
 ### Core Team Work
-*On the critical path for the Milestone 1 launch; maintained directly by core team.*
+*Historical Milestone 1 launch work maintained by the core team.*
 
 | Issue | Area | Description |
 |---|---|---|

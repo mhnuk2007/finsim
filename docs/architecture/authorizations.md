@@ -8,6 +8,12 @@ An authorization increases the cardholder's reserved balance and reduces availab
 
 Each mutation requires an idempotency key. Replaying a completed request returns its original response and GET returns current state. A capture response includes the resulting transfer ID and state. A replacement capture after rejection uses a new key. A refund uses a sibling transfer with the captured transfer ID as its reference.
 
+## Inspect a partial capture
+
+For a synthetic USD 100.00 hold, send `{"amount":"40.00","finalCapture":false}` to `POST /api/v1/authorizations/{authorizationId}/capture` with a new `Idempotency-Key`. After successful settlement, `GET /api/v1/authorizations/{authorizationId}` should show `PARTIALLY_CAPTURED`, `capturedAmount` of 40, `remainingHold` of 60 and a transfer ID in `captureTransferIds`.
+
+A void at this point releases 60 and preserves the settled 40. If the original capture had used `finalCapture: true`, it would already have released the remaining 60. Use the [API catalogue](../api-catalogue.md) for response codes and the [OpenAPI schemas](../../contract/finsim-v1.openapi.yaml) for request fields.
+
 ## Capture and recovery
 
 FinSim commits the capture attempt and stable transfer identity before sending legs. A per-attempt lock serializes execution with transfer resolution. A completed capture commits the transfer, a balanced `HOLD_CAPTURE` journal entry, the outcome, and the authorization update in one transaction. Pending or rejected payment legs emit no ordinary transfer journal entries. Participant recovery still reverses a confirmed debit when the destination rejects its credit.

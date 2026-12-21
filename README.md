@@ -5,9 +5,13 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/status-pre--alpha-orange)](docs/roadmap.md)
 
-**Live Website & Docs:** [finsim.mhnuk2007.tech](https://finsim.mhnuk2007.tech/) · **Interactive Cockpit (Demo Mode):** [finsim.mhnuk2007.tech/cockpit/](https://finsim.mhnuk2007.tech/cockpit/)
+**Live Website & Docs:** [finsim.mhnuk2007.tech](https://finsim.mhnuk2007.tech/) · **Interactive Cockpit (Demo Mode):** [finsim.mhnuk2007.tech/cockpit/](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox)
 
-> **Status: pre-alpha.** Milestone 1 is complete and Milestone 2 is actively shipping. This README only claims what exists. Everything else lives in the [roadmap](docs/roadmap.md).
+> **Status: pre-alpha.** Milestone 1 is complete and Milestone 2 is actively shipping. See the [roadmap](docs/roadmap.md) for planned work.
+
+**Try it now.** Open Demo Mode above. In a fresh tab, choose **Lost Ack After Processing ($50)** once. The recipient has $550 while the transfer is `UNKNOWN`. Choose **Resolve Transfer**. The transfer should complete with the same $550.
+
+[Local and offline walkthrough](docs/quickstart.md) · [Known limitations](docs/known-limitations.md)
 
 ## What is FinSim?
 
@@ -22,9 +26,9 @@ You write the institution, in any language. FinSim connects it, tests it, and sh
 Timeouts, duplicate requests, and uncertain outcomes are the hardest parts of payment engineering, and the parts most sandboxes hide. FinSim makes them reproducible:
 
 - **`UNKNOWN` is a real outcome.** A timeout never turns into "failed". Retries are blocked until the outcome is resolved.
-- **Idempotency is enforced.** Duplicate requests never create a second financial effect.
+- **Idempotency.** Repeat the original key and payload within a run to check for duplicate effects. A new key starts a separate request.
 - **Fault injection.** Delays, timeouts, and duplicate deliveries on demand.
-- **Full trace.** Every stage, call, and fault in one view.
+- **Trace.** Inspect stage changes, participant calls and injected faults. See [trace limitations](docs/known-limitations.md#what-to-check-in-the-cockpit).
 
 ## Status
 
@@ -111,7 +115,7 @@ Run the interactive React Flow workbench at `http://localhost:3000` (starts in z
 
 ```bash
 cd web
-npm install
+npm ci
 npm run dev
 ```
 
@@ -121,38 +125,20 @@ Run the standalone Next.js marketing site and technical documentation hub at `ht
 
 ```bash
 cd site
-npm install
+npm ci
 npm run dev
 ```
 
-### Execute Transfers & Inject Faults via the CLI
+### Reproduce a lost credit reply
 
-FinSim's CLI orchestrates transfers, queries execution traces, injects deterministic faults, and resolves pending transactions:
+From the repository root with JDK 21, run the isolated scenario without starting the API or Docker.
 
 ```bash
-# 1. Execute payment between Bank A and Bank B
-finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 100.00 --currency USD --reference DEMO-001
-
-# 2. Inspect the append-only transfer execution trace
-finsim trace <transactionId>
-
-# 3. Inject a deterministic network timeout on Bank B
-finsim fault add --target bank-b --type TIMEOUT --times 1
-
-# 4. Attempt transfer: moves safely to UNKNOWN (never falsely marked FAILED or REJECTED)
-finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD
-
-# 5. List active fault rules and remove the timeout
-finsim fault list
-finsim fault remove <faultId>
-
-# 6. Reconcile the hung transfer via participant status query
-finsim resolve <transactionId>
-finsim trace <transactionId>
-
-# 7. Run a declarative scenario YAML with isolated deterministic replay verification
-finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay
+./gradlew :finsim-cli:installDist
+./finsim-cli/build/install/finsim/bin/finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay
 ```
+
+The fixture starts with USD 500 and 100. It sends USD 50, loses the credit response and checks `UNKNOWN` → `COMPLETED` with final balances of 450 and 150. Replay compares independent runs. For PowerShell, CLI setup and the same exercise with real HTTP calls between local Java processes, see the [Quickstart](docs/quickstart.md#local-recovery).
 
 ## Core concepts
 
@@ -171,7 +157,7 @@ finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verif
 
 ## Academic & Research Use
 
-FinSim is built as a zero-liability, reproducible experimental laboratory for researchers, professors, and university students studying **Distributed Systems**, **Financial Market Infrastructure (FMI)**, **Chaos Engineering**, and **Payment Resilience**.
+FinSim is built as a synthetic experimental laboratory for researchers, professors, and university students studying **Distributed Systems**, **Financial Market Infrastructure (FMI)**, **Chaos Engineering**, and **Payment Resilience**.
 
 - **Cite FinSim in Academic Papers:** Scholars are welcome to cite FinSim in theses, conference papers, and technical reports. Use the **"Cite this repository"** button in GitHub's sidebar or see [`CITATION.cff`](CITATION.cff).
 - **University Coursework & Lab Projects:** Instructors in Computer Science, Fintech, or Software Engineering can use our ready-made semester lab modules, syllabi, and grading rubrics in the **[Academic & University Lab Guide](docs/academic-lab-guide.md)**.

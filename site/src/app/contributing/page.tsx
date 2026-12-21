@@ -90,7 +90,7 @@ git commit -s -m "feat(site): add docs guide"
             <p className="mt-2 text-base text-[var(--muted)]">
               Browse{" "}
               <a
-                href={`${REPO_ISSUES}?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`}
+                href={`${REPO_ISSUES}?q=is%3Aissue+is%3Aopen+label%3Agood-first-issue`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-mono text-[var(--accent)] hover:underline"
@@ -106,7 +106,9 @@ git commit -s -m "feat(site): add docs guide"
               >
                 help wanted
               </a>{" "}
-              issues on GitHub to get started.
+              issues on GitHub. Check the assignee and discuss scope before starting. See the{" "}
+              <a className="text-[var(--accent)] underline" href={`${REPO_ISSUES}/300`}>Milestone 2 tracker</a>{" "}
+              for dependencies, priorities and test cases.
             </p>
           </div>
           </div>

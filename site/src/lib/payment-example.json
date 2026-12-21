@@ -1,0 +1,25 @@
+{
+  "debit": {
+    "transactionId": "tx_9f2a",
+    "direction": "DEBIT",
+    "accountReference": "ACC-1",
+    "money": { "amount": "50.00", "currency": "USD" },
+    "reference": "LOST-ACK",
+    "provenance": "SYNTHETIC"
+  },
+  "credit": {
+    "transactionId": "tx_9f2a",
+    "direction": "CREDIT",
+    "accountReference": "ACC-2",
+    "money": { "amount": "50.00", "currency": "USD" },
+    "reference": "LOST-ACK",
+    "provenance": "SYNTHETIC"
+  },
+  "fault": {
+    "target": "bank-b",
+    "type": "TIMEOUT",
+    "stage": "CREDIT",
+    "behavior": "RESPONSE_LOST_AFTER_PROCESSING",
+    "times": 1
+  }
+}

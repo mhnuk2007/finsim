@@ -62,6 +62,12 @@ The scripts run these checks in order:
 
 A failing check stops the script with a non-zero exit code and a message saying what to do next.
 
+### Documentation and website changes
+
+For an endpoint change, update the [OpenAPI contract](contract/finsim-v1.openapi.yaml) and [API catalogue](docs/api-catalogue.md) together. Mark proposed routes separately. For a new feature, identify which of HTTP, CLI, Cockpit Live and Demo actually support it in the [roadmap](site/src/app/roadmap/page.tsx). Keep Demo, sample bank and offline opening balances distinct in the [quickstart](docs/quickstart.md).
+
+Follow the [site verification steps](site/README.md#verification) to build the static export and run `python scripts/check-docs.py`. Include the checks you ran in the PR. For known differences between modes, link the relevant [Milestone 2 issue](https://github.com/mhnuk2007/finsim/issues/300) from [known limitations](docs/known-limitations.md).
+
 ### Optional pre-commit hook
 
 A lightweight pre-commit hook is available in `.githooks/pre-commit`. It runs only the Spotless formatting check before each commit — it does not validate the DCO sign-off, because the commit message does not exist yet at pre-commit time. It is optional and off by default.

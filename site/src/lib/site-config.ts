@@ -10,7 +10,6 @@ export const SITE_URL =
 const RAW_COCKPIT_URL = process.env.NEXT_PUBLIC_COCKPIT_URL?.trim() || "";
 
 export const COCKPIT_URL = RAW_COCKPIT_URL || "http://localhost:3000/";
-export const COCKPIT_HREF = RAW_COCKPIT_URL || "/quickstart/";
 export const IS_EXTERNAL_COCKPIT = Boolean(RAW_COCKPIT_URL);
 
 export const SITE_TAGLINE = "Break payment networks before real money moves.";
@@ -53,3 +52,19 @@ export const DOCS_NAV = [
     summary: "Deterministic fault rules, seeded PRNG, and finsim/scenario/v1 replay.",
   },
 ] as const;
+
+/** Keep custom deployment paths and unrelated query parameters. Never inherit a Live transfer. */
+function demoLink(base: string): string {
+  const url = new URL(base, SITE_URL);
+  url.searchParams.delete("transactionId");
+  url.searchParams.delete("tx");
+  url.searchParams.set("tab", "workbench");
+  url.searchParams.set("mode", "demo");
+  url.searchParams.set("network", "sandbox");
+  return url.origin === new URL(SITE_URL).origin && base.startsWith("/")
+    ? url.pathname + url.search + url.hash
+    : url.href;
+}
+
+export const DEMO_HREF = demoLink(COCKPIT_URL);
+export const COCKPIT_HREF = IS_EXTERNAL_COCKPIT ? DEMO_HREF : "/quickstart/";

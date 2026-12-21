@@ -1,10 +1,23 @@
 # Quickstart
 
 > **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V11`).**
-> The database, FinSim platform API, institution registry, payment transfer orchestration (`POST /api/v1/networks/{networkId}/transfers`), ATM withdrawal orchestration (`POST /api/v1/networks/{networkId}/atm/withdrawals`), reconciliation resolution (`POST /api/v1/transfers/{id}/resolve`), trace recording (`GET /api/v1/transfers/{id}/trace`), fault injection (`POST/GET/DELETE /api/v1/faults`), virtual clock API (`GET/POST /api/v1/clock*`), double-entry ledger core (`V9`), simulation snapshot/reset engine (`V10`, `/api/v1/simulations/*`), platform-managed card authorizations (`V11`, `/api/v1/authorizations*`), property-based chaos testing (#24), CLI commands, Web Simulation Cockpit (`web/`), four sample banks (Java, Python, Node.js, Go), and the Java sample ATM (`atm-01`) are **runnable today**.
+> The database, FinSim platform API, institution registry, payment transfer orchestration (`POST /api/v1/networks/{networkId}/transfers`), ATM withdrawal orchestration (`POST /api/v1/networks/{networkId}/atm/withdrawals`), reconciliation resolution (`POST /api/v1/transfers/{transactionId}/resolve`), trace recording (`GET /api/v1/transfers/{transactionId}/trace`), fault injection (`POST/GET/DELETE /api/v1/faults`), virtual clock API (`GET/POST /api/v1/clock*`), double-entry ledger core (`V9`), simulation snapshot/reset engine (`V10`, `/api/v1/simulations/*`), platform-managed card authorizations (`V11`, `/api/v1/authorizations*`), property-based chaos testing (#24), CLI commands, Web Simulation Cockpit (`web/`), four sample banks (Java, Python, Node.js, Go), and the Java sample ATM (`atm-01`) are **runnable today**.
 > Track remaining Milestone 2 work and open correctness/usability/performance issues in [Master Tracker #300](https://github.com/mhnuk2007/finsim/issues/300), [milestone-1-issues.md](milestone-1-issues.md), and [good-first-issues.md](good-first-issues.md).
 
----
+## Choose a path
+
+- **Browser only.** Open [Demo Mode](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) in a fresh tab. Check the mode, choose **Lost Ack After Processing ($50)** once and inspect `UNKNOWN`. Choose **Resolve Transfer**. The recipient stays at $550. Reset only affects the local demo.
+- **Offline Java scenario.** With Git and JDK 21, skip Docker. [Install the CLI](#cli-setup), then [verify the scenario](#offline-replay).
+- **Local HTTP stack.** Start Compose below, [install the CLI](#cli-setup) and [resolve a lost reply](#local-recovery). Use a private stack with no other test traffic. Other sections are optional exercises.
+
+Run local commands from the checkout root. Use another terminal for long-running services. If you have no checkout yet, run
+
+```bash
+git clone https://github.com/mhnuk2007/finsim.git
+cd finsim
+```
+
+See [known limitations](known-limitations.md) for differences in balances, replay and snapshots.
 
 ## Prerequisites
 
@@ -21,12 +34,12 @@
 
 You can run FinSim either as a full containerized multi-service stack using Docker Compose, or locally via Gradle.
 
-### Option A: Full Multi-Container Stack (Recommended — Zero Local Setup)
+### Option A: Full stack with Docker Compose
 
 To bring up the entire platform — PostgreSQL 17, FinSim API, Bank A, Bank B, and Sample ATM (`atm-01`) — with a single command:
 
 ```bash
-docker compose up -d
+docker compose up -d --wait
 ```
 
 This orchestrates:
@@ -83,11 +96,13 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-On startup, Flyway automatically runs database migrations (`V1__baseline.sql` through `V11__card_authorizations.sql`), creates the `sandbox` network (USD), and seeds member institutions (`bank-a`, `bank-b`, plus `atm-01` under the `docker` profile).
+Flyway applies database migrations from `V1__baseline.sql` through `V11__card_authorizations.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
 
 ---
 
 ## 2. Start the Sample Participants
+
+Skip this section for the default Compose stack, which already runs both Java banks and the ATM. Use only the probes for services you started. A direct debit or conformance test can change the initial balances.
 
 FinSim includes independent in-memory sample banks implementing the `finsim/v1` participant contract in Java (`samples/bank-java`), Python (`samples/bank-python`), Node.js/TypeScript (`samples/bank-node`), and Go (`samples/bank-go`), plus an independent Java ATM terminal (`samples/atm-java`).
 
@@ -184,25 +199,29 @@ curl -i -X POST http://localhost:9001/finsim/v1/payments \
 
 ---
 
-## 3. Interact with the Registry via the CLI
+<a id="cli-setup"></a>
 
-FinSim includes a CLI to manage institutions and networks. Build the CLI distribution:
+## 3. Install the CLI and inspect the registry
+
+Run one setup block from the repository root. These changes last for the current terminal. Leave `FINSIM_URL` unset for the default `http://localhost:8080`. Check the version before proceeding.
+
+**Bash**
 
 ```bash
 ./gradlew :finsim-cli:installDist
+export PATH="$PWD/finsim-cli/build/install/finsim/bin:$PATH"
+finsim --version
 ```
 
-On Linux/macOS:
-```bash
-alias finsim="$(pwd)/finsim-cli/build/install/finsim/bin/finsim"
-```
+**PowerShell**
 
-On Windows (PowerShell):
 ```powershell
+.\gradlew.bat :finsim-cli:installDist
 Set-Alias finsim "$PWD\finsim-cli\build\install\finsim\bin\finsim.bat"
+finsim --version
 ```
 
-*(Alternatively, run commands directly via `./gradlew :finsim-cli:run --args="<command>"`)*
+Continue to [offline replay](#offline-replay) or [local recovery](#local-recovery). Registry commands below require a running API. Guarded deployments may refuse mutations. Operator-token support in the CLI is [pending](https://github.com/mhnuk2007/finsim/issues/280).
 
 ### List Seeded Institutions and Networks
 
@@ -222,13 +241,18 @@ finsim directory --network sandbox
 
 ### Register and Join a Custom Institution or Network
 
+This optional example assumes the API and your own merchant service run on the host, with the merchant listening on port 9100. For a containerized API, replace `http://localhost:9100` with a URL reachable from the API container. For example, use `http://merchant-x:9100` if you added a `merchant-x` service on the same Compose network. The default stack does not include a merchant. See [registry addresses](registry.md#seed-data) for the sample services.
+
 ```bash
 # Optional: create a custom multi-currency network (idempotent by id)
 finsim networks create --id custom-net --name "Custom Network" --currencies USD,EUR
 
 # Register a custom merchant service
-finsim register --id merchant-x --name "Merchant X" --base-url http://localhost:9100 \
+finsim register --id merchant-x --name "Merchant X" --type MERCHANT --base-url http://localhost:9100 \
   --capabilities ACCOUNT_CREDIT
+
+# Check that the registered type is MERCHANT
+finsim institutions --id merchant-x
 
 # Join it to the sandbox network
 finsim join --network sandbox --institution merchant-x
@@ -278,10 +302,11 @@ FinSim coordinates the workflow:
 
 ### Inspecting Append-Only Execution Traces
 
-Inspect the full lifecycle trace of the payment:
+In Bash, enter the ID returned by the successful payment. In PowerShell, replace the first line with `$tx = Read-Host "Transaction ID"`.
 
 ```bash
-finsim trace <transactionId>
+read -r -p "Transaction ID? " tx
+finsim trace "$tx"
 ```
 
 The trace captures:
@@ -289,41 +314,46 @@ The trace captures:
 - Outbound HTTP participant requests, response status codes, and call durations.
 - Injected faults and rule evaluations.
 
-### Injecting Faults and Handling `UNKNOWN`
+<a id="local-recovery"></a>
 
-In payment networks, network timeouts and uncertain delivery cannot simply be marked "failed" — money may have already left the source account. FinSim makes this failure mode reproducible:
+### Resolve a lost credit reply on the local stack
+
+Use the CLI from section 3. Start from fresh Java participants for the totals below. Earlier payment and verification exercises change balances. Run `finsim fault list` first and check for competing rules. If another test owns a rule, use a separate sandbox.
 
 ```bash
-# 1. Simulate a network timeout on Bank B for 1 call
-finsim fault add --target bank-b --type TIMEOUT --times 1
-
-# (Other fault types include DELAY with --delay <ms> and DUPLICATE_DELIVERY, with optional --probability, --seed, --stage, and --behavior)
-
-# 2. Verify registered fault rules
-finsim fault list
-
-# 3. Attempt a transfer: ends in UNKNOWN (never falsely marked FAILED or REJECTED)
-finsim transfer \
-  --network sandbox \
-  --from bank-a:ACC-1 --to bank-b:ACC-2 \
-  --amount 50.00 --currency USD \
-  --reference DEMO-002
-
-# 4. Inspect the trace: shows debit succeeded, credit timed out, and transfer state is UNKNOWN
-finsim trace <transactionId>
-
-# 5. Retrying while UNKNOWN is blocked with 409 RECONCILIATION_REQUIRED
-# Remove the fault rule (or clear all active rules atomically with `finsim fault clear`):
-finsim fault remove <faultId>
-
-# 6. Reconcile the uncertain transfer via participant status query (ADR 0001):
-finsim resolve <transactionId>
-
-# 7. Check the final trace: shows the query outcome and transition to COMPLETED or REJECTED
-finsim trace <transactionId>
+finsim fault add --target bank-b --type TIMEOUT --stage CREDIT --behavior RESPONSE_LOST_AFTER_PROCESSING --times 1
+finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --json
 ```
 
+Save the `transactionId` returned with `state: UNKNOWN`. The debit and credit each ran once. The switch still needs confirmation. Set the ID using one of the prompts below.
+
+```bash
+read -r -p "Transaction ID? " tx
+```
+
+```powershell
+$tx = Read-Host "Transaction ID"
+```
+
+Run in either shell.
+
+```bash
+finsim trace "$tx"
+finsim resolve "$tx"
+finsim trace "$tx"
+curl http://localhost:9001/sample/accounts
+curl http://localhost:9002/sample/accounts
+```
+
+Expect a timeout, a status lookup confirming the existing credit and `COMPLETED`. ACC-1 at bank-a moves from 1,000 to 950 USD. ACC-2 at bank-b moves from 100 to 150 USD. Resolution adds no second credit. The sample balance route is a Java helper outside the participant contract.
+
+If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A fresh CLI transfer generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`. Stop the stack with `docker compose down`. The database volume persists, while restarted sample banks recreate in-memory state.
+
+<a id="offline-replay"></a>
+
 ### Declarative Scenario DSL & Deterministic Replay
+
+The offline fixture starts at 500 / 100 USD. Its assertions require `UNKNOWN`, then `COMPLETED` and 450 / 150 USD. Use `--verify-replay` for isolated comparisons. The separate `--live` mode cannot verify balances or replay and rejects `ADVANCE_TIME`.
 
 To run reproducible multi-step chaos workflows declaratively from YAML or JSON (including stage-targeted faults like `RESPONSE_LOST_AFTER_PROCESSING` and virtual-clock `startTime` / `ADVANCE_TIME` time-travel steps) and verify canonical trace + exact `BigDecimal` balance equivalence across isolated runs:
 
