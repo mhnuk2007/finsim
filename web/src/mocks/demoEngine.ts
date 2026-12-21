@@ -109,6 +109,7 @@ interface DemoState {
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
   appliedLegs: Map<string, Set<"DEBIT" | "CREDIT" | "REVERSAL">>;
+  rejectedReversals: Map<string, { reasonCode: string; message: string }>;
   pendingRejectionReasons: Map<string, string>;
   statusQueryOverrides: Map<string, DemoStatusQueryOverride>;
   paymentPostOverrides: Map<string, DemoPaymentPostOverride>;
@@ -171,6 +172,7 @@ function createInitialState(): DemoState {
     transfers: new Map(),
     traces: new Map(),
     appliedLegs: new Map(),
+    rejectedReversals: new Map(),
     pendingRejectionReasons: new Map(),
     statusQueryOverrides: new Map(),
     paymentPostOverrides: new Map(),
@@ -702,6 +704,30 @@ function queryDemoLegStatus(
     return { kind: "REJECTED", reasonCode: override.reasonCode };
   }
 
+  if (appliedLookup.leg === "REVERSAL") {
+    const rejected = state.rejectedReversals.get(appliedLookup.txId);
+    if (rejected) {
+      events.push({
+        ...step(24),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: institutionId,
+        request: { method: "GET", path },
+        response: {
+          status: 200,
+          transactionId: queryTxId,
+          leg,
+          paymentStatus: "REJECTED",
+          reasonCode: rejected.reasonCode,
+          provenance: "SYNTHETIC",
+          message: rejected.message,
+        },
+        durationMs: 24,
+      });
+      return { kind: "REJECTED", reasonCode: rejected.reasonCode };
+    }
+  }
+
   const applied = state.appliedLegs.get(appliedLookup.txId)?.has(appliedLookup.leg) ?? false;
   if (applied) {
     events.push({
@@ -922,6 +948,7 @@ function reverseAppliedDebitAndReject(
         toState: "UNKNOWN",
       });
     }
+    state.rejectedReversals.set(txId, { reasonCode: revErrCode, message: revErrMsg });
     state.pendingRejectionReasons.set(txId, reasonCode);
     const updated: TransferResponse = {
       ...transfer,

@@ -981,5 +981,41 @@ describe("Issue #301: ADR 0001 shared four-case recovery fixture and resolution 
     expect(manualReview.pendingAction).toBe("REVERSE_DEBIT");
     expect(manualReview.needsManualReview).toBe(true);
     expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+
+    // Calling resolveTransfer again observes the recorded definitive rejection (no resend / refund)
+    const manualReviewAgain = demoEngine.resolveTransfer(txRejRev.transactionId);
+    expect(manualReviewAgain.state).toBe("UNKNOWN");
+    expect(manualReviewAgain.pendingAction).toBe("REVERSE_DEBIT");
+    expect(manualReviewAgain.needsManualReview).toBe(true);
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+
+    const revEvents = demoEngine.getTrace(txRejRev.transactionId).events;
+    const revStatusQueries = revEvents.filter(
+      (e) =>
+        e.kind === "OUTBOUND_CALL" &&
+        e.stage === "RESOLUTION" &&
+        typeof e.request === "object" &&
+        e.request !== null &&
+        (e.request as { method?: string; path?: string }).method === "GET" &&
+        (e.request as { path?: string }).path ===
+          `/finsim/v1/payments/${txRejRev.transactionId}-rev?leg=CREDIT`,
+    );
+    expect(revStatusQueries).toHaveLength(2);
+    expect(revStatusQueries[1].response).toMatchObject({
+      status: 200,
+      paymentStatus: "REJECTED",
+      reasonCode: "BE04",
+    });
+
+    const revPosts = revEvents.filter(
+      (e) =>
+        e.kind === "OUTBOUND_CALL" &&
+        typeof e.request === "object" &&
+        e.request !== null &&
+        (e.request as { transactionId?: string; reversalOf?: string }).transactionId ===
+          `${txRejRev.transactionId}-rev` &&
+        (e.request as { reversalOf?: string }).reversalOf === txRejRev.transactionId,
+    );
+    expect(revPosts).toHaveLength(2);
   });
 });

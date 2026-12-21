@@ -37,7 +37,7 @@ export default function UnknownReconciliationPage() {
         <h2 className="type-heading">Read the trace before acting</h2>
         <p>Save the transaction ID. For an uncertain debit, check the sender first. For a confirmed debit with a missing credit reply, check the recipient. Resolve uses the existing transfer. A new key can start a separate payment.</p>
         <p>Try the <a className="underline" href="/quickstart#demo">lost credit exercise</a>. Expect UNKNOWN, then a successful status lookup and COMPLETED. The recipient balance stays at $550 after resolution in a fresh Demo tab.</p>
-        <p>For a lost <strong>debit</strong> reply, the Java resolver can continue to the credit. Demo currently reverses that debit instead (<a className="underline" href={`${REPO_ISSUES}/301`}>#301</a>). Use a compliant participant for these cases. Empty status responses can be misread as absence (<a className="underline" href={`${REPO_ISSUES}/305`}>#305</a>).</p>
+        <p>For a lost <strong>debit</strong> reply, both the Java resolver and Demo follow ADR 0001 and continue forward to the credit when the debit was already applied. Empty status responses can still be misread as absence (<a className="underline" href={`${REPO_ISSUES}/305`}>#305</a>).</p>
       </section>
 
       <section>
