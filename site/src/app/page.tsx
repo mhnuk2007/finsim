@@ -47,7 +47,7 @@ export default function HomePage() {
                 <code className="font-mono text-[var(--ink)]">finsim/v1</code> HTTP contract while
                 each participant retains ownership of its own account state.
               </p>
-              <div className="mt-3 font-mono text-sm text-[var(--accent)]">
+              <div className="mt-3 font-mono text-sm [overflow-wrap:anywhere] text-[var(--accent)]">
                 finsim/v1 HTTP/JSON · Independent state ownership
               </div>
             </article>
@@ -67,7 +67,7 @@ export default function HomePage() {
                 to drop the reply after a participant applies the payment. Replay the experiment with{" "}
                 <code className="font-mono text-[var(--ink)]">finsim/scenario/v1</code> fixtures.
               </p>
-              <div className="mt-3 font-mono text-sm text-[var(--accent)]">
+              <div className="mt-3 font-mono text-sm [overflow-wrap:anywhere] text-[var(--accent)]">
                 Seeded PRNG · finsim scenario run &lt;file&gt; --verify-replay
               </div>
             </article>
@@ -83,7 +83,7 @@ export default function HomePage() {
                 <code className="font-mono text-[var(--ink)] [overflow-wrap:anywhere]">409 RECONCILIATION_REQUIRED</code>,
                 and resolves outcomes forward through ADR 0001.
               </p>
-              <div className="mt-3 font-mono text-sm text-[var(--accent)]">
+              <div className="mt-3 font-mono text-sm [overflow-wrap:anywhere] text-[var(--accent)]">
                 ADR 0001 · Zero duplicate credits
               </div>
             </article>
@@ -96,7 +96,7 @@ export default function HomePage() {
                 Inspect state transitions, participant calls, injected faults, and recovery queries
                 through structured execution traces and the Simulation Cockpit.
               </p>
-              <div className="mt-3 font-mono text-sm text-[var(--accent)]">
+              <div className="mt-3 font-mono text-sm [overflow-wrap:anywhere] text-[var(--accent)]">
                 GET /api/v1/transfers/&#123;transactionId&#125;/trace
               </div>
             </article>

@@ -101,7 +101,3 @@ html.dark {
   }
 }
 
-html,
-body {
-  overflow-x: clip;
-}

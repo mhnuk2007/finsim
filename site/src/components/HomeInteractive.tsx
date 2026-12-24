@@ -528,7 +528,7 @@ export function FlightRecorderWalkthrough() {
               </p>
               <Link
                 href="/docs/unknown-reconciliation"
-                className="text-sm font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                className="text-sm font-semibold text-[var(--accent)] hover:underline"
               >
                 Explore UNKNOWN Reconciliation
               </Link>

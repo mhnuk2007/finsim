@@ -30,8 +30,7 @@ def check_recorder_bounds(page, width):
     bounds = page.evaluate(
         """() => {
           const tablist = document.querySelector('[role="tablist"][aria-label="ADR 0001 steps"]');
-          const pre0 = tablist.closest('section').querySelector('pre'); const panel = pre0.parentElement;
-          const pre = pre0;
+          const pre = tablist.closest('section').querySelector('pre'); const panel = tablist.nextElementSibling;
           const rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.right]; };
           return { tablist: rect(tablist), panel: rect(panel), pre: rect(pre),
                    overflowX: getComputedStyle(pre).overflowX,
@@ -44,8 +43,6 @@ def check_recorder_bounds(page, width):
             raise AssertionError(f"Recorder {name} outside viewport {bounds}")
     if bounds["overflowX"] not in ("auto", "scroll"):
         raise AssertionError(f"Recorder example does not scroll internally {bounds}")
-    if bounds["scrollWidth"] < bounds["clientWidth"]:
-        raise AssertionError(f"Recorder example is clipped {bounds}")
 
 def check_recorder(page, origin, theme):
     page.goto(origin)
