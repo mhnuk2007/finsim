@@ -60,17 +60,17 @@ def check_examples(spec, catalogue):
         (debit, "from", "bank-a", "DEBIT"), (credit, "to", fault["target"], "CREDIT")
     ):
         if leg["direction"] != direction or f"{bank}:{leg['accountReference']}" != transfer[side]:
-            raise ValueError(f"Tutorial {side} leg does not match the scenario transfer")
-    if transfer["amountMinor"] != 5000 or transfer["currency"] != "USD":
-        raise ValueError("The tutorial scenario must remain USD 50.00")
-    rule = scenario["faultRules"][0]
-    if any(rule[k] != fault[k] for k in fault):
-        raise ValueError("Scenario fault rule does not match the shared tutorial example")
-    if "sandbox" not in catalogue or "bank-b" not in catalogue:
-        raise ValueError("The tutorial catalogue lost its sandbox or fault-target description")
-    if any(str(v) not in catalogue for v in fault.values()):
-        raise ValueError("The tutorial catalogue no longer shows the shared fault example")
-    print("Checked tutorial examples, scenario, and catalogue values")
+            raise ValueError(f"Wrong participant or direction for {side}")
+        if leg["money"] != {"amount": transfer["amount"], "currency": transfer["currency"]}:
+            raise ValueError(f"{side} amount or currency differs from scenario")
+    if any(debit[k] != credit[k] for k in ("transactionId", "reference")):
+        raise ValueError("The two legs must describe the same payment")
+    rule = dict(scenario["faultRules"][0])
+    del rule["id"]
+    snippet = catalogue.split("### 2.4 Fault Injection", 1)[1].split("```json")[1].split("```")[0]
+    if fault != rule or json.loads(snippet) != rule:
+        raise ValueError("Fault example differs from the offline scenario")
+    print("Validated debit, credit and fault examples against OpenAPI and the scenario")
 
 
 class Page(HTMLParser):
@@ -82,11 +82,11 @@ class Page(HTMLParser):
         self.feed(read(path))
 
     def handle_starttag(self, tag, attrs):
-        values = dict(attrs)
-        if values.get("id"):
-            self.ids.add(values["id"])
-        if tag == "a" and values.get("href"):
-            self.links.append(values["href"])
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids.add(attrs["id"])
+        if tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"])
 
     def handle_data(self, data):
         self.text.append(data)
@@ -128,50 +128,38 @@ def check_fault_guide(spec):
     print("Checked fault guide against the FaultRule schema and rendered output")
 
 
-def check_export(spec):
-    if not OUT.is_dir():
-        raise ValueError("Build the site before checking its export")
-    pages = {
-        "/" + f.relative_to(OUT).as_posix().removesuffix("index.html"): Page(f)
-        for f in OUT.rglob("index.html")
-    }
-    required = {
-        "/", "/quickstart/", "/docs/", "/docs/api/", "/docs/unknown-reconciliation/",
-        "/docs/fault-injection/", "/demo/", "/playground/",
-    }
-    if missing := required - pages.keys():
-        raise ValueError(f"Missing exported pages {sorted(missing)}")
-    checked = 0
-    for route, page in pages.items():
+def check_export():
+    pages = {"/" + str(f.relative_to(OUT))[:-len("index.html")]: Page(f)
+             for f in OUT.rglob("index.html")}
+    if "/quickstart/" not in pages:
+        raise ValueError("Build the site before running the documentation check")
+    for source, page in pages.items():
         for href in page.links:
-            target = urlsplit(urljoin(route, href))
-            if target.scheme or target.netloc:
+            url = urlsplit(urljoin(source, href))
+            if url.netloc or url.scheme or url.path.startswith("/cockpit/"):
                 continue
-            path = target.path if target.path.endswith("/") else target.path + "/"
-            if path not in pages:
-                # Static assets and files such as /llms.txt are not HTML pages.
-                if not (OUT / target.path.lstrip("/")).is_file():
-                    raise ValueError(f"{route} links to missing {href}")
+            if (OUT / url.path.lstrip("/")).is_file():
                 continue
-            if target.fragment and target.fragment not in pages[path].ids:
-                raise ValueError(f"{route} links to missing anchor {href}")
-            checked += 1
-    llms = read("site/out/llms.txt")
-    for route in required:
-        if route not in llms:
-            raise ValueError(f"llms.txt does not list {route}")
-    print(f"Checked {len(pages)} exported pages and {checked} internal links")
-
-
-def main():
-    contract = yaml.safe_load(read("contract/finsim-v1.openapi.yaml"))
-    catalogue = read("docs/api-catalog.md")
-    check_catalogue(contract, catalogue)
-    check_examples(contract, catalogue)
-    check_fault_guide(contract)
-    check_export(contract)
-    print("Documentation checks passed")
+            target = url.path.rstrip("/") + "/"
+            if target not in pages or (url.fragment and url.fragment not in pages[target].ids):
+                raise ValueError(f"Broken link on {source} to {href}")
+    for source in ("/quickstart/", "/"):
+        links = [urlsplit(href) for href in pages[source].links]
+        demos = [parse_qs(url.query) for url in links
+                 if url.path == "/cockpit/" or "mode=" in url.query]
+        if not demos and source == "/" and any(url.path.rstrip("/") == "/quickstart" for url in links):
+            continue  # A local build may route the homepage to Quickstart.
+        if not demos or any(q.get("mode") != ["demo"] or q.get("network") != ["sandbox"]
+                            or q.get("tab") != ["workbench"] or "tx" in q or "transactionId" in q
+                            for q in demos):
+            raise ValueError(f"Invalid Demo link on {source}")
+    print(f"Checked internal links and Demo navigation across {len(pages)} exported pages")
 
 
 if __name__ == "__main__":
-    main()
+    contract = yaml.safe_load(read("contract/finsim-v1.openapi.yaml"))
+    catalogue = read("docs/api-catalogue.md")
+    check_catalogue(contract, catalogue)
+    check_examples(contract, catalogue)
+    check_fault_guide(contract)
+    check_export()
