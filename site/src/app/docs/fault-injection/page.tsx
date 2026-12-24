@@ -79,7 +79,7 @@ export default function FaultInjectionDocsPage() {
           to 1 (default 1), and seed makes a probabilistic rule reproducible. The examples below use times
           1, so only the first matching credit is affected.
         </p>
-        <p>DELAY adds latency (see delayMs above) and DUPLICATE_DELIVERY repeats a leg with its original key.</p>
+        <p>DELAY adds latency (see delayMs above) and DUPLICATE_DELIVERY repeats a leg with its original key.</p></p>
       </section>
       <section className="space-y-4" id="local-rule">
         <h2 className="type-heading">Register one rule locally</h2>
@@ -112,7 +112,7 @@ export default function FaultInjectionDocsPage() {
           sending another one, so there is still exactly 1 credit. In Demo Mode the rule stays in your
           browser, and the Demo defaults differ from the local Java stack: the sender starts at $1000 and
           the recipient at $500, so a $50 lost-reply credit leaves the recipient at $550 before and after
-          Resolve.
+          Resolve.</p>
         </p>
       </section>
       <section className="space-y-4">
