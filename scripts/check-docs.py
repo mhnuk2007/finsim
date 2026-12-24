@@ -88,6 +88,14 @@ class Page(HTMLParser):
             self.links.append(attrs["href"])
 
 
+def check_fault_guide():
+    guide = read("site/src/app/docs/fault-injection/page.tsx")
+    for claim in ("DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL or RESOLVE_REVERSAL", "Leave stage out to match any stage", "applies only to TIMEOUT", "probability is the chance from 0 to 1", "seed makes a probabilistic rule reproducible", "Cockpit / Demo", "Workflow Stage to CREDIT", "Delivery Behavior to RESPONSE_LOST_AFTER_PROCESSING", "Expect UNKNOWN even though bank-b has already credited"):
+        if claim not in guide:
+            raise ValueError(f"Fault guide is missing: {claim}")
+    print("Checked fault guide stage, behavior and Cockpit example")
+
+
 def check_export():
     pages = {"/" + str(f.relative_to(OUT))[:-len("index.html")]: Page(f)
              for f in OUT.rglob("index.html")}
@@ -121,4 +129,5 @@ if __name__ == "__main__":
     catalogue = read("docs/api-catalogue.md")
     check_catalogue(contract, catalogue)
     check_examples(contract, catalogue)
+    check_fault_guide()
     check_export()
