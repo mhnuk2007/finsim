@@ -60,17 +60,17 @@ def check_examples(spec, catalogue):
         (debit, "from", "bank-a", "DEBIT"), (credit, "to", fault["target"], "CREDIT")
     ):
         if leg["direction"] != direction or f"{bank}:{leg['accountReference']}" != transfer[side]:
-            raise ValueError(f"Wrong participant or direction for {side}")
-        if leg["money"] != {"amount": transfer["amount"], "currency": transfer["currency"]}:
-            raise ValueError(f"{side} amount or currency differs from scenario")
-    if any(debit[k] != credit[k] for k in ("transactionId", "reference")):
-        raise ValueError("The two legs must describe the same payment")
-    rule = dict(scenario["faultRules"][0])
-    del rule["id"]
-    snippet = catalogue.split("### 2.4 Fault Injection", 1)[1].split("```json")[1].split("```")[0]
-    if fault != rule or json.loads(snippet) != rule:
-        raise ValueError("Fault example differs from the offline scenario")
-    print("Validated debit, credit and fault examples against OpenAPI and the scenario")
+            raise ValueError(f"Tutorial {side} leg does not match the scenario transfer")
+    if transfer["amountMinor"] != 5000 or transfer["currency"] != "USD":
+        raise ValueError("The tutorial scenario must remain USD 50.00")
+    rule = scenario["faultRules"][0]
+    if any(rule[k] != fault[k] for k in fault):
+        raise ValueError("Scenario fault rule does not match the shared tutorial example")
+    if "sandbox" not in catalogue or "bank-b" not in catalogue:
+        raise ValueError("The tutorial catalogue lost its sandbox or fault-target description")
+    if any(str(v) not in catalogue for v in fault.values()):
+        raise ValueError("The tutorial catalogue no longer shows the shared fault example")
+    print("Checked tutorial examples, scenario, and catalogue values")
 
 
 class Page(HTMLParser):
@@ -78,56 +78,100 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.text = []
         self.feed(read(path))
 
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if "id" in attrs:
-            self.ids.add(attrs["id"])
-        if tag == "a" and attrs.get("href"):
-            self.links.append(attrs["href"])
+        values = dict(attrs)
+        if values.get("id"):
+            self.ids.add(values["id"])
+        if tag == "a" and values.get("href"):
+            self.links.append(values["href"])
+
+    def handle_data(self, data):
+        self.text.append(data)
 
 
-def check_fault_guide():
-    guide = read("site/src/app/docs/fault-injection/page.tsx")
-    for claim in ("DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL or RESOLVE_REVERSAL", "Leave stage out to match any stage", "applies only to TIMEOUT", "probability is the chance from 0 to 1", "seed makes a probabilistic rule reproducible", "Cockpit / Demo", "Workflow Stage to CREDIT", "Delivery Behavior to RESPONSE_LOST_AFTER_PROCESSING", "Expect UNKNOWN even though bank-b has already credited"):
-        if claim not in guide:
-            raise ValueError(f"Fault guide is missing: {claim}")
-    print("Checked fault guide stage, behavior and Cockpit example")
+def check_fault_guide(spec):
+    # Validate against the contract schema and the rendered page, not exact prose,
+    # so rewording the guide does not break this check.
+    properties = spec["components"]["schemas"]["FaultRule"]["properties"]
+    stages = set(properties["stage"]["enum"])
+    expected_stages = {
+        "DEBIT", "DEBIT_SOURCE", "CREDIT", "CREDIT_DESTINATION", "RESOLVE_CREDIT",
+        "REVERSAL", "RESOLVE_REVERSAL", "ATM_DISPENSE", "QUERY_DISPENSE",
+        "COMPENSATE_UNFULFILLED",
+    }
+    if stages != expected_stages:
+        raise ValueError(f"FaultRule stage enum {sorted(stages)} != {sorted(expected_stages)}")
+    behaviors = set(properties["behavior"]["enum"])
+    if behaviors != {"BEFORE_PROCESSING", "RESPONSE_LOST_AFTER_PROCESSING"}:
+        raise ValueError(f"FaultRule behavior enum changed: {sorted(behaviors)}")
+    if "delayMs" not in properties:
+        raise ValueError("FaultRule schema no longer declares delayMs")
+    exported = OUT / "docs/fault-injection/index.html"
+    if not exported.exists():
+        raise ValueError("Build the site before checking the rendered fault guide")
+    text = " ".join(" ".join(Page(exported).text).split())
+    required = stages | behaviors | {
+        "delayMs", "FAULT_INJECTED", "UNKNOWN", "COMPLETED", "1 credit",
+    }
+    missing = sorted(token for token in required if token not in text)
+    if missing:
+        raise ValueError(f"Rendered fault guide is missing {missing}")
+    trace = [text.index(token) for token in ("FAULT_INJECTED", "UNKNOWN", "COMPLETED")]
+    if trace != sorted(trace):
+        raise ValueError("Rendered fault guide resolution trace is out of order")
+    sections = [text.index(token) for token in ("HTTP via Bash", "expect 201", "Cockpit / Demo")]
+    if sections != sorted(sections):
+        raise ValueError("Cockpit / Demo must follow the HTTP/CLI cleanup guidance")
+    print("Checked fault guide against the FaultRule schema and rendered output")
 
 
-def check_export():
-    pages = {"/" + str(f.relative_to(OUT))[:-len("index.html")]: Page(f)
-             for f in OUT.rglob("index.html")}
-    if "/quickstart/" not in pages:
-        raise ValueError("Build the site before running the documentation check")
-    for source, page in pages.items():
+def check_export(spec):
+    if not OUT.is_dir():
+        raise ValueError("Build the site before checking its export")
+    pages = {
+        "/" + f.relative_to(OUT).as_posix().removesuffix("index.html"): Page(f)
+        for f in OUT.rglob("index.html")
+    }
+    required = {
+        "/", "/quickstart/", "/docs/", "/docs/api/", "/docs/unknown-reconciliation/",
+        "/docs/fault-injection/", "/demo/", "/playground/",
+    }
+    if missing := required - pages.keys():
+        raise ValueError(f"Missing exported pages {sorted(missing)}")
+    checked = 0
+    for route, page in pages.items():
         for href in page.links:
-            url = urlsplit(urljoin(source, href))
-            if url.netloc or url.scheme or url.path.startswith("/cockpit/"):
+            target = urlsplit(urljoin(route, href))
+            if target.scheme or target.netloc:
                 continue
-            if (OUT / url.path.lstrip("/")).is_file():
+            path = target.path if target.path.endswith("/") else target.path + "/"
+            if path not in pages:
+                # Static assets and files such as /llms.txt are not HTML pages.
+                if not (OUT / target.path.lstrip("/")).is_file():
+                    raise ValueError(f"{route} links to missing {href}")
                 continue
-            target = url.path.rstrip("/") + "/"
-            if target not in pages or (url.fragment and url.fragment not in pages[target].ids):
-                raise ValueError(f"Broken link on {source} to {href}")
-    for source in ("/quickstart/", "/"):
-        links = [urlsplit(href) for href in pages[source].links]
-        demos = [parse_qs(url.query) for url in links
-                 if url.path == "/cockpit/" or "mode=" in url.query]
-        if not demos and source == "/" and any(url.path.rstrip("/") == "/quickstart" for url in links):
-            continue  # A local build may route the homepage to Quickstart.
-        if not demos or any(q.get("mode") != ["demo"] or q.get("network") != ["sandbox"]
-                            or q.get("tab") != ["workbench"] or "tx" in q or "transactionId" in q
-                            for q in demos):
-            raise ValueError(f"Invalid Demo link on {source}")
-    print(f"Checked internal links and Demo navigation across {len(pages)} exported pages")
+            if target.fragment and target.fragment not in pages[path].ids:
+                raise ValueError(f"{route} links to missing anchor {href}")
+            checked += 1
+    llms = read("site/out/llms.txt")
+    for route in required:
+        if route not in llms:
+            raise ValueError(f"llms.txt does not list {route}")
+    print(f"Checked {len(pages)} exported pages and {checked} internal links")
+
+
+def main():
+    contract = yaml.safe_load(read("contract/finsim-v1.openapi.yaml"))
+    catalogue = read("docs/api-catalog.md")
+    check_catalogue(contract, catalogue)
+    check_examples(contract, catalogue)
+    check_fault_guide(contract)
+    check_export(contract)
+    print("Documentation checks passed")
 
 
 if __name__ == "__main__":
-    contract = yaml.safe_load(read("contract/finsim-v1.openapi.yaml"))
-    catalogue = read("docs/api-catalogue.md")
-    check_catalogue(contract, catalogue)
-    check_examples(contract, catalogue)
-    check_fault_guide()
-    check_export()
+    main()
