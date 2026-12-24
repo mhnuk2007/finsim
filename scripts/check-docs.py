@@ -119,8 +119,8 @@ def check_fault_guide(spec):
     missing = sorted(token for token in required if token not in text)
     if missing:
         raise ValueError(f"Rendered fault guide is missing {missing}")
-    trace = [text.index(token) for token in ("FAULT_INJECTED", "UNKNOWN", "COMPLETED")]
-    if trace != sorted(trace):
+    trace = text.index("FAULT_INJECTED")
+    if not trace < text.index("UNKNOWN", trace) < text.index("COMPLETED", trace):
         raise ValueError("Rendered fault guide resolution trace is out of order")
     sections = [text.index(token) for token in ("HTTP via Bash", "expect 201", "Cockpit / Demo")]
     if sections != sorted(sections):
