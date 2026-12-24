@@ -79,7 +79,7 @@ export default function FaultInjectionDocsPage() {
           to 1 (default 1), and seed makes a probabilistic rule reproducible. The examples below use times
           1, so only the first matching credit is affected.
         </p>
-        <p>DELAY adds latency (see delayMs above) and DUPLICATE_DELIVERY repeats a leg with its original key.</p>.</p></p>
+        <p>DELAY adds latency (see delayMs above) and DUPLICATE_DELIVERY repeats a leg with its original key.</p>
       </section>
       <section className="space-y-4" id="local-rule">
         <h2 className="type-heading">Register one rule locally</h2>
@@ -105,14 +105,14 @@ export default function FaultInjectionDocsPage() {
         <h3 className="font-semibold">Cockpit / Demo</h3>
         <p>
           Open Fault Rules and set Target Institution to bank-b, Fault Type to TIMEOUT, Workflow Stage
-          (optional) to CREDIT, Delivery Behavior (TIMEOUT only) to RESPONSE_LOST_AFTER_PROCESSING, and
-          Times and Probability to 1. Choose Inject Fault Rule, then go to the Workbench, set the amount to
+          (optional) to CREDIT, Delivery Behavior to RESPONSE_LOST_AFTER_PROCESSING, and
+          Times (optional) and Probability (0–1) to 1. Choose Inject Fault Rule, then go to the Workbench, set the amount to
           $50, and choose Send Transfer yourself (rather than a $50 chaos preset). Expect UNKNOWN even
-          though bank-b has already credited ACC-2; Resolve confirms that existing credit instead of
+          though bank-b has already credited ACC-2; Resolve Transfer confirms that existing credit instead of
           sending another one, so there is still exactly 1 credit. In Demo Mode the rule stays in your
           browser, and the Demo defaults differ from the local Java stack: the sender starts at $1000 and
           the recipient at $500, so a $50 lost-reply credit leaves the recipient at $550 before and after
-          Resolve.
+          Resolve Transfer.
         </p>
       </section>
       <section className="space-y-4">
