@@ -61,7 +61,7 @@ export default function HomePage() {
                 <code className="font-mono text-[var(--ink)]">DELAY</code>,{" "}
                 <code className="font-mono text-[var(--ink)]">TIMEOUT</code>, or{" "}
                 <code className="font-mono text-[var(--ink)]">DUPLICATE_DELIVERY</code> rules. Set a timeout to{" "}
-                <code className="font-mono text-[var(--ink)]">
+                <code className="font-mono text-[var(--ink)] [overflow-wrap:anywhere]">
                   RESPONSE_LOST_AFTER_PROCESSING
                 </code>{" "}
                 to drop the reply after a participant applies the payment. Replay the experiment with{" "}
@@ -80,7 +80,7 @@ export default function HomePage() {
                 A timeout never proves a payment failed. FinSim isolates uncertain transactions in{" "}
                 <code className="font-mono text-[var(--ink)]">UNKNOWN</code>, blocks unsafe retries
                 with{" "}
-                <code className="font-mono text-[var(--ink)]">409 RECONCILIATION_REQUIRED</code>,
+                <code className="font-mono text-[var(--ink)] [overflow-wrap:anywhere]">409 RECONCILIATION_REQUIRED</code>,
                 and resolves outcomes forward through ADR 0001.
               </p>
               <div className="mt-3 font-mono text-sm text-[var(--accent)]">
@@ -179,7 +179,7 @@ export default function HomePage() {
               </h3>
               <p className="mt-2 text-base text-[var(--muted)]">
                 Use a gateway sandbox to check vendor integration. In FinSim, select a payment stage for{" "}
-                <code className="font-mono text-[var(--ink)]">RESPONSE_LOST_AFTER_PROCESSING</code>{" "}
+                <code className="font-mono text-[var(--ink)] [overflow-wrap:anywhere]">RESPONSE_LOST_AFTER_PROCESSING</code>{" "}
                 and replay the same scenario in CI.
               </p>
             </div>
