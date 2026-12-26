@@ -97,6 +97,12 @@ const AVAILABLE_M2 = [
     refText: "#306 / #338 / #343–#346 / #401–#407",
     extra: { label: "database.md", href: `${REPO_BLOB}/docs/database.md` },
   },
+  {
+    label: "Shared PaymentLegEvidence scenario validation, operation-aware ATM/transfer idempotency, and responsive header scrolling with Playwright CI checks",
+    href: `${REPO_PULLS}/410`,
+    refText: "#356 / #358 / #375 / #409–#411",
+    extra: { label: "api-catalogue.md", href: `${REPO_BLOB}/docs/api-catalogue.md` },
+  },
 ];
 
 const INTERFACES = [
