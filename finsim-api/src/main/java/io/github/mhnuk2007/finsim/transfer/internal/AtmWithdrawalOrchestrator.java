@@ -1213,8 +1213,28 @@ public class AtmWithdrawalOrchestrator {
         } else if (decision.faultType() == FaultType.DELAY && decision.delayMs() > 0) {
           sleepQuietly(decision.delayMs());
         } else if (decision.faultType() == FaultType.DUPLICATE_DELIVERY) {
-          participantClient.applyLeg(baseUrl, idempotencyKey, payload);
-        }
+  long firstStart = System.currentTimeMillis();
+  Instant firstCallAt = clock.instant();
+
+  PaymentCallOutcome firstOutcome =
+      participantClient.applyLeg(baseUrl, idempotencyKey, payload);
+
+  long firstDurationMs = System.currentTimeMillis() - firstStart;
+
+  if (traceRecorder != null) {
+    traceRecorder.recordOutboundCall(
+        transactionId,
+        stage,
+        targetInstitutionId,
+        payload,
+        firstOutcome,
+        firstDurationMs,
+        firstCallAt);
+  }
+
+  start = System.currentTimeMillis();
+  callAt = clock.instant();
+}
       }
     }
 
@@ -1273,8 +1293,28 @@ public class AtmWithdrawalOrchestrator {
         } else if (decision.faultType() == FaultType.DELAY && decision.delayMs() > 0) {
           sleepQuietly(decision.delayMs());
         } else if (decision.faultType() == FaultType.DUPLICATE_DELIVERY) {
-          participantClient.dispenseCash(baseUrl, idempotencyKey, payload);
-        }
+  long firstStart = System.currentTimeMillis();
+  Instant firstCallAt = clock.instant();
+
+  AtmCallOutcome firstOutcome =
+      participantClient.dispenseCash(baseUrl, idempotencyKey, payload);
+
+  long firstDurationMs = System.currentTimeMillis() - firstStart;
+
+  if (traceRecorder != null) {
+    traceRecorder.recordOutboundCall(
+        transactionId,
+        stage,
+        atmId,
+        payload,
+        firstOutcome,
+        firstDurationMs,
+        firstCallAt);
+  }
+
+  start = System.currentTimeMillis();
+  callAt = clock.instant();
+}
       }
     }
 
