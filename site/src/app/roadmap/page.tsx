@@ -103,6 +103,12 @@ const AVAILABLE_M2 = [
     refText: "#356 / #358 / #375 / #409–#411",
     extra: { label: "api-catalogue.md", href: `${REPO_BLOB}/docs/api-catalogue.md` },
   },
+  {
+    label: "Cockpit edge query-preserving redirects & missing-bundle 404s, WCAG 2.5.3 accessible names, CLI EXIT_INCOMPLETE=3, and Demo storage-denied fallback",
+    href: `${REPO_PULLS}/416`,
+    refText: "#349 / #368 / #374 / #382–#383 / #413–#417",
+    extra: { label: "roadmap.md", href: `${REPO_BLOB}/docs/roadmap.md` },
+  },
 ];
 
 const INTERFACES = [
