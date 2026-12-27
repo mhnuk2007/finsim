@@ -96,6 +96,16 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Cockpit motion in Chromium
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python scripts/check-cockpit-motion.py
+
       - name: Check if web/ changed for Docker build
         id: web-changes
         run: |

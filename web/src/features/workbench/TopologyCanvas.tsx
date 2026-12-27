@@ -20,6 +20,7 @@ import {
   type StatusPillInfo,
 } from "@/features/workbench/topologyPresentation";
 import { cn, formatMoney } from "@/lib/utils";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 
 interface BankNodeData {
   institution: Institution;
@@ -51,7 +52,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
   return (
     <div
       className={cn(
-        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition dark:bg-slate-900 dark:text-slate-100",
+        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
         hasFault
           ? "border-rose-500 shadow-rose-500/10 ring-1 ring-rose-500"
           : isSource || isDest
@@ -118,7 +119,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
       <button
         type="button"
         onClick={() => onQuickToggleTimeout(institution.id)}
-        className="mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
+        className="mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
         title={
           faults.some((fault) => fault.type === "TIMEOUT")
             ? "Click to clear TIMEOUT fault"
@@ -179,6 +180,7 @@ export function TopologyCanvas({
   balances,
   currency = "USD",
 }: TopologyCanvasProps) {
+  const reducedMotion = useReducedMotion();
   const [isDark, setIsDark] = useState(() =>
     typeof document !== "undefined"
       ? document.documentElement.classList.contains("dark")
@@ -269,7 +271,7 @@ export function TopologyCanvas({
         sourceHandle: isLeft ? "right-src" : "hub-right-src",
         target: isLeft ? "finsim-hub" : inst.id,
         targetHandle: isLeft ? "hub-left-tgt" : "left-tgt",
-        animated: Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
+        animated: !reducedMotion && Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
         label: edgeLabel,
         labelStyle: {
           fill: isDark ? "#ff8559" : "#c6410d",
@@ -294,7 +296,7 @@ export function TopologyCanvas({
     });
 
     return { nodes: builtNodes, edges: builtEdges };
-  }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark]);
+  }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark, reducedMotion]);
 
   const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(balances)}`;
   const hasManyNodes = participants.length > 2;
@@ -319,7 +321,7 @@ export function TopologyCanvas({
         panOnDrag={hasManyNodes}
         zoomOnScroll={hasManyNodes}
       >
-        <AutoFitView layoutKey={layoutKey} />
+        <AutoFitView layoutKey={layoutKey} reducedMotion={reducedMotion} />
         <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
         <Controls showInteractive={false} />
       </ReactFlow>
@@ -327,15 +329,19 @@ export function TopologyCanvas({
   );
 }
 
-function AutoFitView({ layoutKey }: { layoutKey: string }) {
+function AutoFitView({ layoutKey, reducedMotion }: { layoutKey: string; reducedMotion: boolean }) {
   const { fitView } = useReactFlow();
 
   useEffect(() => {
+    if (reducedMotion) {
+      void fitView({ padding: 0.18, duration: 0 });
+      return;
+    }
     const id = window.requestAnimationFrame(() => {
       fitView({ padding: 0.18, duration: 150 });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [fitView, layoutKey]);
+  }, [fitView, layoutKey, reducedMotion]);
 
   return null;
 }
