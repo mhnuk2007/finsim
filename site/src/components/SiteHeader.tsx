@@ -48,12 +48,12 @@ export function SiteHeader() {
             : "bg-[var(--nav-bg)] backdrop-blur-md border-[var(--border)]"
         }`}
       >
-        <div className="w-full max-w-[1200px] mx-auto px-6 flex items-center justify-between gap-6">
+        <div className="w-full max-w-[1200px] mx-auto px-[12px] sm:px-6 flex items-center justify-between gap-[8px] sm:gap-6">
           <Link
             href="/"
-            className="inline-flex items-center gap-2.5 text-[1.2rem] font-bold tracking-[-0.03em] whitespace-nowrap"
+            className="inline-flex items-center gap-[8px] text-[1.2rem] font-bold tracking-[-0.03em] whitespace-nowrap"
           >
-            <BrandMark />
+            <BrandMark className="h-[28px] w-[28px]" />
             <span>FinSim</span>
           </Link>
 
@@ -86,14 +86,14 @@ export function SiteHeader() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-[8px]">
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle color theme"
-              className="h-9 w-9 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] inline-flex items-center justify-center hover:border-[var(--accent)] transition-colors duration-150"
+              className="h-[36px] w-[36px] rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] inline-flex items-center justify-center hover:border-[var(--accent)] transition-colors duration-150"
             >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {isDark ? <Sun className="h-[16px] w-[16px]" /> : <Moon className="h-[16px] w-[16px]" />}
             </button>
 
             <button
@@ -101,9 +101,9 @@ export function SiteHeader() {
               onClick={() => setMobileOpen((v) => !v)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileOpen}
-              className="lg:hidden h-9 w-9 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] inline-flex items-center justify-center hover:border-[var(--accent)] transition-colors duration-150"
+              className="lg:hidden h-[36px] w-[36px] rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] inline-flex items-center justify-center hover:border-[var(--accent)] transition-colors duration-150"
             >
-              {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {mobileOpen ? <X className="h-[16px] w-[16px]" /> : <Menu className="h-[16px] w-[16px]" />}
             </button>
           </div>
         </div>
@@ -111,7 +111,7 @@ export function SiteHeader() {
 
       {mobileOpen && (
         <div className="fixed top-[68px] left-0 right-0 z-30 lg:hidden max-h-[calc(100dvh-68px)] overflow-y-auto overscroll-contain bg-[var(--surface-elevated)] border-b border-[var(--border)] px-6 py-4 text-[var(--ink)]">
-          <nav className="flex flex-col divide-y divide-[var(--border)]">
+          <nav aria-label="Mobile navigation" className="flex flex-col divide-y divide-[var(--border)]">
             {NAV_ITEMS.map((item) => (
               <Link
                 key={item.href}

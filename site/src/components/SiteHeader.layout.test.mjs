@@ -27,3 +27,7 @@ test("header menu scrolls internally and switches layout at lg", () => {
   assert.ok(toggle, "mobile toggle button not found");
   assert.match(toggle[1], /lg:hidden/, `mobile toggle must hide at lg: "${toggle[1]}"`);
 });
+
+test("mobile navigation has its own accessible name", () => {
+  assert.match(source, /<nav aria-label="Mobile navigation" className="flex flex-col/);
+});
