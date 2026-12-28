@@ -141,16 +141,32 @@ def check_header_breakpoints(page, origin):
     menu = page.get_by_role("button", name="Toggle navigation menu")
     theme = page.get_by_role("button", name="Toggle color theme")
     brand = page.get_by_role("link", name="FinSim", exact=True).first
-    for width in (768, 1023, 1024):
+    for width, size in ((768, 100), (1023, 100), (1024, 100), (1023, 200), (1024, 200), (1024, 100)):
         page.set_viewport_size({"width": width, "height": 850})
+        page.evaluate("(size) => document.documentElement.style.fontSize = size + '%'", size)
+        page.evaluate("() => document.fonts.ready")
         check_width(page)
-        if width < 1024:
+        brand.focus()
+        check_inside(brand, width, 68, "Brand")
+        if width < 1024 or size == 200:
             expect(desktop_nav).to_be_hidden()
             expect(menu).to_be_visible()
+            for control in (theme, menu):
+                page.keyboard.press("Tab")
+                expect(control).to_be_focused()
+                check_inside(control, width, 68, "Compact header control")
+            page.keyboard.press("Enter")
+            mobile = page.get_by_role("navigation", name="Mobile navigation")
+            expect(mobile).to_be_visible()
+            for link in mobile.get_by_role("link").all():
+                page.keyboard.press("Tab")
+                expect(link).to_be_focused()
+                check_inside(link, width, 850, "Focused mobile link", top=68)
+            menu.click()
+            expect(mobile).to_be_hidden()
         else:
             expect(desktop_nav).to_be_visible()
             expect(menu).to_be_hidden()
-            brand.focus()
             links = desktop_nav.get_by_role("link").all()
             if not links:
                 raise AssertionError("Desktop navigation has no links")
