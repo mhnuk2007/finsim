@@ -54,10 +54,13 @@ To inspect a private Java Compose stack manually, read `/sample/accounts` on por
 SELECT a.simulation_run_id, a.institution_id, a.account_reference, a.settled_balance
 FROM accounts a
 JOIN simulation_state s ON s.active_run_id = a.simulation_run_id
-WHERE a.currency = 'USD'
+WHERE s.lifecycle_status = 'ACTIVE'
+  AND a.currency = 'USD'
   AND (a.institution_id, a.account_reference) IN (('bank-a', 'ACC-1'), ('bank-b', 'ACC-2'))
 ORDER BY a.institution_id;
 ```
+
+After [#473](https://github.com/mhnuk2007/finsim/pull/473) (`V16`), `simulation_state.active_run_id` identifies the **target** run while `lifecycle_status` is `RESTORE_PENDING` or `FAILED_RESTORE`. Filter on `s.lifecycle_status = 'ACTIVE'`, verify the returned `simulation_run_id` matches the expected run, and treat an empty result as an inconclusive checkpoint rather than zero balances.
 
 ## What to check in the Cockpit
 
@@ -82,4 +85,10 @@ The following risks come from code review. Test with disposable stub banks befor
 
 ## Scale and shared deployments
 
-The published [lifecycle benchmark](architecture/simulation-lifecycle.md) measures snapshot capture, restore and reset. Transfer throughput, authorization connection occupancy, trace costs and rule contention need separate [local measurements](https://github.com/mhnuk2007/finsim/issues/324). Use a private stack for load tests. Review [deployment controls](../SECURITY.md) before enabling shared writes. Hosted rate limits and cleanup are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
+Three published local measurement studies are available:
+
+- [Simulation lifecycle benchmark](architecture/simulation-lifecycle.md) — snapshot capture, restore and reset.
+- [Payment load benchmark](architecture/payment-load.md) ([#324](https://github.com/mhnuk2007/finsim/issues/324)) — transfers, recovery and authorization capture using local in-process participant doubles (excludes external HTTP processing).
+- [Capture pool study](architecture/capture-pool.md) ([#325](https://github.com/mhnuk2007/finsim/issues/325)) — database connection occupancy during authorization capture settlement (`V15`).
+
+Trace transaction costs and active-rule contention still need separate measurements ([#326](https://github.com/mhnuk2007/finsim/issues/326), [#327](https://github.com/mhnuk2007/finsim/issues/327)). Use a private stack for load tests. Review [deployment controls](../SECURITY.md) before enabling shared writes. Hosted rate limits and cleanup are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).

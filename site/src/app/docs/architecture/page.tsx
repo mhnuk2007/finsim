@@ -86,8 +86,10 @@ export default function ArchitectureDocsPage() {
           snapshot/lifecycle metadata (<code className="font-mono">V10</code>), card authorizations
           (<code className="font-mono">V11</code>), transfer history indexes (
           <code className="font-mono">V12</code>), legacy table cleanup (
-          <code className="font-mono">V13</code>), and journal &amp; ATM commit invariants (
-          <code className="font-mono">V14</code>) via Flyway migrations. Running{" "}
+          <code className="font-mono">V13</code>), journal &amp; ATM commit invariants (
+          <code className="font-mono">V14</code>), durable capture settlement ownership (
+          <code className="font-mono">V15</code>), and interrupted simulation run tracking (
+          <code className="font-mono">V16</code>) via Flyway migrations. Running{" "}
           <code className="font-mono">docker compose up -d</code> boots PostgreSQL 17, the FinSim
           API, two Java sample banks (<code className="font-mono">bank-a</code> and{" "}
           <code className="font-mono">bank-b</code>), and the Java ATM participant (

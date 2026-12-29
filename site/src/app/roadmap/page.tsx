@@ -109,6 +109,12 @@ const AVAILABLE_M2 = [
     refText: "#349 / #368 / #374 / #382–#383 / #413–#417",
     extra: { label: "roadmap.md", href: `${REPO_BLOB}/docs/roadmap.md` },
   },
+  {
+    label: "Local payment load benchmark, V15 capture settlement ownership, Playwright Demo Mode smoke tests, topology/Traces/stage-validation fixes, and V16 durable pending activation",
+    href: `${REPO_PULLS}/473`,
+    refText: "#324–#325 / #359–#360 / #363 / #365 / #419 / #421 / #440–#444 / #449 / #453–#454 / #462 / #473",
+    extra: { label: "simulation-lifecycle.md", href: `${REPO_BLOB}/docs/architecture/simulation-lifecycle.md` },
+  },
 ];
 
 const INTERFACES = [

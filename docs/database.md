@@ -22,7 +22,9 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V12__transfer_history_indexes.sql` adds composite history indexes on `transfers` for run-scoped paginated listing (`GET /api/v1/transfers`) for [#170](https://github.com/mhnuk2007/finsim/issues/170) / [#334](https://github.com/mhnuk2007/finsim/pull/334).
   - `finsim-api/src/main/resources/db/migration/V13__drop_legacy_institutions.sql` drops the orphaned unmapped `institutions` table from `V1__baseline.sql` (superseded by `registry_institutions` in `V2__registry.sql`) for [#62](https://github.com/mhnuk2007/finsim/issues/62).
   - `finsim-api/src/main/resources/db/migration/V14__enforce_journal_commit_invariants.sql` preflights existing rows and adds composite foreign keys (`fk_postings_entry_run`, `fk_postings_account_run_currency`), `journal_entries.created_xid` (`xid8`) with sealing trigger `trg_journal_postings_entry_unsealed`, deferred empty-header completeness trigger `chk_journal_entry_has_postings` (`posting_count = 0`; single-line entries fall through to `V9`'s `chk_journal_postings_balanced`), and `atm_withdrawals` cash conservation `CHECK` constraints for [#346](https://github.com/mhnuk2007/finsim/issues/346) / [#406](https://github.com/mhnuk2007/finsim/pull/406).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V15__capture_settlement_owner.sql`: adds durable capture settlement ownership columns (`settlement_owner`, `settlement_boot`) and the `capture_owner_consistency` `CHECK` constraint on `authorization_captures` so database connections are released during participant calls and interrupted work can be recovered across boots for [#325](https://github.com/mhnuk2007/finsim/issues/325) / [#441](https://github.com/mhnuk2007/finsim/pull/441).
+  - `finsim-api/src/main/resources/db/migration/V16__interrupted_simulation_runs.sql`: adds nullable `simulation_state.source_run_id` and creates `simulation_interrupted_runs` so restore and reset keep `RESTORE_PENDING` committed until activation finishes and preserve interrupted transition diagnostics across recovery and startup for [#360](https://github.com/mhnuk2007/finsim/issues/360) / [#473](https://github.com/mhnuk2007/finsim/pull/473).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -211,7 +213,7 @@ Append-only debit/credit posting lines (the sole source of financial truth), pro
 ### Card Authorizations (V11)
 
 - `authorizations` stores the cardholder, merchant, state, virtual deadline, and scale-8 monetary amounts for each run. Its composite primary key is `(simulation_run_id, id)`. The runtime serializes monetary transitions with row locks.
-- `authorization_captures` records each attempt's stable transfer ID, amount, outcome, and final-capture flag. A partial unique index allows one unsettled attempt per authorization. Restored holds retain their completed transfer links to historical runs.
+- `authorization_captures` records each attempt's stable transfer ID, amount, outcome, and final-capture flag. A partial unique index allows one unsettled attempt per authorization. Restored holds retain their completed transfer links to historical runs. `V15__capture_settlement_owner.sql` adds `settlement_owner` (`UUID`), `settlement_boot` (`VARCHAR(64)`), and `capture_owner_consistency` (`CHECK` requiring both columns to be either both `NULL` or both non-`NULL` with `outcome IN ('PENDING', 'UNKNOWN')` and a non-`NULL` `idempotency_key`).
 - `authorization_events` stores virtual and wall timestamps, request fingerprints, and the original idempotent responses. Create keys are unique within the run. Capture and void share a key namespace within each authorization and run.
 - `transfers.settles_authorization_hold` routes successful local settlement through the hold owner. Its default preserves ordinary transfer accounting for existing rows.
 
@@ -225,8 +227,9 @@ Single-row pointer tracking the active `simulation_run_id`, boot affinity, and l
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | `INT` | `PRIMARY KEY CHECK (id = 1)` | Singleton row guard |
-| `active_run_id` | `VARCHAR(64)` | `NOT NULL` | Active `simulation_run_id` pointer |
-| `lifecycle_status` | `VARCHAR(32)` | `NOT NULL CHECK (lifecycle_status IN ('ACTIVE', 'RESTORE_PENDING', 'FAILED_RESTORE'))` | Lifecycle guard state |
+| `active_run_id` | `VARCHAR(64)` | `NOT NULL` | Active `simulation_run_id` while `ACTIVE`; **target** run ID while `RESTORE_PENDING` or `FAILED_RESTORE` (`V16`) |
+| `source_run_id` | `VARCHAR(64)` | Nullable | Live run ID at the start of a transition (`V16`); cleared to `NULL` on clean `ACTIVE` and left `NULL` for pre-`V16` legacy rows |
+| `lifecycle_status` | `VARCHAR(32)` | `NOT NULL CHECK (lifecycle_status IN ('ACTIVE', 'RESTORE_PENDING', 'FAILED_RESTORE'))` | Lifecycle guard state (`RESTORE_PENDING` stays committed through participant activation; `FAILED_RESTORE` blocks mutations until recovery reset) |
 | `boot_id` | `VARCHAR(64)` | `NOT NULL` | Originating JVM boot identifier |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last update timestamp |
 
@@ -246,6 +249,18 @@ Persisted named simulation snapshots carrying source lineage, boot affinity, ser
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
 
 *Index*: `idx_simulation_snapshots_created_at` on `created_at DESC`.
+
+#### `simulation_interrupted_runs` (`V16__interrupted_simulation_runs.sql`)
+Archives the superseded `RESTORE_PENDING` or `FAILED_RESTORE` row from `simulation_state` inside the same transaction that startup initialization or a recovery reset replaces it, so abandoned activations remain distinguishable from successful runs.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `target_run_id` | `VARCHAR(64)` | `PRIMARY KEY` | Interrupted transition target run ID (`simulation_state.active_run_id`) |
+| `source_run_id` | `VARCHAR(64)` | Nullable | Live run ID when the transition began (`NULL` for pre-`V16` legacy rows) |
+| `boot_id` | `VARCHAR(64)` | `NOT NULL` | Originating JVM boot identifier |
+| `lifecycle_status` | `VARCHAR(32)` | `NOT NULL CHECK (lifecycle_status IN ('RESTORE_PENDING', 'FAILED_RESTORE'))` | Last durable status before superseding |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Timestamp of the last durable state update |
+| `superseded_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | When startup or recovery reset archived the row |
 
 ---
 
@@ -340,7 +355,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V11`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V16`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:
