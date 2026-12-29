@@ -71,6 +71,10 @@ def collect_diagnostics(page, preference, console_messages):
         }""",
         preference,
     )
+    for group in ("animations", "edgeAnimations"):
+        for animation in dom[group]:
+            if animation["iterations"] == float("inf"):
+                animation["iterations"] = "infinite"
     dom["consoleMessages"] = list(console_messages)
     return dom
 
@@ -194,9 +198,9 @@ def check_motion(browser, preference, iteration=1):
             print(f"Warning: could not capture screenshot {prefix.name}.png: {shot_err}")
         try:
             diag = collect_diagnostics(page, preference, console_messages)
-            Path(f"{prefix}.json").write_text(json.dumps(diag, indent=2) + "\n", encoding="utf-8")
+            Path(f"{prefix}.json").write_text(json.dumps(diag, indent=2, allow_nan=False) + "\n", encoding="utf-8")
             print(f"Motion check diagnostics ({preference}, run {iteration}):")
-            print(json.dumps(diag, indent=2))
+            print(json.dumps(diag, indent=2, allow_nan=False))
         except Exception as diag_err:
             print(f"Warning: could not collect diagnostics: {diag_err}")
         raise
