@@ -378,7 +378,7 @@ If the transfer remains `UNKNOWN`, check bank health and [the decision table](ad
 
 ### Declarative Scenario DSL & Deterministic Replay
 
-The offline fixture starts at 500 / 100 USD. Its assertions require `UNKNOWN`, then `COMPLETED` and 450 / 150 USD. Use `--verify-replay` for isolated comparisons. The separate `--live` mode cannot verify balances or replay and rejects `ADVANCE_TIME`.
+The offline fixture starts at 500 / 100 USD. Its assertions require `UNKNOWN`, then `COMPLETED` and 450 / 150 USD. Use `--verify-replay` for isolated comparisons. The separate `--live` mode cannot verify balances or replay and rejects `ADVANCE_TIME`. When a `--live` scenario includes required balance assertions and no other assertion fails, the CLI reports `INCOMPLETE` and exits with **`3`** (`EXIT_INCOMPLETE`) rather than `0` — real assertion failures exit **`1`**. In `--json` mode, check `passed` (`false`), `status` (`"INCOMPLETE"`), `incomplete` (`true`), and `skippedBalanceAssertions`.
 
 To run reproducible multi-step chaos workflows declaratively from YAML or JSON (including stage-targeted faults like `RESPONSE_LOST_AFTER_PROCESSING` and virtual-clock `startTime` / `ADVANCE_TIME` time-travel steps) and verify canonical trace + exact `BigDecimal` balance equivalence across isolated runs:
 

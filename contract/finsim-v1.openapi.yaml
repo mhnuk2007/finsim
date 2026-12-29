@@ -1090,6 +1090,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SimulationTransitionResponse" }
+              example:
+                simulationRunId: run-ef567890
+                snapshotId: null
+                lifecycleStatus: ACTIVE
+                virtualNow: "2026-01-01T00:00:00Z"
+                durationMs: 18
         "403":
           description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
           content:
@@ -1112,16 +1118,27 @@ paths:
       operationId: getSimulationStatus
       summary: Inspect active simulation run and lifecycle state.
       description: |
-        Read-only view of the active `simulationRunId`, `lifecycleStatus` (`ACTIVE`,
+        Read-only view of the last active run ID (`activeRunId`), `lifecycleStatus` (`ACTIVE`,
         `RESTORE_PENDING`, or `FAILED_RESTORE`), process `bootId`, current `virtualNow`, active
         in-flight permit count, draining state, and whether mutating simulation controls are
         enabled (`controlEnabled`).
+        Note: `POST /api/v1/simulations/reset` and restore return `simulationRunId` for the
+        target transition run, while `GET /api/v1/simulations/status` returns `activeRunId`
+        (keeping the last active run until activation finishes; see `docs/architecture/simulation-lifecycle.md`).
       responses:
         "200":
           description: Current simulation lifecycle status.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SimulationStatusResponse" }
+              example:
+                activeRunId: run-abcd1234
+                lifecycleStatus: ACTIVE
+                bootId: 9ed416e5-7d34-4a22-a61c-8de4d32e940a
+                virtualNow: "2026-01-01T00:00:00Z"
+                inFlightOperations: 0
+                draining: false
+                controlEnabled: true
 
 components:
   parameters:
