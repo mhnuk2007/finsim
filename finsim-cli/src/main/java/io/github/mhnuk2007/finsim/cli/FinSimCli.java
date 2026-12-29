@@ -385,14 +385,15 @@ public class FinSimCli implements Runnable {
           spec.commandLine().getOut().println("[" + phase.status() + "] " + phase.name());
           for (String detail : phase.details()) spec.commandLine().getOut().println("  " + detail);
         }
-        spec.commandLine()
-            .getOut()
-            .println(
-                result.passed()
-                    ? "All 7 conformance phases PASSED."
-                    : "Participant verification FAILED.");
+        spec.commandLine().getOut().println(verificationSummary(result));
       }
       return result.passed() ? 0 : EXIT_FAILED;
+    }
+
+    static String verificationSummary(ParticipantVerifier.Result result) {
+      return result.passed()
+          ? "All " + result.phases().size() + " conformance phases PASSED."
+          : "Participant verification FAILED.";
     }
   }
 

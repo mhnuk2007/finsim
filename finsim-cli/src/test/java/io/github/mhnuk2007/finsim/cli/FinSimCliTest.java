@@ -126,6 +126,29 @@ class FinSimCliTest {
   }
 
   @Test
+  void verifySummaryUsesActualPhaseCount() {
+    var eightPhases =
+        java.util.stream.IntStream.rangeClosed(1, 8)
+            .mapToObj(i -> new ParticipantVerifier.Phase("Phase " + i, "PASS", List.of()))
+            .toList();
+    var eightResult =
+        new ParticipantVerifier.Result("http://localhost:9001", true, 12L, eightPhases);
+    assertThat(FinSimCli.Verify.verificationSummary(eightResult))
+        .isEqualTo("All 8 conformance phases PASSED.");
+
+    var threePhases = eightPhases.subList(0, 3);
+    var threeResult =
+        new ParticipantVerifier.Result("http://localhost:9001", true, 5L, threePhases);
+    assertThat(FinSimCli.Verify.verificationSummary(threeResult))
+        .isEqualTo("All 3 conformance phases PASSED.");
+
+    var failedResult =
+        new ParticipantVerifier.Result("http://localhost:9001", false, 8L, eightPhases);
+    assertThat(FinSimCli.Verify.verificationSummary(failedResult))
+        .isEqualTo("Participant verification FAILED.");
+  }
+
+  @Test
   void registerSendsTheInstitutionAndPrintsTheResponse() throws Exception {
     String url = stubFinSim(201, "{\"id\":\"my-bank\"}");
 
