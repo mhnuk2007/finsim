@@ -251,7 +251,15 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          $ref: "#/components/responses/IdempotencyConflict"
+          description: >-
+            The Idempotency-Key was used with a different request body
+            (`IDEMPOTENCY_CONFLICT`), or an identical replay found the original
+            transfer `UNKNOWN` or stale `IN_PROGRESS` and reconciliation is
+            required first (`RECONCILIATION_REQUIRED`). Keep the original key
+            and resolve the original transfer before retrying.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/networks/{networkId}/atm/withdrawals:
     post:
