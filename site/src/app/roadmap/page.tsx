@@ -145,7 +145,7 @@ const PLANNED_M2 = [
   { label: "Cockpit header snapshot & reset controls (clock widget landed in #264; unblocked by #32)", href: `${REPO_ISSUES}/210`, refText: "#210" },
   { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
-  { label: "Interactive Cockpit ledger & balance inspector (unblocked on core ledger #258)", href: `${REPO_ISSUES}/211`, refText: "#211" },
+  { label: "Interactive Cockpit ledger & balance inspector (core ledger shipped in #258; Live view depends on #171 and #172)", href: `${REPO_ISSUES}/211`, refText: "#211" },
   { label: "Cockpit NetworkView controls for network creation, status, and member removal (unblocked by #271)", href: `${REPO_ISSUES}/212`, refText: "#212" },
   { label: "Interactive Card Authorization, Partial Capture, Void & Expiry visualizer in Cockpit (unblocked by #296)", href: `${REPO_ISSUES}/213`, refText: "#213" },
   { label: "Hosted-demo transfer rate limits and prod DB cleanup (#177 follow-up)", href: `${REPO_ISSUES}/281`, refText: "#281" },
@@ -199,7 +199,8 @@ export default function RoadmapPage() {
               </table>
             </div>
             <p>Restoring a snapshot requires the original JVM boot. External banks keep their own balances.
-              The CLI cannot supply an admin token yet. See the{" "}
+              The CLI supports <code className="font-mono text-[var(--ink)]">--admin-token</code> and{" "}
+              <code className="font-mono text-[var(--ink)]">FINSIM_ADMIN_TOKEN</code> (#388). See the{" "}
               <a href={`${REPO_BLOB}/docs/known-limitations.md`} className="underline">known limitations</a>.</p>
             <p>Milestone 1 is complete. Milestone 2 is active. Milestone 3 remains planned.</p>
           </section>
