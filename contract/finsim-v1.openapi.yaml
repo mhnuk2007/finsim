@@ -1744,8 +1744,7 @@ components:
           description: Human-readable snapshot label.
           examples: [post-bank-a-deposit-baseline]
         description:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Optional description of the captured simulation state.
 
     SimulationSnapshotSummary:
@@ -1754,7 +1753,7 @@ components:
       properties:
         snapshotId: { type: string, examples: [snap-1234abcd] }
         name: { type: string, examples: [post-bank-a-deposit-baseline] }
-        description: { type: string, nullable: true }
+        description: { type: [string, "null"] }
         sourceRunId: { type: string, examples: [run-abcd1234] }
         bootId: { type: string }
         virtualTimestamp: { type: string, format: date-time }
@@ -1766,7 +1765,7 @@ components:
       required: [simulationRunId, lifecycleStatus, virtualNow, durationMs]
       properties:
         simulationRunId: { type: string, examples: [run-ef567890] }
-        snapshotId: { type: string, nullable: true }
+        snapshotId: { type: [string, "null"] }
         lifecycleStatus: { $ref: "#/components/schemas/SimulationLifecycleStatus" }
         virtualNow: { type: string, format: date-time }
         durationMs: { type: integer, format: int64, minimum: 0 }
