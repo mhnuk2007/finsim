@@ -214,7 +214,13 @@ paths:
       tags: [Network API]
       operationId: createTransfer
       summary: Start a transfer between two institutions on a network.
-      description: Starts a transfer between two institutions on a network. The same `Idempotency-Key` with the same body replays the original response; with a different body it returns 409.
+      description: |
+        Starts a transfer between two institutions on a network. The same `Idempotency-Key`
+        with the same body replays the original transfer, and clients should inspect the
+        returned state. Two `409` cases are distinct: a different body returns
+        `409 IDEMPOTENCY_CONFLICT`, while a matching replay of a transfer that is `UNKNOWN`
+        or stale `IN_PROGRESS` returns `409 RECONCILIATION_REQUIRED` until the transfer is
+        resolved through `POST /api/v1/transfers/{transactionId}/resolve`.
       parameters:
         - name: networkId
           in: path
@@ -245,7 +251,15 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          $ref: "#/components/responses/IdempotencyConflict"
+          description: >-
+            The Idempotency-Key was used with a different request body
+            (`IDEMPOTENCY_CONFLICT`), or an identical replay found the original
+            transfer `UNKNOWN` or stale `IN_PROGRESS` and reconciliation is
+            required first (`RECONCILIATION_REQUIRED`). Keep the original key
+            and resolve the original transfer before retrying.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/networks/{networkId}/atm/withdrawals:
     post:
@@ -411,8 +425,15 @@ paths:
     post:
       tags: [Network API]
       operationId: resolveTransfer
-      summary: Query the institutions and resolve an UNKNOWN transfer.
-      description: Only valid while the transfer is UNKNOWN. Retrying the transfer itself is blocked until this succeeds.
+      summary: Query the institutions and resolve an UNKNOWN or stale IN_PROGRESS transfer.
+      description: |
+        Valid while the transfer is `UNKNOWN`, or while it is stale `IN_PROGRESS` past
+        `finsim.transfer.stale-in-progress-after` (default `PT30S`), which this call claims
+        for reconciliation. A fresh `IN_PROGRESS` transfer is rejected with `409` as too
+        early to reclaim. If the transfer already reached a terminal state, that existing
+        result is returned. Inspect the returned state: resolution can leave the transfer
+        `UNKNOWN` when participants cannot be reached, in which case call `resolve` again
+        later. Retrying the transfer itself is blocked until this succeeds.
       parameters:
         - $ref: "#/components/parameters/TransactionId"
       responses:
@@ -427,7 +448,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Transfer is not in a resolvable state, or a concurrent state modification occurred.
+          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or a concurrent state modification occurred.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
