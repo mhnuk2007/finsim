@@ -17,12 +17,40 @@ DIST_INDEX = WEB_DIR / "dist" / "index.html"
 ORIGIN = "http://127.0.0.1:8143"
 
 
-def collect_diagnostics(page, preference):
-    return page.evaluate(
+def collect_diagnostics(page, preference, console_messages):
+    dom = page.evaluate(
         """(preference) => {
-            const edges = Array.from(document.querySelectorAll('.react-flow__edge'));
-            const animated = edges.filter(edge => edge.classList.contains('animated'));
-            const animations = document.getAnimations().map(animation => ({
+            const nodes = Array.from(document.querySelectorAll('.react-flow__node')).map(node => {
+                const rect = node.getBoundingClientRect();
+                const style = getComputedStyle(node);
+                return {
+                    id: node.getAttribute('data-id'),
+                    visibility: style.visibility,
+                    width: rect.width,
+                    height: rect.height,
+                    handleCount: node.querySelectorAll('.react-flow__handle').length,
+                };
+            });
+            const edges = Array.from(document.querySelectorAll('.react-flow__edge')).map(edge => {
+                const path = edge.querySelector('.react-flow__edge-path');
+                let pathLength = null;
+                if (path && typeof path.getTotalLength === 'function') {
+                    try { pathLength = path.getTotalLength(); } catch {}
+                }
+                return {
+                    id: edge.getAttribute('data-id') || edge.getAttribute('data-testid'),
+                    className: edge.getAttribute('class'),
+                    animated: edge.classList.contains('animated'),
+                    pathLength,
+                };
+            });
+            const edgeAnimations = Array.from(document.querySelectorAll('.react-flow__edge-path'))
+                .flatMap(path => path.getAnimations().map(animation => ({
+                    name: animation.animationName ?? null,
+                    playState: animation.playState,
+                    iterations: animation.effect?.getTiming().iterations ?? null,
+                })));
+            const allAnimations = document.getAnimations().map(animation => ({
                 name: animation.animationName ?? null,
                 playState: animation.playState,
                 iterations: animation.effect?.getTiming().iterations ?? null,
@@ -30,15 +58,40 @@ def collect_diagnostics(page, preference):
             return {
                 preference,
                 matchMediaReduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-                nodeCount: document.querySelectorAll('.react-flow__node').length,
+                nodeCount: nodes.length,
+                nodes,
                 edgeCount: edges.length,
-                animatedEdgeCount: animated.length,
-                edgeClasses: edges.map(edge => edge.getAttribute('class')),
-                infiniteAnimationCount: animations.filter(a => a.iterations === Infinity).length,
-                animations,
+                edges,
+                animatedEdgeCount: edges.filter(e => e.animated).length,
+                edgeInfiniteAnimationCount: edgeAnimations.filter(a => a.iterations === Infinity).length,
+                edgeAnimations,
+                infiniteAnimationCount: allAnimations.filter(a => a.iterations === Infinity).length,
+                animations: allAnimations,
             };
         }""",
         preference,
+    )
+    dom["consoleMessages"] = list(console_messages)
+    return dom
+
+
+def wait_for_topology_ready(page):
+    """Wait for all three nodes to be visible and both SVG edge paths to have nonzero length."""
+    page.wait_for_function(
+        """() => {
+            const requiredIds = ['bank-a', 'bank-b', 'finsim-hub'];
+            const nodesOk = requiredIds.every(id => {
+                const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+                if (!node) return false;
+                const rect = node.getBoundingClientRect();
+                return getComputedStyle(node).visibility === 'visible' && rect.width > 0 && rect.height > 0;
+            });
+            const paths = Array.from(document.querySelectorAll('.react-flow__edge .react-flow__edge-path'));
+            const edgesOk = paths.length >= 2 && paths.every(path => {
+                try { return path.getTotalLength() > 0; } catch { return false; }
+            });
+            return nodesOk && edgesOk;
+        }"""
     )
 
 
@@ -50,7 +103,7 @@ def wait_for_server(process, timeout_s=20.0):
         try:
             with urlopen(ORIGIN, timeout=1):
                 return
-        except URLError:
+        except (URLError, TimeoutError):
             time.sleep(0.1)
     raise RuntimeError("Vite preview did not become ready before timeout")
 
@@ -69,7 +122,17 @@ def stop_server(process):
 def check_motion(browser, preference, iteration=1):
     expected_reduced = preference == "reduce"
     context = browser.new_context(reduced_motion=preference)
+    context.tracing.start(screenshots=True, snapshots=True)
     page = context.new_page()
+    console_messages = []
+    page.on(
+        "console",
+        lambda msg: console_messages.append({"type": msg.type, "text": msg.text})
+        if msg.type in ("error", "warning")
+        else None,
+    )
+    page.on("pageerror", lambda err: console_messages.append({"type": "pageerror", "text": str(err)}))
+    failed = False
     try:
         page.goto(ORIGIN + "/?mode=demo&tab=workbench&network=sandbox", wait_until="domcontentloaded")
         actual_reduced = page.evaluate(
@@ -81,6 +144,9 @@ def check_motion(browser, preference, iteration=1):
                 f"got {actual_reduced}"
             )
 
+        # Verify the initial topology renders cleanly before triggering the transfer.
+        wait_for_topology_ready(page)
+
         page.get_by_role("button", name="Timeout → UNKNOWN ($50)").click()
         expect(
             page.get_by_text("Outcome uncertain — retries blocked (409 RECONCILIATION_REQUIRED)")
@@ -90,16 +156,12 @@ def check_motion(browser, preference, iteration=1):
         expect(page.get_by_text("UNKNOWN", exact=True).first).to_be_visible()
         expect(page.get_by_text("Lifecycle", exact=True)).to_be_visible()
 
-        # Wait for React Flow to finish measuring handles and rendering SVG edges before
-        # asserting animation state.
-        page.wait_for_function(
-            "() => document.querySelectorAll('.react-flow__node').length >= 3 "
-            "&& document.querySelectorAll('.react-flow__edge').length >= 2"
-        )
+        # Confirm the updated topology still has all three visible nodes and both SVG paths.
+        wait_for_topology_ready(page)
 
-        edges = page.locator(".react-flow__edge.animated")
+        animated_edges = page.locator(".react-flow__edge.animated")
         if expected_reduced:
-            expect(edges).to_have_count(0)
+            expect(animated_edges).to_have_count(0)
             infinite = page.evaluate(
                 """() => document.getAnimations().filter(
                     animation => animation.effect?.getTiming().iterations === Infinity
@@ -108,26 +170,46 @@ def check_motion(browser, preference, iteration=1):
             if infinite:
                 raise AssertionError(f"Found {infinite} infinite animations with reduced motion")
         else:
-            expect(edges.first).to_be_attached()
+            expect(animated_edges).to_have_count(2)
+            # Scope the animation check to payment-edge SVG paths so unrelated status
+            # pulses cannot satisfy the topology motion check.
             page.wait_for_function(
-                """() => document.getAnimations().some(
-                    animation => animation.effect?.getTiming().iterations === Infinity
-                )"""
+                """() => {
+                    const paths = Array.from(
+                        document.querySelectorAll('.react-flow__edge.animated .react-flow__edge-path')
+                    );
+                    return paths.length >= 2 && paths.every(path =>
+                        path.getAnimations().some(
+                            animation => animation.effect?.getTiming().iterations === Infinity
+                        )
+                    );
+                }"""
             )
     except Exception:
-        shot = ROOT / f"cockpit-motion-failure-{preference}-{iteration}.png"
+        failed = True
+        prefix = ROOT / f"cockpit-motion-failure-{preference}-{iteration}"
         try:
-            page.screenshot(path=str(shot), full_page=True)
+            page.screenshot(path=f"{prefix}.png", full_page=True)
         except Exception as shot_err:
-            print(f"Warning: could not capture screenshot {shot.name}: {shot_err}")
+            print(f"Warning: could not capture screenshot {prefix.name}.png: {shot_err}")
         try:
-            diag = collect_diagnostics(page, preference)
+            diag = collect_diagnostics(page, preference, console_messages)
+            Path(f"{prefix}.json").write_text(json.dumps(diag, indent=2) + "\n", encoding="utf-8")
             print(f"Motion check diagnostics ({preference}, run {iteration}):")
             print(json.dumps(diag, indent=2))
         except Exception as diag_err:
             print(f"Warning: could not collect diagnostics: {diag_err}")
         raise
     finally:
+        if failed:
+            try:
+                context.tracing.stop(
+                    path=str(ROOT / f"cockpit-motion-failure-{preference}-{iteration}-trace.zip")
+                )
+            except Exception as trace_err:
+                print(f"Warning: could not save Playwright trace: {trace_err}")
+        else:
+            context.tracing.stop()
         context.close()
 
 

@@ -111,7 +111,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cockpit-motion-failure
-          path: cockpit-motion-failure-*.png
+          path: |
+            cockpit-motion-failure-*.png
+            cockpit-motion-failure-*.json
+            cockpit-motion-failure-*-trace.zip
           if-no-files-found: ignore
           retention-days: 7
 

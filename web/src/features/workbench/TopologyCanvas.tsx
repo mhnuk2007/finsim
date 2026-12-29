@@ -8,6 +8,7 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  useNodesState,
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -200,7 +201,7 @@ export function TopologyCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const { nodes, edges } = useMemo(() => {
+  const { nodes: computedNodes, edges } = useMemo(() => {
     const faultsByTarget = new Map<string, FaultRuleDto[]>();
     for (const f of faults) {
       const list = faultsByTarget.get(f.target) ?? [];
@@ -305,6 +306,19 @@ export function TopologyCanvas({
     return { nodes: builtNodes, edges: builtEdges };
   }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark, reducedMotion]);
 
+  // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
+  // like finsim-hub are never reset back to visibility:hidden and drop their edges (#463).
+  const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
+  useEffect(() => {
+    setNodes((prev) => {
+      const prevById = new Map(prev.map((node) => [node.id, node]));
+      return computedNodes.map((next) => {
+        const existing = prevById.get(next.id);
+        return existing?.measured ? { ...next, measured: existing.measured } : next;
+      });
+    });
+  }, [computedNodes, setNodes]);
+
   const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(balances)}`;
   const hasManyNodes = participants.length > 2;
 
@@ -318,6 +332,7 @@ export function TopologyCanvas({
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        onNodesChange={onNodesChange}
         nodeTypes={nodeTypes}
         colorMode={isDark ? "dark" : "light"}
         fitView
