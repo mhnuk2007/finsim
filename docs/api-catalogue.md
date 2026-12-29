@@ -75,7 +75,7 @@ The `Idempotency-Key` header is operation-specific; an ignored header does not m
 
 | Operation | `Idempotency-Key` | Retry guidance |
 |---|---|---|
-| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`; a changed payload returns `409 IDEMPOTENCY_CONFLICT`. Resolve `UNKNOWN` before retrying. |
+| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`, unless the original transfer is `UNKNOWN` or stale `IN_PROGRESS`, which return `409 RECONCILIATION_REQUIRED`; resolve the original transfer before retrying. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
 | `POST /api/v1/networks/{networkId}/atm/withdrawals` | Required | Reuse the original key for the withdrawal and reconcile an uncertain result. |
 | Authorization authorize/capture/void routes | Required | Reuse the original key and authorization identity; reconcile uncertain captures before further capture or void actions. |
 | `POST /api/v1/faults` | Ignored; no replay key | Repeated requests create fault-rule decisions separately. Verify the active rule list or remove duplicates instead of assuming retry idempotency. |
@@ -103,11 +103,11 @@ The catalogue also records route-specific status codes below. An `Idempotency-Ke
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
-| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Supply `Idempotency-Key`. A new transfer returns `201` even if its state is `REJECTED`. Check `reasonCode` for routing or capability failures. An unknown network returns `404`. The same key and payload within the run return `200` unless the transfer is `UNKNOWN` (`409 RECONCILIATION_REQUIRED`). A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
+| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Supply `Idempotency-Key`. A new transfer returns `201` even if its state is `REJECTED`. Check `reasonCode` for routing or capability failures. An unknown network returns `404`. The same key and payload within the run return `200` unless the transfer is `UNKNOWN` or stale `IN_PROGRESS` past `finsim.transfer.stale-in-progress-after` (default `PT30S`), which return `409 RECONCILIATION_REQUIRED` until resolved. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. Inspect the returned state. |
 | `GET /api/v1/transfers` | `[Implemented]` | `200`, `400` | List transfers for the active or specified simulation run with network, state, and institution filters and pagination. See [ADR 0008](adr/0008-paginated-transfer-history-api.md). |
 | `GET /api/v1/transfers/{transactionId}` | `[Implemented]` | `200`, `404` | Fetch current transfer state (`CREATED`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `REJECTED`, `UNKNOWN`) and stage history. |
 | `GET /api/v1/transfers/{transactionId}/trace` | `[Implemented]` | `200`, `404` | Fetch append-only execution trace (stages, outbound participant calls, injected faults, optional `virtualAt`, and `TIME_ADVANCED` events). |
-| `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
+| `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction, or claim a stale `IN_PROGRESS` one past `finsim.transfer.stale-in-progress-after` (default `PT30S`), per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). A fresh `IN_PROGRESS` transfer returns `409` as too early to reclaim; an already terminal transfer returns its existing result. Inspect the returned state. Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
 
 ### 2.3 ATM Withdrawals (`AtmWithdrawalController`)
 
