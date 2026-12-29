@@ -16,7 +16,7 @@ A void at this point releases 60 and preserves the settled 40. If the original c
 
 ## Capture and recovery
 
-FinSim commits a `PENDING` attempt and stable transfer ID before sending legs. Settlement proceeds in three steps.
+FinSim commits a `PENDING` attempt and stable transfer ID before sending legs. Settlement ownership persists across short transactions via `V15__capture_settlement_owner.sql` ([#325](https://github.com/mhnuk2007/finsim/issues/325) / [#441](https://github.com/mhnuk2007/finsim/pull/441)), which adds `settlement_owner` (`UUID`), `settlement_boot` (`VARCHAR(64)`), and the `capture_owner_consistency` `CHECK` constraint on `authorization_captures` (requiring both columns to be `NULL` together, or both non-null with `outcome IN ('PENDING', 'UNKNOWN')` and a non-null `idempotency_key`). Settlement proceeds in three steps.
 
 1. A short transaction claims the attempt with a fresh owner UUID and the current simulation boot ID. Same-process retries and resolvers wait for the worker outside the pool, then reread the result. Only a successful database claim permits participant work.
 2. The worker persists transfer evidence in short transactions and calls participants outside them. The hold stays reserved. Competing captures and voids receive `409 RECONCILIATION_REQUIRED`. The virtual clock can mark expiry due during a call.

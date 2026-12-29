@@ -34,6 +34,7 @@ FinSim never reads or writes your database. It only knows what your institution 
 | `POST /api/v1/networks/{networkId}/atm/withdrawals` | Start an ATM withdrawal (`DEBIT` + `CASH_DISPENSE` + compensating `CREDIT`) |
 | `GET /api/v1/atm/withdrawals/{transactionId}` | Inspect ATM hardware state, dispensed/unfulfilled amounts, and adjustment link |
 | `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` | Deliver an ATM dispense confirmation notification (detects conflicts with `409 ATM_CONFLICTING_OUTCOME`) |
+| `GET /api/v1/transfers` | Paginated transfer history for the active or specified simulation run with network, state, and institution filters ([ADR 0008](adr/0008-paginated-transfer-history-api.md)) |
 | `GET /api/v1/transfers/{transactionId}` | State and stage history |
 | `GET /api/v1/transfers/{transactionId}/trace` | Recorded stages, calls and faults ([trace limitations](known-limitations.md)) |
 | `POST /api/v1/transfers/{transactionId}/resolve` | Resolve an `UNKNOWN` transfer (supports both bank transfers per [ADR 0001](adr/0001-resolving-unknown-transfers.md) and ATM withdrawals per [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md)) |

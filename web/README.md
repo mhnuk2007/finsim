@@ -10,7 +10,7 @@ Accessibility is reviewed on a documented, limited scope rather than guaranteed 
 
 ### Automated checks vs. manual testing
 
-- **Automated in CI (`web` job in `.github/workflows/ci.yml`):** `npm run typecheck`, `npm run test` (Vitest / React Testing Library), `npm run build`, and `docker build`. These verify component rendering, logic, and DOM queries—they do **not** run a browser accessibility scanner, compute color contrast, verify visual focus order, or test assistive technologies.
+- **Automated in CI (`web` and `web-e2e` jobs in `.github/workflows/ci.yml`):** `npm run typecheck`, `npm run test` (Vitest / React Testing Library), `npm run build`, `python scripts/check-cockpit-motion.py` (Playwright Chromium check serving the built `web/dist` bundle via `vite preview` in normal and reduced-motion contexts, waiting for topology edges and asserting animated payment edges, added in [#479](https://github.com/mhnuk2007/finsim/pull/479)), `docker build`, and `npm run test:e2e`. Failure artifacts (`cockpit-motion-failure-*.png`, `*.json`, `*-trace.zip`, and `web/test-results/`) are uploaded on CI failure. These verify rendering, motion preference handling, and DOM queries—they do **not** run a full browser accessibility audit, compute color contrast across all states, verify visual focus order, or test assistive technologies.
 - **Automated in CI (`documentation` job):** `scripts/check-docs-browser.py` runs Playwright Chromium checks (light and dark themes, keyboard activation, viewport widths, and layout containment) against the **public `site/` export only**; `/cockpit/` is stubbed in that job.
 - **Manual testing:** No end-to-end manual keyboard, contrast, or screen-reader audit is recorded as passing across all Cockpit views yet.
 
@@ -91,6 +91,14 @@ npm run test:e2e
 On Linux, use `npx playwright install --with-deps chromium` if system dependencies are missing. The suite builds the production Cockpit in Demo Mode and starts Vite preview on `127.0.0.1:4173` automatically. No Spring Boot, PostgreSQL, or participant banks are needed. The port must be free.
 
 Failed tests retain screenshots and traces under `test-results/`. Open a trace with `npx playwright show-trace test-results/<test-directory>/trace.zip`. To run one test, use `npm run test:e2e -- --grep "storage is denied"`.
+
+To repeat the CI motion check locally after `npm run build` (from the repository root with Python 3.12 and `playwright==1.62.0` installed):
+
+```bash
+python scripts/check-cockpit-motion.py
+```
+
+Pass `--repeat N` to stress-test multiple consecutive runs against `web/dist`.
 
 ## Docker & Caddy (Oracle Cloud ARM64 / AMD64)
 

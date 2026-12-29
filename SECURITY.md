@@ -26,7 +26,7 @@ When an admin toggle (`finsim.platform.*`) is `false`, its routes return `403` w
 
 The admin guard is not authentication. In hosted `prod` deployments these remain reachable by anyone who can reach the API:
 
-- Synthetic transfer, resolve, and ATM withdrawal routes, which write to the shared database. Hosted-demo limits are tracked as a follow-up to #177.
+- Synthetic transfer, resolve, and ATM withdrawal routes, which write to the shared database. Hosted-demo transfer rate limits and retention are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
 - Fault injection, if an operator sets `FINSIM_PLATFORM_FAULT_INJECTION_ENABLED=true` for an interactive sandbox.
 
 Treat a public instance as a disposable shared sandbox, or restrict it to trusted networks. See the [Oracle Cloud deployment guide](docs/deployment-oracle-cloud.md) for the recommended settings.
