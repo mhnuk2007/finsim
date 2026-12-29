@@ -75,7 +75,7 @@ The `Idempotency-Key` header is operation-specific; an ignored header does not m
 
 | Operation | `Idempotency-Key` | Retry guidance |
 |---|---|---|
-| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`; a changed payload returns `409 IDEMPOTENCY_CONFLICT`. Resolve `UNKNOWN` before retrying. |
+| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`, unless the original transfer is `UNKNOWN` or stale `IN_PROGRESS`, which return `409 RECONCILIATION_REQUIRED`; resolve the original transfer before retrying. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
 | `POST /api/v1/networks/{networkId}/atm/withdrawals` | Required | Reuse the original key for the withdrawal and reconcile an uncertain result. |
 | Authorization authorize/capture/void routes | Required | Reuse the original key and authorization identity; reconcile uncertain captures before further capture or void actions. |
 | `POST /api/v1/faults` | Ignored; no replay key | Repeated requests create fault-rule decisions separately. Verify the active rule list or remove duplicates instead of assuming retry idempotency. |
