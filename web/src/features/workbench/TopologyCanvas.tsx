@@ -170,6 +170,8 @@ interface TopologyCanvasProps {
   onQuickToggleTimeout: (institutionId: string) => void;
   balances?: Record<string, number>;
   currency?: string;
+  /** True when the rule list could not be read; `faults` is then not a verified rule set. */
+  faultsUnknown?: boolean;
 }
 
 export function TopologyCanvas({
@@ -179,6 +181,7 @@ export function TopologyCanvas({
   onQuickToggleTimeout,
   balances,
   currency = "USD",
+  faultsUnknown = false,
 }: TopologyCanvasProps) {
   const reducedMotion = useReducedMotion();
   const [isDark, setIsDark] = useState(() =>
@@ -309,6 +312,16 @@ export function TopologyCanvas({
   const hasManyNodes = participants.length > 2;
 
   return (
+    <>
+      {faultsUnknown && (
+        <p
+          role="alert"
+          className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          Fault rules could not be loaded, so fault markers are not shown and fault toggles are
+          withheld until the rule list is read again.
+        </p>
+      )}
     <div
       className={cn(
         "w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
@@ -333,6 +346,7 @@ export function TopologyCanvas({
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>
+    </>
   );
 }
 

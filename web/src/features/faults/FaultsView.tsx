@@ -107,6 +107,9 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
 
   const faults = faultsQuery.data ?? [];
   const institutions = institutionsQuery.data ?? [];
+  // Only a successful read may claim "no rules". A failed refresh leaves the rule list unverified.
+  const faultsUnverified = faultsQuery.isError;
+  const faultsUnavailable = faultsUnverified && faultsQuery.data === undefined;
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -286,12 +289,12 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
       <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:col-span-2">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Active Fault Rules ({faults.length})
+            Active Fault Rules ({faultsUnavailable ? "unknown" : faults.length})
           </h2>
           {faults.length > 0 && (
             <button
               type="button"
-              disabled={clearAllMutation.isPending}
+              disabled={clearAllMutation.isPending || faultsUnverified}
               onClick={() => clearAllMutation.mutate()}
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition hover:bg-rose-500/10 disabled:opacity-50 dark:border-slate-700 dark:text-rose-400"
             >
@@ -301,68 +304,115 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
           )}
         </div>
 
-        {faults.length === 0 ? (
+        {faultsQuery.isPending ? (
+          <p
+            role="status"
+            className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400"
+          >
+            Loading fault rules...
+          </p>
+        ) : faultsUnavailable ? (
+          <div
+            role="alert"
+            className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-rose-300 p-8 text-center text-xs text-rose-700 dark:border-rose-900 dark:text-rose-300"
+          >
+            <p>
+              Fault rules could not be loaded. The current rule set is unknown, so this view does
+              not claim that calls will proceed normally.
+            </p>
+            <button
+              type="button"
+              disabled={faultsQuery.isFetching}
+              onClick={() => faultsQuery.refetch()}
+              className="rounded-md border border-slate-200 px-2.5 py-1 font-medium transition hover:bg-rose-500/10 disabled:opacity-50 dark:border-slate-700"
+            >
+              {faultsQuery.isFetching ? "Retrying..." : "Retry"}
+            </button>
+          </div>
+        ) : faults.length === 0 && !faultsUnverified ? (
           <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
             No active faults. All outbound calls to participants will proceed normally.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-400">
-                <tr>
-                  <th className="py-2 pr-3">Fault ID</th>
-                  <th className="py-2 pr-3">Target</th>
-                  <th className="py-2 pr-3">Type</th>
-                  <th className="py-2 pr-3">Stage</th>
-                  <th className="py-2 pr-3">Behavior</th>
-                  <th className="py-2 pr-3">Params</th>
-                  <th className="py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-mono dark:divide-slate-800">
-                {faults.map((f) => (
-                  <tr key={f.faultId}>
-                    <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
-                      {f.faultId}
-                    </td>
-                    <td className="py-2.5 pr-3 font-semibold">{f.target}</td>
-                    <td className="py-2.5 pr-3">
-                      <FaultBadge type={f.type} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
-                      {f.stage ?? <span className="text-slate-600 dark:text-slate-400">ALL</span>}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {f.behavior === "RESPONSE_LOST_AFTER_PROCESSING" ? (
-                        <span className="inline-flex items-center rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
-                          RESPONSE_LOST_AFTER_PROCESSING
-                        </span>
-                      ) : (
-                        <span className="text-slate-600 dark:text-slate-400">
-                          {f.behavior ?? "BEFORE_PROCESSING"}
-                        </span>
-                      )}
-                    </td>
-                    <td className="tabular-nums py-2.5 pr-3 text-slate-600 dark:text-slate-400">
-                      p={f.probability ?? 1}
-                      {f.times ? `, times=${f.times}` : ""}
-                      {f.delayMs !== undefined && f.delayMs !== null ? `, delay=${f.delayMs}ms` : ""}
-                      {f.seed !== undefined && f.seed !== null ? `, seed=${f.seed}` : ""}
-                    </td>
-                    <td className="py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => f.faultId && deleteMutation.mutate(f.faultId)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-rose-500 hover:bg-rose-500/10 dark:border-slate-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Remove
-                      </button>
-                    </td>
+          <div className="space-y-2">
+            {faultsUnverified && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+              >
+                <span>
+                  Stale: showing rules from the last successful read. The refresh failed, so
+                  removing or clearing rules is disabled until the list is current.
+                </span>
+                <button
+                  type="button"
+                  disabled={faultsQuery.isFetching}
+                  onClick={() => faultsQuery.refetch()}
+                  className="shrink-0 rounded-md border border-amber-400 px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700"
+                >
+                  {faultsQuery.isFetching ? "Retrying..." : "Retry"}
+                </button>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-3">Fault ID</th>
+                    <th className="py-2 pr-3">Target</th>
+                    <th className="py-2 pr-3">Type</th>
+                    <th className="py-2 pr-3">Stage</th>
+                    <th className="py-2 pr-3">Behavior</th>
+                    <th className="py-2 pr-3">Params</th>
+                    <th className="py-2 text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono dark:divide-slate-800">
+                  {faults.map((f) => (
+                    <tr key={f.faultId}>
+                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
+                        {f.faultId}
+                      </td>
+                      <td className="py-2.5 pr-3 font-semibold">{f.target}</td>
+                      <td className="py-2.5 pr-3">
+                        <FaultBadge type={f.type} />
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
+                        {f.stage ?? <span className="text-slate-600 dark:text-slate-400">ALL</span>}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        {f.behavior === "RESPONSE_LOST_AFTER_PROCESSING" ? (
+                          <span className="inline-flex items-center rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                            RESPONSE_LOST_AFTER_PROCESSING
+                          </span>
+                        ) : (
+                          <span className="text-slate-600 dark:text-slate-400">
+                            {f.behavior ?? "BEFORE_PROCESSING"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="tabular-nums py-2.5 pr-3 text-slate-600 dark:text-slate-400">
+                        p={f.probability ?? 1}
+                        {f.times ? `, times=${f.times}` : ""}
+                        {f.delayMs !== undefined && f.delayMs !== null ? `, delay=${f.delayMs}ms` : ""}
+                        {f.seed !== undefined && f.seed !== null ? `, seed=${f.seed}` : ""}
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <button
+                          type="button"
+                          disabled={faultsUnverified}
+                          onClick={() => f.faultId && deleteMutation.mutate(f.faultId)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 dark:border-slate-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

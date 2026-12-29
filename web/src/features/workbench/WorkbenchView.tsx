@@ -147,9 +147,13 @@ export function WorkbenchView({
     queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl] });
   };
 
+  // Missing or stale rule data is not a verified empty list, so clear anyway: clearing is idempotent.
+  const faultsUnverified = faultsQuery.isError;
+  const faultsUnknown = faultsUnverified && faultsQuery.data === undefined;
+
   const clearAllFaults = async () => {
     const current = faultsQuery.data ?? [];
-    if (current.length > 0) {
+    if (faultsUnverified || current.length > 0) {
       await api.clearFaults();
       queryClient.invalidateQueries({ queryKey: ["faults", mode, apiBaseUrl] });
     }
@@ -246,6 +250,10 @@ export function WorkbenchView({
 
   const quickToggleTimeout = async (institutionId: string) => {
     setErrorState(null);
+    if (faultsUnverified) {
+      showToast("Fault rules are not current; retry loading them before toggling a fault", "warning");
+      return;
+    }
     const existing = findTimeoutFaultForTarget(faultsQuery.data ?? [], institutionId);
     try {
       if (existing?.faultId) {
@@ -490,6 +498,7 @@ export function WorkbenchView({
             onQuickToggleTimeout={quickToggleTimeout}
             balances={demoBalances ?? undefined}
             currency={activeTransfer?.money.currency ?? currency ?? "USD"}
+            faultsUnknown={faultsUnknown}
           />
 
           {demoBalances && (
@@ -645,7 +654,15 @@ export function WorkbenchView({
               </div>
             </div>
 
-            {faults.length > 0 && (
+            {faultsUnknown ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span>Active faults unknown: rules could not be loaded.</span>
+              </div>
+            ) : faults.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 dark:text-rose-300">
                 <ShieldAlert className="h-3.5 w-3.5" />
                 <span>Active faults:</span>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -47,6 +47,63 @@ describe("FaultsView", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Remove" }));
     expect(api.deleteFault).toHaveBeenCalledWith("fault-new");
+  });
+
+  it("does not report normal operation when the fault list is unavailable", async () => {
+    api.listFaults.mockRejectedValue(new Error("503 Service Unavailable"));
+    renderWithProviders(<FaultsView mode="live" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/);
+    expect(screen.queryByText(/No active faults/)).not.toBeInTheDocument();
+  });
+
+  it("shows a loading state, not normal operation, while the rule list is pending", async () => {
+    api.listFaults.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<FaultsView mode="live" />);
+
+    expect(await screen.findByText(/Loading fault rules/)).toBeInTheDocument();
+    expect(screen.queryByText(/No active faults/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps cached rules marked stale and withholds removal when a refresh returns 503", async () => {
+    api.listFaults.mockResolvedValue([
+      { faultId: "fault-cached", target: "bank-b", type: "TIMEOUT", times: 1, probability: 1 },
+    ]);
+    const { queryClient } = renderWithProviders(<FaultsView mode="live" />);
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeInTheDocument();
+
+    api.listFaults.mockRejectedValue(new Error("503 Service Unavailable"));
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["faults"] });
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Stale/);
+    expect(screen.getByRole("button", { name: "Remove" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear All" })).toBeDisabled();
+    expect(screen.queryByText(/No active faults/)).not.toBeInTheDocument();
+  });
+
+  it("clears the stale marker and restores the verified list after a successful retry", async () => {
+    const user = userEvent.setup();
+    api.listFaults.mockResolvedValue([
+      { faultId: "fault-cached", target: "bank-b", type: "TIMEOUT", times: 1, probability: 1 },
+    ]);
+    const { queryClient } = renderWithProviders(<FaultsView mode="live" />);
+    await screen.findByRole("button", { name: "Remove" });
+
+    api.listFaults.mockRejectedValue(new Error("503 Service Unavailable"));
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["faults"] });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Stale/);
+
+    api.listFaults.mockResolvedValue([]);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText(/No active faults/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Inject Fault Rule" })).toBeEnabled();
   });
 
   it("rejects a seed outside the safe integer range before posting", async () => {
