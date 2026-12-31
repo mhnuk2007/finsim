@@ -166,6 +166,10 @@ FinSim is built as a synthetic experimental laboratory for researchers, professo
 - **University Coursework & Lab Projects:** Instructors in Computer Science, Fintech, or Software Engineering can use our ready-made semester lab modules, syllabi, and grading rubrics in the **[Academic & University Lab Guide](docs/academic-lab-guide.md)**.
 - **Reproducible Benchmark Environments:** Because all entities are labeled `"provenance": "SYNTHETIC"`, peer reviewers can clone and reproduce chaos injection experiments in under 5 minutes without NDA or banking compliance barriers.
 
+## Contributors
+
+Thank you to the [people who build FinSim](CONTRIBUTORS.md) and everyone who reviews changes, reports bugs and shares payment failure scenarios. See [GitHub’s contributor graph](https://github.com/mhnuk2007/finsim/graphs/contributors) for commit activity.
+
 ## Contributing
 
 Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), browse our [Good First Issues](https://github.com/mhnuk2007/finsim/labels/good-first-issue), or check the [contributor issues guide](docs/good-first-issues.md). Project decisions are described in [GOVERNANCE.md](GOVERNANCE.md).
