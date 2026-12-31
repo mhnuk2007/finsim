@@ -145,6 +145,18 @@ const AVAILABLE_M2 = [
     refText: "#320 / #352 / #364 / #542 / #544–#545 / #547",
     extra: { label: "api-catalogue.md", href: `${REPO_BLOB}/docs/api-catalogue.md` },
   },
+  {
+    label: "Participant-confirmed UNKNOWN evidence and cross-view Resolve safety, Demo session-scoped links and trace cache isolation, required non-blank networkId validation, and ADR 0009 Phase 1 contract alignment",
+    href: `${REPO_PULLS}/546`,
+    refText: "#315 / #546 / #548 / #550–#552",
+    extra: { label: "UNKNOWN guide", href: "/docs/unknown-reconciliation" },
+  },
+  {
+    label: "Fault count compensation on unsaved operations, Cockpit NetworkView administration controls, large-directory incremental bank rendering and search, and batched stage/trace persistence",
+    href: `${REPO_PULLS}/559`,
+    refText: "#212 / #326 / #371 / #556–#559",
+    extra: { label: "large-directories.md", href: `${REPO_BLOB}/docs/architecture/large-directories.md` },
+  },
 ];
 
 const INTERFACES = [
@@ -355,7 +367,7 @@ export default function RoadmapPage() {
               >
                 Milestone 2 Master Tracker #300
               </a>{" "}
-              (<strong>23/38 — 60.5%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
+              (<strong>25/38 — 65.8%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
               <a
                 href={`${REPO_ISSUES}/450`}
                 target="_blank"
