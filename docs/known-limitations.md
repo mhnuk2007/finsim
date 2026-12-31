@@ -70,8 +70,9 @@ After [#473](https://github.com/mhnuk2007/finsim/pull/473) (`V16`), `simulation_
 - **Replay.** In Demo Mode, **Replay original request** becomes available after submission and reuses the captured request payload and idempotency key ([#302](https://github.com/mhnuk2007/finsim/issues/302) / [#509](https://github.com/mhnuk2007/finsim/pull/509)). Editing the form does not alter the captured request. Replay remains disabled in Live mode because continuity across external simulation resets cannot be guaranteed. A new key starts a separate request.
 - **Presets.** In a fresh Demo tab, read the transfer state and reason. A success notification can accompany a rejection ([#303](https://github.com/mhnuk2007/finsim/issues/303)). A preset adds one fault rule and removes only that rule. It does not run while another rule targets `bank-a` or `bank-b`. The API cannot limit a rule to one run, so on a shared writable server a payment that another session sends to `bank-b` at the same moment can still use the preset's rule up, and a rule added right after the last check can still act on the preset's transfer.
 - **Evidence.** Demo account balances preserve their currency and up to eight fractional digits ([#307](https://github.com/mhnuk2007/finsim/issues/307) / [#510](https://github.com/mhnuk2007/finsim/pull/510)). Trace timestamps are displayed in UTC, with simulated (`S`), wall-clock (`W`) and virtual (`V`) timestamps identified separately, and immediate and repeated resolution preserve causal event order ([#308](https://github.com/mhnuk2007/finsim/issues/308) / [#511](https://github.com/mhnuk2007/finsim/pull/511), [#316](https://github.com/mhnuk2007/finsim/issues/316) / [#529](https://github.com/mhnuk2007/finsim/pull/529)). Compare exact account balances and ordered financial effects when validating recovery. Demo Mode now records both attempts on rejected legs and compensating reversals (`#340` / `#399`), and ATM `QUERY_DISPENSE` performs and traces both reads (`#357` / `#398`), while a duplicate delivery on ordinary Java payment/ATM calls can still omit its first call from the trace ([#115](https://github.com/mhnuk2007/finsim/issues/115)).
-- **Fault seeds.** The Cockpit fault form accepts only integers in plain digits within the JavaScript safe range (±9007199254740991) and rejects other values before posting, so `9007199254740993` is never silently sent as `9007199254740992`. Demo narrows a seed to its low 32 bits (`seed >>> 0`), so seeds that differ only above bit 31 produce the same random sequence. Use seeds below 2³² in Demo when distinct seeds must yield distinct runs.
+- **Fault seeds.** The Cockpit fault form accepts only integers in plain digits within the JavaScript safe range (±9007199254740991) and rejects other values before posting, so `9007199254740993` is never silently sent as `9007199254740992`. Demo narrows a seed to its low 32 bits (`seed >>> 0`), so seeds that differ only above bit 31 produce the same random sequence. Use non-negative integers from 0 through 2³² − 1 to avoid collisions from this conversion.
 - **Sharing.** A transaction URL cannot restore another tab’s Demo state ([#317](https://github.com/mhnuk2007/finsim/issues/317)). The link names its Demo session, and the Cockpit says when that session is gone. Share a fixture, seed, expected state, account deltas and revision instead.
+- **External resets.** If another operator resets or restores a Live simulation, confirm the active run with `GET /api/v1/simulations/status` before acting on an earlier payment. [#565](https://github.com/mhnuk2007/finsim/issues/565) tracks automatic detection in the Cockpit.
 
 ## Integration and recovery
 
@@ -82,13 +83,29 @@ The following risks come from code review. Test with disposable stub banks befor
 - Stale `IN_PROGRESS` transfers older than `finsim.transfer.stale-in-progress-after` (default `PT30S`) can now be atomically claimed by `POST /api/v1/transfers/{transactionId}/resolve` and checked for an existing `:settle` journal entry before contacting participants ([#306](https://github.com/mhnuk2007/finsim/issues/306) / [#407](https://github.com/mhnuk2007/finsim/pull/407)). Fresh in-flight attempts are refused, and same-key replays of stale attempts return `409 RECONCILIATION_REQUIRED`. Preserve the original run, key, transaction ID, trace and bank records when investigating; never resubmit under a new key.
 - Keep the engine, seed and ordering fixed. [Legacy Java snapshots](architecture/simulation-lifecycle.md#fault-generator-replay) assume double-only draws. Browser Demo Mode has its own generator. For [overlapping rules](contract-v1.md#overlapping-fault-rules), register them in the intended order and keep the order of outbound calls fixed.
 - [Snapshot restore](architecture/simulation-lifecycle.md) requires the original JVM boot. Restore and reset create new platform runs. Neither rewinds participant balances, idempotency records or ATM cassettes. Monitor retained state during long sessions ([#328](https://github.com/mhnuk2007/finsim/issues/328)).
+- After a [replacement-host restore](restore-drill.md), check the run ID and the original participant records before trying recovery. A fresh bank can report a previously applied leg as absent. Reusing an old key in a new run can create another payment.
+
+## Check posting identity across replay
+
+Suppose two transfers, A and B, should each credit USD 100 to the same account. It opens at USD 500. All four exports below close at USD 700 and contain two distinct posting IDs. The totals alone cannot establish which transfers the bank credited.
+
+| Before replay | After replay of A with its original key | Attribution before / after | Replay stability |
+|---|---|---|---|
+| P1 → A, P2 → B | P2 → B, P1 → A | PASS / PASS | PASS |
+| P1 → A, P2 → A | P2 → A, P1 → A | FAIL / FAIL | PASS |
+| P1 → A, P2 → unknown | P2 → unknown, P1 → A | INCOMPLETE / INCOMPLETE | INCOMPLETE |
+| P1 → A, P2 → B | P1 → B, P2 → A | PASS / PASS | FAIL |
+
+Assume complete exports of applied credits from the same account and run, with immutable posting IDs and transfer links. Compare each posting ID with its original transfer ID, ignoring row order. Count delivery attempts separately. An unchanged duplicate still fails attribution. Swapped links fail replay stability even when each snapshot looks correct. A proven violation takes precedence over missing evidence.
+
+These are expected results for a [synthetic receiver fixture](https://github.com/mhnuk2007/finsim/discussions/498#discussioncomment-20945616) in a later phase of [#506](https://github.com/mhnuk2007/finsim/issues/506). FinSim execution remains `UNRUN` for this example. Debit effects and platform journals require [separate checks](testing/financial-correctness-matrix.md).
 
 ## Scale and shared deployments
 
 Five published local measurement studies are available:
 
 - [Simulation lifecycle benchmark](architecture/simulation-lifecycle.md) — snapshot capture, restore and reset.
-- [Payment load benchmark](architecture/payment-load.md) ([#324](https://github.com/mhnuk2007/finsim/issues/324)) — transfers, recovery and authorization capture using local in-process participant doubles (excludes external HTTP processing).
+- [Payment load benchmark](architecture/payment-load.md) ([#324](https://github.com/mhnuk2007/finsim/issues/324)) — transfers, recovery and authorization capture using local in-process participant doubles (excludes external HTTP processing). The study also records statement and commit budgets for stage saves and trace writes ([#326](https://github.com/mhnuk2007/finsim/issues/326)).
 - [Capture pool study](architecture/capture-pool.md) ([#325](https://github.com/mhnuk2007/finsim/issues/325)) — database connection occupancy during authorization capture settlement (`V15`).
 - [Fault-rule contention profile](architecture/fault-load.md) ([#327](https://github.com/mhnuk2007/finsim/issues/327) / [#505](https://github.com/mhnuk2007/finsim/pull/505)) — active-rule queries, monitor contention and per-attempt retry cursor checks.
 - [Large directories in the Cockpit](architecture/large-directories.md) ([#371](https://github.com/mhnuk2007/finsim/issues/371)) — the Workbench in a browser with 2 to 250 banks.

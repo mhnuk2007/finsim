@@ -335,9 +335,9 @@ The API begins a new run, as after any restart. The database brings history back
 | Fault rules | Cleared. Add the ones you need again |
 | Snapshots | Refused with `422 SNAPSHOT_INCOMPATIBLE`, since they belong to the old boot. Take new ones |
 | Virtual clock and scheduled callbacks | The clock starts at its baseline with nothing scheduled |
-| Open authorizations | Out of reach for the API (`404`), and they no longer expire. Authorize again |
+| Open authorizations | The new run cannot access old holds (`404`). Reconcile the original authorization and participant records before considering a new authorization |
 | Idempotency keys | Valid in their own run only: an old key sends a **new** payment. Do not replay requests from before the restore |
 | Transfers that were `UNKNOWN` | Do not resolve them against banks that lost their memory. A bank that no longer knows the debit makes the transfer `REJECTED`, although the money had moved. Read the trace instead |
 | Sample banks and ATM | Start with their fixtures. A bank of your own keeps what it stores itself |
 
-[Restore drill](restore-drill.md) records the last time these steps were tried, and how to repeat it.
+Review the [restore drill results](restore-drill.md) and [recovery checks](restore-drill.md#before-resuming-payments) before resuming payments. [#563](https://github.com/mhnuk2007/finsim/issues/563) tracks the remaining continuity checks.

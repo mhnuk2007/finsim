@@ -17,20 +17,20 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | Document | Audience | Purpose |
 |---|---|---|
 | [quickstart.md](quickstart.md) | Developers, evaluators | Zero-backend Demo Mode, offline CLI replay, and local Docker Compose recovery exercises |
-| [known-limitations.md](known-limitations.md) | Developers, reviewers | Reliable experiment guidance, participant reconciliation, current caveats, and local measurement links |
+| [known-limitations.md](known-limitations.md) | Developers, reviewers | Participant reconciliation, [posting identity across replay](known-limitations.md#check-posting-identity-across-replay), current caveats and local measurements |
 | [academic-lab-guide.md](academic-lab-guide.md) | Educators, students | Course labs covering `UNKNOWN` reconciliation, idempotency, faults, and conformance |
 | [roadmap.md](roadmap.md) | All contributors | Current committed milestones (M1–M3), fidelity tags, and Horizon items |
 | [deployment-oracle-cloud.md](deployment-oracle-cloud.md) | Operators | Deploying FinSim to Oracle Cloud Infrastructure (Always Free Tier) |
-| [restore-drill.md](restore-drill.md) | Operators | Dated record of a backup restored on another host, and how to repeat it |
+| [restore-drill.md](restore-drill.md) | Operators | Replacement-host results, remaining recovery risks and steps to repeat the drill |
 
-## 2. Contracts, APIs & Schema (Implemented)
+## 2. Contracts, APIs & Schema
 
 | Document | Purpose |
 |---|---|
-| [contract-v1.md](contract-v1.md) | Mandatory `finsim/v1` participant HTTP contract and error semantics |
-| [api-catalogue.md](api-catalogue.md) | Canonical catalogue of implemented platform and participant endpoints |
+| [contract-v1.md](contract-v1.md) | Four mandatory participant endpoints, optional capabilities and error semantics |
+| [api-catalogue.md](api-catalogue.md) | Endpoint status by interface, including contract-only, proposed and planned operations |
 | [database.md](database.md) | PostgreSQL 17 schema, Flyway migration inventory, constraints, and Testcontainers notes |
-| [registry.md](registry.md) | Institutions, networks, memberships, and lifecycle rules |
+| [registry.md](registry.md) | Institutions, networks, memberships and explicit `ACCOUNT_INQUIRY` registration in V18 |
 
 ## 3. Architecture & Local Benchmarks (Implemented)
 

@@ -379,17 +379,27 @@ This starts the Spring Boot application on `http://localhost:8080` backed by a t
 -- 1. With writes paused, check whether legacy rows exist.
 SELECT COUNT(*) FROM institutions;
 
--- 2. If non-zero, archive to a fresh snapshot table (fails if the table already exists).
+-- 2. If the count is zero, skip to step 4. Otherwise create a fresh archive.
 --    Use a unique suffix (e.g. institutions_legacy_archive_20261230) when re-running.
 CREATE TABLE institutions_legacy_archive AS
 SELECT *, CURRENT_TIMESTAMP AS archived_at
 FROM institutions;
 
--- 3. Verify archived row count and legacy identities match before running V13.
-SELECT id, name, status FROM institutions_legacy_archive ORDER BY id;
+-- 3. For a non-empty source, require equal counts and zero differences.
+SELECT (SELECT COUNT(*) FROM institutions) AS source_rows,
+       (SELECT COUNT(*) FROM institutions_legacy_archive) AS archive_rows;
+
+-- Compare every source column in both directions, excluding only the added timestamp.
+SELECT s.id AS source_id, a.id AS archive_id
+FROM institutions AS s
+FULL OUTER JOIN institutions_legacy_archive AS a ON a.id = s.id
+WHERE s.id IS NULL OR a.id IS NULL
+   OR to_jsonb(s) IS DISTINCT FROM (to_jsonb(a) - 'archived_at');
 
 -- 4. Confirm registry_institutions holds all active participants before proceeding.
 SELECT institution_id, status, base_url FROM registry_institutions ORDER BY institution_id;
 ```
+
+If the source is empty, skip the archive and comparison queries and still check the registry. Otherwise use the same fresh archive name in every query. **Stop before V13** if the counts differ, the comparison returns any row, or an active participant is missing from the registry. Keep writes paused until the discrepancy is resolved and the checks pass.
 
 Do not rewrite or edit already-applied Flyway migrations; run the upgrade forward so Flyway checksums remain intact. `PopulatedMigrationUpgradeTests` verifies both `V8 -> current` and `V12 -> current` populated upgrades against PostgreSQL 17, including the archive step surviving `V13`.

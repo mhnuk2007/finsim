@@ -17,14 +17,19 @@ FinSim never reads or writes your database. It only knows what your institution 
 
 ## Participant contract (you implement)
 
+The first four endpoints form the mandatory core. The remaining operations are optional and depend on the capabilities the participant advertises.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /finsim/v1/institution/health` | Liveness and supported contract versions |
-| `GET /finsim/v1/institution/capabilities` | What you support (`ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE`) and currencies |
+| `GET /finsim/v1/institution/capabilities` | What you support (`ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE`, `ACCOUNT_INQUIRY`) and currencies |
 | `POST /finsim/v1/payments` | Apply one leg, `DEBIT` or `CREDIT`, of a transfer |
 | `GET /finsim/v1/payments/{transactionId}?leg=...` | Report the status of a leg (used to resolve `UNKNOWN`) |
 | `POST /finsim/v1/atm/dispenses` | *(Capability-gated: `CASH_DISPENSE`)* Physically dispense cash at an ATM participant ([ADR 0002](adr/0002-atm-participant-and-partial-dispense.md)) |
 | `GET /finsim/v1/atm/dispenses/{transactionId}` | *(Capability-gated: `CASH_DISPENSE` + `STATUS_QUERY`)* Report physical dispense hardware state and amounts |
+| `GET /finsim/v1/accounts/{accountReference}/balance` | **Contract only** · Optional `ACCOUNT_INQUIRY` returns a committed book balance before holds ([ADR 0009](adr/0009-optional-account-inquiry-capability.md)). |
+
+The [registry](registry.md) accepts explicit inquiry declarations from V18 onward. Sample-bank support is pending in [#171](https://github.com/mhnuk2007/finsim/issues/171). To resolve an `UNKNOWN` payment, check the original leg status. A balance alone cannot identify the transfer that produced it.
 
 ## Network API (FinSim implements)
 

@@ -36,6 +36,12 @@ The migration compares the age of the row, which PostgreSQL counts in 32 bits. F
 
 A data-only restore into a migrated database needs the triggers off, as it did before: the trigger sees an entry of another transaction and refuses its postings.
 
+## Before resuming payments
+
+The drill verified database contents and journal balances, and `V19` (merged in [#570](https://github.com/mhnuk2007/finsim/pull/570)) seals restored historical entries against fresh-cluster transaction-ID collisions. The replacement sample banks still start with fresh memory. Check the active run and reconcile outstanding payments and holds against the original participant records before resolving or replaying requests. If those records are missing, keep the outcome unresolved. An absence reported by a replacement bank cannot establish what the original bank applied.
+
+[Recovery continuity follow-up #563](https://github.com/mhnuk2007/finsim/issues/563) tracks the remaining continuity gaps across replacement hosts.
+
 ## Repeat it
 
 Use two disposable hosts and synthetic data, never the production host.
