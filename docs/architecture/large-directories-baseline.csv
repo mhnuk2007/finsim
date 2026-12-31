@@ -1,0 +1,45 @@
+build,banks,step,ms,longTaskMs,commits,bankRenders
+before,2,load,556,202,15,8
+before,2,one key in the form,17.3,0,3,2
+before,2,choose a bank,53.6,0,3,2
+before,2,add a fault,82.5,0,8,6
+before,25,load,710,313,19,100
+before,25,one key in the form,23.7,0,3,25
+before,25,choose a bank,49.8,0,3,25
+before,25,one move of a pan,25.4,0,1.2,0
+before,25,add a fault,133.8,0,8,52
+before,100,load,784,461,19,400
+before,100,one key in the form,37.7,0,3,100
+before,100,choose a bank,79.6,0,3,100
+before,100,one move of a pan,35.9,0,1.2,0
+before,100,add a fault,168.2,0,8,202
+before,250,load,1027,771,19,1000
+before,250,one key in the form,96.4,80,3,250
+before,250,choose a bank,100,60,3,250
+before,250,one move of a pan,45.2,0,1.2,0
+before,250,add a fault,333.5,149,8,502
+after,2,load,256,84,13,2
+after,2,one key in the form,8.2,0,1,0
+after,2,choose a bank,35,0,1,0
+after,2,add a fault,70.9,0,7,1
+after,25,load,429,144,17,25
+after,25,one key in the form,12.1,0,1,0
+after,25,choose a bank,46.7,0,1,0
+after,25,one key in the search,13.4,0,1,0
+after,25,show the match,48,0,1,0
+after,25,one move of a pan,21.9,0,1.2,0
+after,25,add a fault,118.4,0,7,1
+after,100,load,714,441,17,100
+after,100,one key in the form,16.6,0,1,0
+after,100,choose a bank,48.7,0,1,0
+after,100,one key in the search,21.7,0,1,0
+after,100,show the match,67.3,0,1,0
+after,100,one move of a pan,34.9,0,1.2,0
+after,100,add a fault,165.6,0,7,1
+after,250,load,982,593,17,250
+after,250,one key in the form,15.6,0,1,0
+after,250,choose a bank,47.6,0,1,0
+after,250,one key in the search,21.9,0,1,0
+after,250,show the match,68.9,0,1,0
+after,250,one move of a pan,44.8,0,1.2,0
+after,250,add a fault,216.8,0,7,1

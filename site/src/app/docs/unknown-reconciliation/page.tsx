@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { DEMO_HREF, REPO_BLOB, REPO_ISSUES } from "@/lib/site-config";
+import { CopyCode } from "@/components/CopyCode";
 import { DocsShell } from "@/components/DocsShell";
 import { createPageMetadata } from "@/lib/metadata";
+import { resolveCommands } from "@/lib/tutorial";
 
 export const metadata: Metadata = createPageMetadata({
   title: "UNKNOWN Reconciliation (ADR 0001)",
@@ -10,6 +12,52 @@ export const metadata: Metadata = createPageMetadata({
   path: "/docs/unknown-reconciliation",
   type: "article",
 });
+
+const RECOVERY_TESTS = `${REPO_BLOB}/finsim-api/src/test/java/io/github/mhnuk2007/finsim/Adr0001StubBankRecoveryIntegrationTests.java`;
+
+/** How to reach each row of the table in Demo Mode, and the calls that Resolve adds to the trace. */
+const demoExamples = [
+  {
+    row: "missing-debit",
+    name: "Missing debit",
+    fault: "bank-a, DEBIT, BEFORE_PROCESSING",
+    payment: "$100 to ACC-2",
+    trace: ["DEBIT at bank-a: 404 LEG_NOT_FOUND"],
+    outcome: "REJECTED (FINSIM_TIMEOUT), $1,000 and $500",
+  },
+  {
+    row: "rejected-debit",
+    name: "Rejected debit",
+    fault: "bank-a, DEBIT, RESPONSE_LOST_AFTER_PROCESSING",
+    payment: "$5,000 to ACC-2, more than the sender has",
+    trace: ["DEBIT at bank-a: REJECTED (AM04)"],
+    outcome: "REJECTED (AM04), $1,000 and $500",
+  },
+  {
+    row: "confirmed-credit",
+    name: "Confirmed credit",
+    fault: "bank-b, CREDIT, RESPONSE_LOST_AFTER_PROCESSING",
+    payment: "$100 to ACC-2",
+    trace: ["DEBIT at bank-a: COMPLETED", "CREDIT at bank-b: COMPLETED"],
+    outcome: "COMPLETED, $900 and $600",
+  },
+  {
+    row: "missing-credit",
+    name: "Missing credit",
+    fault: "bank-b, CREDIT, BEFORE_PROCESSING",
+    payment: "$100 to ACC-2",
+    trace: ["DEBIT at bank-a: COMPLETED", "CREDIT at bank-b: 404 LEG_NOT_FOUND", "CREDIT sent to bank-b again: COMPLETED"],
+    outcome: "COMPLETED, $900 and $600",
+  },
+  {
+    row: "rejected-credit",
+    name: "Rejected credit",
+    fault: "bank-b, CREDIT, RESPONSE_LOST_AFTER_PROCESSING",
+    payment: "$100 to ACC-CLOSED",
+    trace: ["DEBIT at bank-a: COMPLETED", "CREDIT at bank-b: REJECTED (AC04)", "Reversal sent to bank-a: COMPLETED"],
+    outcome: "REJECTED (AC04), $1,000 and $0",
+  },
+];
 
 export default function UnknownReconciliationPage() {
   return (
@@ -77,7 +125,7 @@ export default function UnknownReconciliationPage() {
         </a>
       </section>
 
-      <section>
+      <section id="decision-table" className="scroll-mt-24">
         <h2 className="type-heading">ADR 0001 resolution decision table</h2>
         <p className="mt-2 text-[var(--muted)]">
           Calling{" "}
@@ -98,7 +146,8 @@ export default function UnknownReconciliationPage() {
                 <th className="py-3 pr-3 font-semibold">Debit at source</th>
                 <th className="py-3 pr-3 font-semibold">Credit at destination</th>
                 <th className="py-3 pr-3 font-semibold">Action</th>
-                <th className="py-3 font-semibold">Outcome</th>
+                <th className="py-3 pr-3 font-semibold">Outcome</th>
+                <th className="py-3 font-semibold">Example</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
@@ -106,19 +155,28 @@ export default function UnknownReconciliationPage() {
                 <td className="py-3 pr-3 font-mono">404 not found</td>
                 <td className="py-3 pr-3">Not sent</td>
                 <td className="py-3 pr-3">Nothing was applied.</td>
-                <td className="py-3 font-mono">REJECTED (FINSIM_TIMEOUT)</td>
+                <td className="py-3 pr-3 font-mono">REJECTED (FINSIM_TIMEOUT)</td>
+                <td className="py-3">
+                  <a className="underline" href="#missing-debit-example">Run it</a>
+                </td>
               </tr>
               <tr id="rejected-debit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">REJECTED</td>
                 <td className="py-3 pr-3">Not sent</td>
                 <td className="py-3 pr-3">Nothing was applied.</td>
-                <td className="py-3 font-mono">REJECTED (source reason)</td>
+                <td className="py-3 pr-3 font-mono">REJECTED (source reason)</td>
+                <td className="py-3">
+                  <a className="underline" href="#rejected-debit-example">Run it</a>
+                </td>
               </tr>
               <tr id="confirmed-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3">Original response was lost after commit.</td>
-                <td className="py-3 font-mono text-[var(--emerald)]">COMPLETED</td>
+                <td className="py-3 pr-3 font-mono text-[var(--emerald)]">COMPLETED</td>
+                <td className="py-3">
+                  <a className="underline" href="#confirmed-credit-example">Run it</a>
+                </td>
               </tr>
               <tr id="missing-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
@@ -126,7 +184,10 @@ export default function UnknownReconciliationPage() {
                 <td className="py-3 pr-3">
                   Send CREDIT once with the stable leg key <code>&lt;transactionId&gt;-credit</code>.
                 </td>
-                <td className="py-3 font-mono">Re-evaluate</td>
+                <td className="py-3 pr-3 font-mono">Re-evaluate</td>
+                <td className="py-3">
+                  <a className="underline" href="#missing-credit-example">Run it</a>
+                </td>
               </tr>
               <tr id="rejected-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
@@ -134,26 +195,96 @@ export default function UnknownReconciliationPage() {
                 <td className="py-3 pr-3">
                   Issue reversal credit to source (<code className="font-mono">REVERSE_DEBIT</code>).
                 </td>
-                <td className="py-3 font-mono">REJECTED (after reversal)</td>
+                <td className="py-3 pr-3 font-mono">REJECTED (after reversal)</td>
+                <td className="py-3">
+                  <a className="underline" href="#rejected-credit-example">Run it</a>
+                </td>
               </tr>
               <tr id="pending-credit" className="scroll-mt-24">
                 <td className="py-3 pr-3 font-mono">COMPLETED</td>
                 <td className="py-3 pr-3 font-mono">ACCEPTED</td>
                 <td className="py-3 pr-3">Destination is still processing.</td>
-                <td className="py-3 font-mono text-[var(--amber)]">Stays UNKNOWN</td>
+                <td className="py-3 pr-3 font-mono text-[var(--amber)]">Stays UNKNOWN</td>
+                <td className="py-3">
+                  <a className="underline" href="#pending-credit-example">Run it</a>
+                </td>
               </tr>
               <tr id="timeout" className="scroll-mt-24">
                 <td className="py-3 pr-3">Query times out</td>
                 <td className="py-3 pr-3">Any</td>
                 <td className="py-3 pr-3">Cannot decide without evidence.</td>
-                <td className="py-3 font-mono text-[var(--amber)]">Stays UNKNOWN</td>
+                <td className="py-3 pr-3 font-mono text-[var(--amber)]">Stays UNKNOWN</td>
+                <td className="py-3">
+                  <a className="underline" href="#timeout-example">Run it</a>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section>
+      <section id="examples" className="scroll-mt-24 space-y-4">
+        <h2 className="type-heading">Run each row</h2>
+        <p>
+          Start each run in a fresh <a className="underline" href={DEMO_HREF}>Demo Workbench</a> on{" "}
+          <strong>sandbox</strong>. In <strong>Fault Rules</strong>, inject a <code>TIMEOUT</code> with the
+          target, stage and behavior below, and set Times and Probability to 1. Send the payment from{" "}
+          <code>bank-a:ACC-1</code> to the account at <code>bank-b</code>, then choose{" "}
+          <strong>Resolve Transfer</strong> once. The trace gains the calls below, in this order.
+        </p>
+        <dl className="space-y-5">
+          {demoExamples.map(({ row, name, fault, payment, trace, outcome }) => (
+            <div key={row} id={`${row}-example`} className="scroll-mt-24">
+              <dt className="font-semibold">
+                <a className="underline" href={`#${row}`}>{name}</a>
+              </dt>
+              <dd className="mt-1 space-y-1 [overflow-wrap:anywhere]">
+                <p>Fault: <code>{fault}</code>. Payment: {payment}.</p>
+                <ol className="list-decimal pl-5">
+                  {trace.map((call) => (
+                    <li key={call}>{call}</li>
+                  ))}
+                </ol>
+                <p>Result: {outcome}.</p>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p>
+          The missing debit, missing credit and confirmed credit rows are cases of the{" "}
+          <a className="underline" href={`${REPO_BLOB}/contract/fixtures/adr0001-unknown-recovery-cases.json`}>
+            shared recovery fixture
+          </a>
+          , which the Demo, the simulator and the server are tested with. The{" "}
+          <a className="underline" href={`${REPO_BLOB}/docs/quickstart.md#recovery-cases`}>full Quickstart</a>{" "}
+          compares all four of its cases. No fault rule can produce the last two rows of the table.
+        </p>
+        <div id="pending-credit-example" className="scroll-mt-24 space-y-1">
+          <h3 className="font-semibold"><a className="underline" href="#pending-credit">Pending credit</a></h3>
+          <p>
+            A participant that settles later answers <code>ACCEPTED</code>. The sample banks never do. The{" "}
+            <a className="underline" href={RECOVERY_TESTS}>recovery tests with stub banks</a> run this row:
+            the trace gets a debit <code>COMPLETED</code> and a credit <code>ACCEPTED</code>, no payment leg
+            is sent, and the transfer stays <code>UNKNOWN</code> with <code>RETRY_CREDIT</code>.
+          </p>
+        </div>
+        <div id="timeout-example" className="scroll-mt-24 space-y-3">
+          <h3 className="font-semibold"><a className="underline" href="#timeout">Query timeout</a></h3>
+          <p>
+            Follow the <a className="underline" href="/quickstart#local">local Quickstart</a> until the
+            transaction ID is in <code>tx</code>. Pause the sender&apos;s bank before you resolve.
+          </p>
+          <CopyCode code={`docker compose pause bank-a\n${resolveCommands}`} />
+          <p>
+            The last trace has a <code>query_debit</code> call that ends in an error, no payment leg was
+            sent, and the state is still <code>UNKNOWN</code>. Let the bank go on and resolve again. The
+            same transfer becomes <code>COMPLETED</code>.
+          </p>
+          <CopyCode code={`docker compose unpause bank-a\n${resolveCommands}`} />
+        </div>
+      </section>
+
+      <section id="reversals" className="scroll-mt-24">
         <h2 className="type-heading">Reversals and needsManualReview</h2>
         <p className="mt-2 text-[var(--muted)]">
           A debit reversal is a new <code className="font-mono">CREDIT</code> leg sent to the

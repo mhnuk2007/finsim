@@ -101,8 +101,8 @@ network requests and exits with usage error (`ExitCode.USAGE`) if a scenario con
   `startTime` or time progression.
 - `finsim-api` persists nullable `virtual_at` (`V7__add_trace_virtual_at.sql`) and serializes
   `virtualAt` plus `TIME_ADVANCED` events on `GET /api/v1/transfers/{transactionId}/trace`, while
-  the Web Simulation Cockpit `TraceWaterfall` displays Wall (`W`) and Virtual (`V`) timestamps
-  alongside `TIME_ADVANCED` timeline rows (closed [#209](https://github.com/mhnuk2007/finsim/issues/209)
+  the Web Simulation Cockpit `TraceWaterfall` displays Wall (`W`) and Virtual (`V`) timestamps in UTC
+  (in Demo Mode, whose latencies are simulated, `S` in place of `W`) alongside `TIME_ADVANCED` timeline rows (closed [#209](https://github.com/mhnuk2007/finsim/issues/209)
   in [#241](https://github.com/mhnuk2007/finsim/pull/241); [ADR 0003](../adr/0003-virtual-clock-api-and-control-guard.md)
   accepted in [#186](https://github.com/mhnuk2007/finsim/pull/186) and implemented in
   [#173](https://github.com/mhnuk2007/finsim/issues/173) / [#256](https://github.com/mhnuk2007/finsim/pull/256)).
@@ -138,4 +138,4 @@ The [simulation lifecycle](simulation-lifecycle.md) uses these hooks for snapsho
 | `GET /api/v1/clock` | Read-only status returning `{ virtualNow, baseline, pendingEvents, controlEnabled }` |
 | `POST /api/v1/clock/advance` | Lock-serialized advance requiring strict `advanceBy` XOR `advanceTo` (`400 INVALID_REQUEST` on missing/both/non-positive/backward inputs); gated by `SimulationControlGuard` (`403 SIMULATION_CONTROL_DISABLED` when disabled) |
 
-- **Shared Control Guard (`finsim.simulation.control-enabled` / `FINSIM_SIMULATION_CONTROL_ENABLED`):** defaults to `true` in `application.yml` and `false` in `application-prod.yml`, protecting both `/api/v1/clock/advance` and reusable mutating simulation-control routes (`#32`) on hosted public deployments.
+- **Shared Control Guard (`finsim.simulation.control-enabled` / `FINSIM_SIMULATION_CONTROL_ENABLED`):** defaults to `true` in `application.yml` and `false` in `application-prod.yml`, protecting both `/api/v1/clock/advance` and reusable mutating simulation-control routes (`#32`) on hosted public deployments. After a `403 SIMULATION_CONTROL_DISABLED` the Cockpit keeps its clock controls locked until an answer to a later `GET /api/v1/clock` says `controlEnabled: true`.

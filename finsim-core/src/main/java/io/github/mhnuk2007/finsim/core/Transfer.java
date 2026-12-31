@@ -32,6 +32,7 @@ public class Transfer {
   private final Provenance provenance;
   private final Instant createdAt;
   private boolean settlesAuthorizationHold;
+  private volatile String simulationRunId;
 
   private TransferState state;
   private String currentStage;
@@ -395,6 +396,15 @@ public class Transfer {
 
   public String getNetworkId() {
     return networkId;
+  }
+
+  /** Returns the simulation run this transfer is stored in, or {@code null} before it is stored. */
+  public String getSimulationRunId() {
+    return simulationRunId;
+  }
+
+  public void recordSimulationRunId(String simulationRunId) {
+    this.simulationRunId = simulationRunId;
   }
 
   public String getIdempotencyKey() {

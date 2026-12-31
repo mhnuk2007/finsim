@@ -68,6 +68,20 @@ def _seed_valid_repo(root: Path) -> None:
 
 
 class CheckDocsTests(unittest.TestCase):
+    def test_invalid_example_names_its_file_and_field(self) -> None:
+        schema = {
+            "properties": {"money": {"properties": {"amount": {"type": "string"}}}},
+            "required": ["transactionId"],
+        }
+        for payload, reason in (
+            ({"transactionId": "tx", "money": {"amount": 100}}, "debit.money.amount: 100 is not of type 'string'"),
+            ({}, "debit: 'transactionId' is a required property"),
+        ):
+            self.assertEqual(
+                check_docs.example_errors(schema, "debit", payload),
+                ["site/src/lib/payment-example.json: " + reason],
+            )
+
     def test_valid_fixture_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -184,6 +198,57 @@ class CheckDocsTests(unittest.TestCase):
             _write(root, "docs/testing/README.md", "# Testing overview\n")
             with self.assertRaisesRegex(ValueError, "testing/README.md"):
                 check_docs.check_docs_and_adr_indexes(root)
+
+    def test_catalogue_accepts_valid_contract_only_operation(self) -> None:
+        spec = {
+            "paths": {
+                "/api/v1/health": {"get": {"responses": {"200": {}}}},
+                "/finsim/v1/accounts/{accountReference}/balance": {
+                    "get": {"responses": {"200": {}, "400": {}, "404": {}, "500": {}}}
+                },
+            }
+        }
+        catalogue = (
+            "| `GET /api/v1/health` | `[Implemented]` | `200` | Health |\n"
+            "| `GET /finsim/v1/accounts/{accountReference}/balance` | `[Contract only]` | `200`, `400`, `404`, `500` | Balance |\n"
+            "| `GET /finsim/v1/future` | `[Proposed]` | `200` | Not in OpenAPI yet |\n"
+        )
+        with redirect_stdout(io.StringIO()):
+            check_docs.check_catalogue(spec, catalogue)
+
+    def test_catalogue_rejects_missing_operation(self) -> None:
+        spec = {
+            "paths": {
+                "/api/v1/health": {"get": {"responses": {"200": {}}}},
+                "/finsim/v1/missing": {"get": {"responses": {"200": {}}}},
+            }
+        }
+        catalogue = "| `GET /api/v1/health` | `[Implemented]` | `200` | Health |\n"
+        with self.assertRaisesRegex(ValueError, "Missing catalogue operations"):
+            check_docs.check_catalogue(spec, catalogue)
+
+    def test_catalogue_rejects_duplicate_entries(self) -> None:
+        spec = {"paths": {"/api/v1/health": {"get": {"responses": {"200": {}}}}}}
+        catalogue = (
+            "| `GET /api/v1/health` | `[Implemented]` | `200` | Health |\n"
+            "| `GET /api/v1/health` | `[Contract only]` | `200` | Duplicate |\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Unexpected or duplicate"):
+            check_docs.check_catalogue(spec, catalogue)
+
+    def test_catalogue_rejects_incorrect_response_codes(self) -> None:
+        spec = {"paths": {"/api/v1/health": {"get": {"responses": {"200": {}, "500": {}}}}}}
+        catalogue = "| `GET /api/v1/health` | `[Contract only]` | `200` | Health |\n"
+        with self.assertRaisesRegex(ValueError, "documents"):
+            check_docs.check_catalogue(spec, catalogue)
+
+    def test_catalogue_rejects_proposed_operation_already_in_openapi(self) -> None:
+        spec = {"paths": {"/finsim/v1/accounts/{accountReference}/balance": {"get": {"responses": {"200": {}}}}}}
+        catalogue = (
+            "| `GET /finsim/v1/accounts/{accountReference}/balance` | `[Proposed]` | `200` | Balance |\n"
+        )
+        with self.assertRaisesRegex(ValueError, "marked \\[Proposed\\] but already exists in OpenAPI"):
+            check_docs.check_catalogue(spec, catalogue)
 
     def test_inline_code_html_anchor_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

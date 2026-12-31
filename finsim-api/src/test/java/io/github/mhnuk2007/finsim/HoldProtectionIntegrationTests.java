@@ -72,12 +72,12 @@ class HoldProtectionIntegrationTests {
 
     // Pre-dispatch guard rejects unaffordable debit (200 > 100 available)
     assertThatThrownBy(
-            () -> ledgerService.assertHoldSafeForDebit(runId, customer, Money.of("200.00", "USD")))
+            () -> ledgerService.admitDebit(runId, customer, Money.of("200.00", "USD"), () -> {}))
         .isInstanceOf(InsufficientAvailableBalanceException.class);
 
     // Affordable debit (100 <= 100 available) passes pre-dispatch guard
     assertThatCode(
-            () -> ledgerService.assertHoldSafeForDebit(runId, customer, Money.of("100.00", "USD")))
+            () -> ledgerService.admitDebit(runId, customer, Money.of("100.00", "USD"), () -> {}))
         .doesNotThrowAnyException();
 
     // Direct STANDARD journal debiting 200 is also blocked atomically under row lock

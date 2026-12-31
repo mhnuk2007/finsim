@@ -17,7 +17,7 @@ This decision covers the Platform / Network API (`/api/v1/*`) documented in [the
 
 - Add `GET /api/v1/transfers` with optional `networkId`, `state`, and `institutionId` filters. `institutionId` matches either endpoint institution. Blank filter values are treated as unset.
 - Scope the list to the active run by default using `SimulationRunContext.resolveRunId`. Accept an explicit `simulationRunId` to query historical runs. As in [ADR 0006](0006-ledger-read-api.md), the run ID must be nonblank and at most 64 characters when supplied.
-- Return a `TransferPage` object containing `items`, `total`, `limit`, and `offset`. Items use `TransferSummary`: the transfer response fields plus `networkId`, `createdAt`, and `updatedAt`, without `stageHistory`.
+- Return a `TransferPage` object containing `items`, `total`, `limit`, and `offset`. Items use `TransferSummary`: the transfer response fields plus `networkId`, `createdAt`, and `updatedAt`, without `stageHistory`. Both also carry the optional `simulationRunId` of the run they were created in ([ADR 0005](0005-simulation-snapshot-reset-restore.md), [#565](https://github.com/mhnuk2007/finsim/issues/565)).
 - Default `limit` to 25 and `offset` to 0. Accept integer limits from 1 through 100 and nonnegative integer offsets. Invalid filter or pagination values, including argument type mismatches, return `400 INVALID_REQUEST`.
 - Order results by `createdAt DESC, id DESC` for deterministic pagination. List queries return summaries directly and do not load transfer stages.
 - Add the same network and timestamp fields to the existing `Transfer` response schema. Update the OpenAPI contract and move transfer history into the implemented section of the [API catalogue](../api-catalogue.md).

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -190,6 +191,13 @@ class TransferOrchestratorTest {
   void orchestrateResponseLostAfterProcessingForwardsLegThenTimesOut() {
     FaultService faultService = mock(FaultService.class);
     TransferTraceRecorder traceRecorder = mock(TransferTraceRecorder.class);
+    doAnswer(
+            call -> {
+              call.getArgument(0, Runnable.class).run();
+              return null;
+            })
+        .when(traceRecorder)
+        .recordTogether(any());
     TransferOrchestrator faultAwareOrchestrator =
         new TransferOrchestrator(
             registry,

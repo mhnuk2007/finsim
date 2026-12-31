@@ -38,6 +38,7 @@ public final class TransferDtos {
       List<StageEntryDto> stageHistory,
       String provenance,
       String networkId,
+      String simulationRunId,
       Instant createdAt,
       Instant updatedAt) {
 
@@ -59,6 +60,7 @@ public final class TransferDtos {
           transfer.getStageHistory().stream().map(StageEntryDto::from).toList(),
           transfer.getProvenance().name(),
           transfer.getNetworkId(),
+          transfer.getSimulationRunId(),
           transfer.getCreatedAt(),
           transfer.getUpdatedAt());
     }
@@ -78,6 +80,7 @@ public final class TransferDtos {
       String reference,
       String provenance,
       String networkId,
+      String simulationRunId,
       Instant createdAt,
       Instant updatedAt) {
     public static TransferSummary from(
@@ -96,6 +99,7 @@ public final class TransferDtos {
           e.getReference(),
           e.getProvenance(),
           e.getNetworkId(),
+          e.getSimulationRunId(),
           e.getCreatedAt(),
           e.getUpdatedAt());
     }

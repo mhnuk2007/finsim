@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
+  CreditCard,
   GitFork,
   Menu,
   Moon,
@@ -12,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { FinSimApiProvider, useFinSimApi } from "@/api/FinSimApiContext";
 import {
   clearStoredOperatorToken,
@@ -21,38 +23,42 @@ import {
   setStoredOperatorToken,
 } from "@/api/client";
 import {
+  formatMutationError,
   INITIAL_READ_ONLY_GUARD_STATE,
+  isOperatorGuardError,
   type ReadOnlyGuardState,
   reduceReadOnlyGuardState,
   subscribeApiAuthEvents,
 } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
+import { useSimulationRun } from "@/api/useSimulationRun";
 import { VirtualClockWidget } from "@/components/clock/VirtualClockWidget";
 import { LiveApiControl } from "@/components/live/LiveApiControl";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
 import { ToastProvider, useToast } from "@/components/shared/Toast";
+import { type CardSession, NO_CARDS } from "@/features/cards/cardSession";
+import { CardsView } from "@/features/cards/CardsView";
 import { FaultsView } from "@/features/faults/FaultsView";
 import { NetworkView } from "@/features/network/NetworkView";
 import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
 
 import { evaluateCockpitRobotsContent, syncRobotsMeta } from "@/lib/robotsMeta";
+import { resolveOutcome } from "@/lib/resolveOutcome";
+import { PUBLIC_SITE_URL } from "@/lib/siteUrl";
 import {
   buildCockpitSearch,
   type CockpitTabId,
   parseCockpitUrlState,
 } from "@/lib/urlState";
 import { cn } from "@/lib/utils";
-import { resetDemoEngine } from "@/mocks/demoEngine";
-
-const PUBLIC_SITE_URL = (
-  import.meta.env.VITE_SITE_URL || "https://finsim.mhnuk2007.tech"
-).replace(/\/+$/, "");
+import { getDemoSession, hasDemoChanges, resetDemoEngine } from "@/mocks/demoEngine";
 
 type TabId = CockpitTabId;
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
   { id: "workbench", label: "Workbench", icon: Workflow },
+  { id: "cards", label: "Cards", icon: CreditCard },
   { id: "traces", label: "Traces", icon: Activity },
   { id: "faults", label: "Fault Rules", icon: ShieldAlert },
   { id: "network", label: "Network", icon: NetworkIcon },
@@ -60,6 +66,15 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
 
 const DEFAULT_MODE: ConnectionMode =
   import.meta.env.VITE_DEFAULT_MODE === "live" ? "live" : "demo";
+
+/** What a reset or a restore replaces. Networks and institutions belong to no run. */
+const RUN_QUERIES = ["transfers", "transfer", "trace", "faults", "clock", "card"];
+
+interface RunChange {
+  before: string;
+  now: string;
+  closedPayment?: string;
+}
 
 interface AppShellProps {
   tab: TabId;
@@ -76,6 +91,9 @@ interface AppShellProps {
   setActiveTransfer: React.Dispatch<React.SetStateAction<TransferResponse | null>>;
   pendingTxId: string | null;
   setPendingTxId: React.Dispatch<React.SetStateAction<string | null>>;
+  pendingDemoSession: string | null;
+  lesson: boolean;
+  setLesson: React.Dispatch<React.SetStateAction<boolean>>;
   scopeEpoch: number;
   setScopeEpoch: React.Dispatch<React.SetStateAction<number>>;
 }
@@ -95,6 +113,9 @@ function AppShell({
   setActiveTransfer,
   pendingTxId,
   setPendingTxId,
+  pendingDemoSession,
+  lesson,
+  setLesson,
   scopeEpoch,
   setScopeEpoch,
 }: AppShellProps) {
@@ -160,6 +181,8 @@ function AppShell({
     queryFn: () => api.checkHealth(),
     refetchInterval: mode === "live" ? 15000 : false,
     enabled: mode === "live",
+    // Offline, a check has to fail; one that waits for the connection would leave the last answer standing.
+    networkMode: "always",
   });
 
   const networksQuery = useQuery({
@@ -167,10 +190,13 @@ function AppShell({
     queryFn: () => api.listNetworks(),
   });
 
+  // The next Demo session uses the same IDs again, so an ID alone can name another payment.
+  const isExpiredDemoLink =
+    mode === "demo" && Boolean(pendingTxId) && pendingDemoSession !== getDemoSession();
   const deepLinkedTransferQuery = useQuery({
-    queryKey: ["transfer", mode, apiBaseUrl, pendingTxId],
+    queryKey: ["transfer", mode, apiBaseUrl, pendingTxId, pendingDemoSession],
     queryFn: () => api.getTransfer(pendingTxId!),
-    enabled: Boolean(pendingTxId) && typeof api.getTransfer === "function",
+    enabled: Boolean(pendingTxId) && !isExpiredDemoLink && typeof api.getTransfer === "function",
     retry: false,
   });
 
@@ -185,7 +211,7 @@ function AppShell({
     if (isRequestedNetworkInvalid) {
       setNetworkId(networks[0].id);
       setActiveTransfer(null);
-      setPendingTxId(null);
+      if (!isExpiredDemoLink) setPendingTxId(null);
       setScopeEpoch((n) => n + 1);
     }
   }, [
@@ -200,6 +226,25 @@ function AppShell({
   const selectTransfer = (tx: TransferResponse) => {
     setActiveTransfer(tx);
     setPendingTxId(null);
+  };
+
+  // A link or a lookup can name a payment of another network. It opens in its own network, so that its
+  // graph, its directory and Resolve never stand under a network it does not belong to.
+  const openTransfer = (tx: TransferResponse) => {
+    if (tx.networkId !== networkId) {
+      if (networks && networks.length > 0 && !networks.some((n) => n.id === tx.networkId)) {
+        setPendingTxId(null);
+        showToast(
+          `${tx.transactionId} belongs to network ${tx.networkId}, which is not available here.`,
+          "warning",
+        );
+        return;
+      }
+      setNetworkId(tx.networkId);
+      setScopeEpoch((n) => n + 1);
+      showToast(`${tx.transactionId} belongs to network ${tx.networkId}. Switched to it.`, "info");
+    }
+    selectTransfer(tx);
   };
 
   const upsertTransfer = (tx: TransferResponse) => {
@@ -217,7 +262,33 @@ function AppShell({
     scopeKeyRef.current = scopeKey;
   }, [scopeKey]);
   const isCurrentScope = () => scopeKeyRef.current === scopeKey;
+  // The holds of the Cards view stay here while another view is open, and end with their scope.
+  const [cards, setCards] = useState({ scope: scopeKey, session: NO_CARDS });
+  const sessionOf = (held: typeof cards) => (held.scope === scopeKey ? held.session : NO_CARDS);
+  const changeCards = (change: (session: CardSession) => CardSession) => {
+    if (!isCurrentScope()) return;
+    setCards((held) => {
+      const session = change(sessionOf(held));
+      return session === held.session ? held : { scope: scopeKey, session };
+    });
+  };
   const bumpScope = () => setScopeEpoch((n) => n + 1);
+
+  const [runChange, setRunChange] = useState<RunChange | null>(null);
+  useEffect(() => setRunChange(null), [mode, apiBaseUrl]);
+  const run = useSimulationRun(activeTransfer, (before, now) => {
+    // One of another run was opened as history, or was already sent in the new run.
+    const isKept = Boolean(activeTransfer?.simulationRunId && activeTransfer.simulationRunId !== before);
+    if (!isKept) setActiveTransfer(null);
+    bumpScope();
+    RUN_QUERIES.forEach((key) => void queryClient.resetQueries({ queryKey: [key] }));
+    setRunChange((earlier) => ({
+      before,
+      now,
+      closedPayment: (isKept ? undefined : activeTransfer?.transactionId) ?? earlier?.closedPayment,
+    }));
+  });
+
   const upsertTransferInScope = (tx: TransferResponse) => {
     if (!isCurrentScope()) {
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
@@ -225,23 +296,42 @@ function AppShell({
     }
     upsertTransfer(tx);
   };
-  const selectTransferInScope = (tx: TransferResponse) => {
-    if (isCurrentScope()) selectTransfer(tx);
+  const openTransferInScope = (tx: TransferResponse) => {
+    if (isCurrentScope()) openTransfer(tx);
+  };
+  const activeTransferIdRef = useRef(activeTransfer?.transactionId);
+  useLayoutEffect(() => {
+    activeTransferIdRef.current = activeTransfer?.transactionId;
+  }, [activeTransfer]);
+  // A Resolve can end after its view was left. The view that is open now shows the same transfer.
+  const finishLeftResolve = (tx: TransferResponse) => {
+    if (!isCurrentScope() || activeTransferIdRef.current !== tx.transactionId) return;
+    upsertTransfer(tx);
+    queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl, tx.transactionId] });
+    queryClient.invalidateQueries({ queryKey: ["card"] });
+    showToast(...resolveOutcome(tx));
+  };
+  const failLeftResolve = (transactionId: string, error: unknown) => {
+    if (!isCurrentScope() || activeTransferIdRef.current !== transactionId) return;
+    const reason = formatMutationError(error, "Resolve failed", Boolean(getStoredOperatorToken()));
+    showToast(
+      `Could not resolve transfer ${transactionId}: ${reason}`,
+      isOperatorGuardError(error) ? "warning" : "error",
+    );
   };
 
   useEffect(() => {
-    if (!pendingTxId || isNetworkValidationPending || isRequestedNetworkInvalid) return;
+    if (!pendingTxId || isExpiredDemoLink) return;
+    if (isNetworkValidationPending || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
-      const fetched = deepLinkedTransferQuery.data;
-      setActiveTransfer(fetched);
-      setPendingTxId(null);
-
-    } else if (deepLinkedTransferQuery.isError) {
+      openTransfer(deepLinkedTransferQuery.data);
+    } else if (deepLinkedTransferQuery.isError && mode === "live") {
       showToast(`Could not load transfer ${pendingTxId} from URL`, "warning");
       setPendingTxId(null);
     }
   }, [
     pendingTxId,
+    isExpiredDemoLink,
     deepLinkedTransferQuery.data,
     deepLinkedTransferQuery.isError,
     mode,
@@ -266,15 +356,34 @@ function AppShell({
     showToast(`Switched to ${nextMode === "live" ? "Live API" : "Demo"} mode`, "info");
   };
 
-  const handleResetDemo = () => {
-    resetDemoEngine();
+  // A reset still waiting for its task ends with the Demo view: the callback changes the shell.
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => () => clearTimeout(resetTimerRef.current), [mode]);
 
-    setActiveTransfer(null);
-    setPendingTxId(null);
-    setNetworkId("sandbox");
-    bumpScope();
-    queryClient.invalidateQueries();
-    showToast("Demo balances, faults, and history reset", "info");
+  const handleResetDemo = () => {
+    if (
+      hasDemoChanges() &&
+      !window.confirm(
+        "Reset Demo? This removes its payments, fault rules, card holds and added institutions and networks, and restores the starting banks, balances and virtual clock.",
+      )
+    ) {
+      return;
+    }
+    // A mutation reaches the Demo adapter some microtasks after its click. Resetting in a new task
+    // lets a change clicked just before Reset be queued first, so that the reset drops it.
+    clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
+      resetDemoEngine();
+      // The views must be in the new scope before a dropped change reports its error.
+      flushSync(() => {
+        setActiveTransfer(null);
+        setPendingTxId(null);
+        setNetworkId("sandbox");
+        bumpScope();
+      });
+      queryClient.invalidateQueries();
+      showToast("Demo balances, faults, and history reset", "info");
+    }, 0);
   };
 
   const handleSaveLiveConnection = (trimmedUrl: string, trimmedToken: string) => {
@@ -378,6 +487,8 @@ function AppShell({
       <aside
         id="mobile-nav-drawer"
         aria-label="Mobile navigation"
+        // Closed, it is off screen, and Tab must not go there.
+        inert={!sidebarOpen}
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white p-3 shadow-2xl transition-transform duration-200 ease-in-out dark:border-slate-800 dark:bg-slate-900 md:hidden",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
@@ -429,7 +540,7 @@ function AppShell({
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+        <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Hamburger button on mobile */}
             <button
@@ -505,12 +616,22 @@ function AppShell({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Virtual Clock Readout & Controls */}
-            <VirtualClockWidget mode={mode} apiBaseUrl={apiBaseUrl} />
+            <VirtualClockWidget
+              mode={mode}
+              apiBaseUrl={apiBaseUrl}
+              operatorToken={operatorToken}
+              isCurrentScope={isCurrentScope}
+            />
 
             {/* Dual-Mode Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+            <div
+              role="group"
+              aria-label="Connection mode"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
               <button
                 type="button"
+                aria-pressed={mode === "demo"}
                 onClick={() => handleModeChange("demo")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
@@ -523,6 +644,7 @@ function AppShell({
               </button>
               <button
                 type="button"
+                aria-pressed={mode === "live"}
                 onClick={() => handleModeChange("live")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
@@ -540,7 +662,8 @@ function AppShell({
               <LiveApiControl
                 apiBaseUrl={apiBaseUrl}
                 operatorToken={operatorToken}
-                isHealthy={healthQuery.data === true}
+                health={healthQuery.status}
+                connectionProblem={healthQuery.error?.message}
                 guardState={guardState}
                 isOpen={isUrlPopoverOpen}
                 focusTokenOnOpen={focusTokenOnOpen}
@@ -581,14 +704,53 @@ function AppShell({
         </header>
 
         <main className="flex-1 p-5">
+          {pendingTxId && mode === "demo" && (isExpiredDemoLink || deepLinkedTransferQuery.isError) && (
+            <UnavailableDemoPayment
+              transactionId={pendingTxId}
+              expired={isExpiredDemoLink}
+              onDismiss={() => setPendingTxId(null)}
+            />
+          )}
+          {runChange && <SimulationRunChanged change={runChange} onDismiss={() => setRunChange(null)} />}
+          {lesson && mode === "live" && (
+            <LessonNeedsDemo
+              onOpenDemo={() => {
+                handleModeChange("demo");
+                setTab("workbench");
+              }}
+              onDismiss={() => setLesson(false)}
+            />
+          )}
           {tab === "workbench" && (
             <WorkbenchView
               mode={mode}
               networkId={networkId}
               activeTransfer={activeTransfer}
               onTransferCreated={upsertTransferInScope}
+              onLeftResolve={finishLeftResolve}
+              onLeftResolveError={failLeftResolve}
               onOpenLiveAuth={handleOpenLiveAuth}
               scopeEpoch={scopeEpoch}
+              run={run}
+              lesson={lesson && mode === "demo"}
+              onCloseLesson={() => setLesson(false)}
+              onRestartDemo={handleResetDemo}
+            />
+          )}
+          {tab === "cards" && (
+            <CardsView
+              key={scopeKey}
+              mode={mode}
+              networkId={networkId}
+              session={sessionOf(cards)}
+              onSessionChange={changeCards}
+              isCurrentScope={isCurrentScope}
+              onOpenTransfer={(tx) => {
+                if (!isCurrentScope()) return;
+                openTransfer(tx);
+                setTab("traces");
+              }}
+              onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
           {tab === "traces" && (
@@ -596,14 +758,22 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               selected={activeTransfer}
-              onSelect={selectTransferInScope}
-              onUpdate={selectTransferInScope}
+              onSelect={openTransferInScope}
+              onUpdate={openTransferInScope}
+              onLeftResolve={finishLeftResolve}
+              onLeftResolveError={failLeftResolve}
+              scopeEpoch={scopeEpoch}
+              run={run}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
           {tab === "faults" && (
-            <FaultsView mode={mode} onOpenLiveAuth={handleOpenLiveAuth} />
+            <FaultsView
+              mode={mode}
+              isCurrentScope={isCurrentScope}
+              onOpenLiveAuth={handleOpenLiveAuth}
+            />
           )}
           {tab === "network" && (
             <NetworkView
@@ -625,6 +795,114 @@ function AppShell({
   );
 }
 
+function UnavailableDemoPayment({
+  transactionId,
+  expired,
+  onDismiss,
+}: {
+  transactionId: string;
+  expired: boolean;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label="Payment not available"
+      className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+    >
+      <div className="space-y-0.5">
+        <p className="font-semibold">
+          Payment <span className="font-mono">{transactionId}</span> is not available
+        </p>
+        <p>
+          {expired
+            ? "It belonged to a Demo session that has ended or runs in another tab. Demo payments are kept in one tab until a reload or a Reset. A payment of this session can have the same ID, and it is another one."
+            : "This Demo session has no payment with this ID."}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-medium transition motion-reduce:transition-none hover:bg-amber-500/20"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+function SimulationRunChanged({ change, onDismiss }: { change: RunChange; onDismiss: () => void }) {
+  const { before, now, closedPayment } = change;
+  return (
+    <div
+      role="status"
+      aria-label={`The simulation run changed from ${before} to ${now}`}
+      className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+    >
+      <div className="space-y-0.5">
+        <p className="font-semibold">
+          The simulation run changed from <span className="font-mono">{before}</span> to{" "}
+          <span className="font-mono">{now}</span>
+        </p>
+        {closedPayment && (
+          <p>
+            Payment <span className="font-mono">{closedPayment}</span> was closed. Look it up by its ID in
+            Traces to see it again.
+          </p>
+        )}
+        <p>
+          The simulation was reset or restored. If you had just sent a request, check its result before you
+          send it again.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-medium transition motion-reduce:transition-none hover:bg-amber-500/20"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+function LessonNeedsDemo({
+  onOpenDemo,
+  onDismiss,
+}: {
+  onOpenDemo: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label="Lesson not started"
+      className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+    >
+      <div className="space-y-0.5">
+        <p className="font-semibold">The lesson about a lost reply runs in Demo Mode only</p>
+        <p>Nothing was sent to the Live API.</p>
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={onOpenDemo}
+          className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-semibold transition motion-reduce:transition-none hover:bg-amber-500/20"
+        >
+          Open it in Demo Mode
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 font-medium transition motion-reduce:transition-none hover:bg-amber-500/20"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AppContent() {
   const queryClient = useQueryClient();
   const [initialSearch] = useState(() => window.location.search);
@@ -641,6 +919,8 @@ function AppContent() {
   );
   const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(null);
   const [pendingTxId, setPendingTxId] = useState<string | null>(initialUrlState.txId ?? null);
+  const [pendingDemoSession, setPendingDemoSession] = useState(initialUrlState.demoSession);
+  const [lesson, setLesson] = useState(initialUrlState.lesson);
   const [scopeEpoch, setScopeEpoch] = useState(0);
 
   useEffect(() => {
@@ -650,6 +930,8 @@ function AppContent() {
         mode,
         networkId,
         txId: activeTransfer?.transactionId ?? pendingTxId ?? null,
+        demoSession: activeTransfer ? getDemoSession() : pendingDemoSession,
+        lesson,
       },
       window.location.search,
     );
@@ -661,7 +943,7 @@ function AppContent() {
       );
     }
     syncRobotsMeta(evaluateCockpitRobotsContent(initialSearch, nextSearch));
-  }, [initialSearch, tab, mode, networkId, activeTransfer?.transactionId, pendingTxId]);
+  }, [initialSearch, tab, mode, networkId, activeTransfer?.transactionId, pendingTxId, pendingDemoSession, lesson]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -677,6 +959,8 @@ function AppContent() {
       });
       setActiveTransfer(null);
       setPendingTxId(nextState.txId ?? null);
+      setPendingDemoSession(nextState.demoSession);
+      setLesson(nextState.lesson);
       setScopeEpoch((n) => n + 1);
     };
     window.addEventListener("popstate", handlePopState);
@@ -700,6 +984,9 @@ function AppContent() {
         setActiveTransfer={setActiveTransfer}
         pendingTxId={pendingTxId}
         setPendingTxId={setPendingTxId}
+        pendingDemoSession={pendingDemoSession}
+        lesson={lesson}
+        setLesson={setLesson}
         scopeEpoch={scopeEpoch}
         setScopeEpoch={setScopeEpoch}
       />

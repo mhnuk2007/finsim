@@ -8,57 +8,85 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  type ReactFlowInstance,
   useNodesState,
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { Building2, ShieldAlert, Workflow } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
+import type { DemoAccountView } from "@/mocks/demoEngine";
+import { BankSearch } from "@/features/workbench/BankSearch";
 import {
   computeParticipantVisualState,
+  describeTopology,
   summarizeFaultTypes,
   type StatusPillInfo,
 } from "@/features/workbench/topologyPresentation";
+import { InstitutionStatusBadge } from "@/components/shared/StateBadge";
 import { cn, formatMoney } from "@/lib/utils";
 import { useReducedMotion } from "@/lib/useReducedMotion";
+import { useSharedValue } from "@/lib/useSharedValue";
 
 interface BankNodeData {
   institution: Institution;
   faults: FaultRuleDto[];
   statusPills: StatusPillInfo[];
-  accounts: { acc: string; bal: number }[];
-  currency: string;
+  accounts: { acc: string; account: DemoAccountView }[];
   isSource: boolean;
   isDest: boolean;
   hasFault: boolean;
   onQuickToggleTimeout: (institutionId: string) => void;
   isLeft: boolean;
+  isStacked: boolean;
   [key: string]: unknown;
 }
 
-function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
+function SideHandles({ idPrefix = "" }: { idPrefix?: string }) {
+  return [Position.Left, Position.Right, Position.Top, Position.Bottom].flatMap((side) => [
+    <Handle key={`${side}-tgt`} type="target" position={side} id={`${idPrefix}${side}-tgt`} className="!opacity-0" />,
+    <Handle key={`${side}-src`} type="source" position={side} id={`${idPrefix}${side}-src`} className="!opacity-0" />,
+  ]);
+}
+
+// React Flow renders a node again when it was measured, moved or selected; the box shows its data only.
+const BankNode = memo(BankBox, (last, next) => last.data === next.data);
+
+function BankBox({ data }: NodeProps<Node<BankNodeData>>) {
   const {
     institution,
     faults,
     statusPills,
     accounts,
-    currency,
     isSource,
     isDest,
     hasFault,
     onQuickToggleTimeout,
+    isStacked,
   } = data;
+  const isSuspended = institution.status === "SUSPENDED";
+  const timeoutAction = faults.some((fault) => fault.type === "TIMEOUT")
+    ? "Clear TIMEOUT"
+    : "+ Inject TIMEOUT";
 
   return (
     <div
+      // The search moves the focus here, one Tab before the button.
+      role="group"
+      aria-label={`${institution.id}, ${institution.name}`}
+      tabIndex={-1}
+      data-institution-id={institution.id}
       className={cn(
-        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
+        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm outline-offset-4 outline-signal-500 transition focus:outline focus:outline-2 motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
         hasFault
           ? "border-rose-500 shadow-rose-500/10 ring-1 ring-rose-500"
-          : isSource || isDest
-            ? "border-emerald-500 shadow-emerald-500/10 ring-1 ring-emerald-500"
-            : "border-slate-200 dark:border-slate-800",
+          : isSuspended
+            ? "border-amber-500 shadow-amber-500/10 ring-1 ring-amber-500"
+            : isSource || isDest
+              ? "border-emerald-500 shadow-emerald-500/10 ring-1 ring-emerald-500"
+              : "border-slate-200 dark:border-slate-800",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -67,12 +95,13 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
           {institution.id}
         </span>
         <div className="flex flex-wrap items-center justify-end gap-1">
+          {isSuspended && <InstitutionStatusBadge status={institution.status} />}
           {hasFault &&
             summarizeFaultTypes(faults).map(({ type, count }) => (
               <span
                 key={type}
                 title={`${count} ${type} fault${count === 1 ? "" : "s"}`}
-                className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300"
+                className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-800 dark:text-rose-300"
               >
                 <ShieldAlert className="h-3 w-3" />
                 {type}
@@ -85,13 +114,13 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
               className={cn(
                 "inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
                 pill.variant === "success" &&
-                  "border border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                  "border border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
                 pill.variant === "warning" &&
-                  "border border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                  "border border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
                 pill.variant === "error" &&
-                  "border border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                  "border border-rose-500/30 bg-rose-500/15 text-rose-800 dark:text-rose-300",
                 pill.variant === "info" &&
-                  "border border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                  "border border-sky-500/30 bg-sky-500/15 text-sky-800 dark:text-sky-300",
               )}
             >
               {pill.text}
@@ -106,11 +135,11 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
 
       {accounts.length > 0 && (
         <div className="mt-2 space-y-1 rounded-md border border-slate-200/80 bg-slate-50/90 p-1.5 font-mono text-[10px] dark:border-slate-800 dark:bg-slate-950/80">
-          {accounts.map(({ acc, bal }) => (
+          {accounts.map(({ acc, account }) => (
             <div key={acc} className="flex items-center justify-between">
               <span className="text-slate-500 dark:text-slate-400">{acc}</span>
               <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {formatMoney(bal.toFixed(2), currency)}
+                {formatMoney(account.balance, account.currency)}
               </span>
             </div>
           ))}
@@ -120,23 +149,22 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
       <button
         type="button"
         onClick={() => onQuickToggleTimeout(institution.id)}
-        className="mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
+        // React Flow turns pointer events off for a node that can't be dragged or selected.
+        className={cn(
+          "nopan pointer-events-auto mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200",
+          isStacked && "min-h-10",
+        )}
+        aria-label={`${timeoutAction} for ${institution.id}`}
         title={
           faults.some((fault) => fault.type === "TIMEOUT")
             ? "Click to clear TIMEOUT fault"
             : "Click to toggle TIMEOUT fault"
         }
       >
-        {faults.some((fault) => fault.type === "TIMEOUT")
-          ? "Clear TIMEOUT"
-          : "+ Inject TIMEOUT"}
+        {timeoutAction}
       </button>
 
-      {/* Connection handles */}
-      <Handle type="target" position={Position.Left} id="left-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Left} id="left-src" className="!opacity-0" />
-      <Handle type="target" position={Position.Right} id="right-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Right} id="right-src" className="!opacity-0" />
+      <SideHandles />
     </div>
   );
 }
@@ -151,37 +179,73 @@ function HubNode() {
       <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
         wf.transfer.v1
       </span>
-      <Handle type="target" position={Position.Left} id="hub-left-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Left} id="hub-left-src" className="!opacity-0" />
-      <Handle type="target" position={Position.Right} id="hub-right-tgt" className="!opacity-0" />
-      <Handle type="source" position={Position.Right} id="hub-right-src" className="!opacity-0" />
+      <SideHandles idPrefix="hub-" />
     </div>
   );
 }
+
+// Ids of the graph only, so that no institution id can meet the switch's: a registry id has no
+// colon. What an action needs is the institution in the node's data.
+const HUB_NODE_ID = "hub";
+const bankNodeId = (institutionId: string) => `bank:${institutionId}`;
 
 const nodeTypes = {
   bank: BankNode,
   hub: HubNode,
 };
 
+// React Flow zooms out to 0.5 at most: in a narrower container the two columns could not be read,
+// and from about 430px down not even be shown whole.
+const STACKED_BELOW_PX = 480;
+
+interface BankPlace {
+  position: { x: number; y: number };
+  side: string;
+  hubSide: string;
+  type?: "smoothstep";
+}
+
+function bankPlace(index: number, total: number, isStacked: boolean): BankPlace {
+  if (!isStacked) {
+    const isLeft = index % 2 === 0;
+    return {
+      position: { x: isLeft ? 20 : 535, y: total <= 2 ? 55 : 20 + Math.floor(index / 2) * 140 },
+      side: isLeft ? "right" : "left",
+      hubSide: isLeft ? "left" : "right",
+    };
+  }
+  // One column: the first bank above the switch, the others below it.
+  if (index === 0) return { position: { x: 0, y: 0 }, side: "bottom", hubSide: "top" };
+  return {
+    position: { x: 0, y: 110 + index * 195 },
+    ...(index === 1
+      ? { side: "top", hubSide: "bottom" }
+      : { side: "right", hubSide: "right", type: "smoothstep" }),
+  };
+}
+
 interface TopologyCanvasProps {
   participants: Institution[];
   faults: FaultRuleDto[];
   activeTransfer: TransferResponse | null;
   onQuickToggleTimeout: (institutionId: string) => void;
-  balances?: Record<string, number>;
-  currency?: string;
+  demoAccounts?: Record<string, DemoAccountView>;
 }
 
-export function TopologyCanvas({
+const NO_ACCOUNTS: BankNodeData["accounts"] = [];
+
+// Up to here the boxes of all banks are in view, or nearly.
+const SEARCH_ABOVE_BANKS = 10;
+
+export const TopologyCanvas = memo(function TopologyCanvas({
   participants,
   faults,
   activeTransfer,
   onQuickToggleTimeout,
-  balances,
-  currency = "USD",
+  demoAccounts,
 }: TopologyCanvasProps) {
   const reducedMotion = useReducedMotion();
+  const descriptionId = useId();
   const [isDark, setIsDark] = useState(() =>
     typeof document !== "undefined"
       ? document.documentElement.classList.contains("dark")
@@ -201,7 +265,12 @@ export function TopologyCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const { nodes: computedNodes, edges } = useMemo(() => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const size = useElementSize(containerRef);
+  const isStacked = size.width > 0 && size.width < STACKED_BELOW_PX;
+  const viewportChosen = useRef(false);
+
+  const graph = useMemo(() => {
     const faultsByTarget = new Map<string, FaultRuleDto[]>();
     for (const f of faults) {
       const list = faultsByTarget.get(f.target) ?? [];
@@ -209,14 +278,24 @@ export function TopologyCanvas({
       faultsByTarget.set(f.target, list);
     }
 
+    // Demo accounts are keyed `<institution>:<account>`.
+    const accountsByBank = new Map<string, BankNodeData["accounts"]>();
+    for (const [key, account] of Object.entries(demoAccounts ?? {})) {
+      const colon = key.indexOf(":");
+      const bankId = key.slice(0, colon);
+      const list = accountsByBank.get(bankId) ?? [];
+      list.push({ acc: key.slice(colon + 1), account });
+      accountsByBank.set(bankId, list);
+    }
+
     const total = participants.length;
     const isSettled =
       activeTransfer?.state === "COMPLETED" || activeTransfer?.state === "REJECTED";
     const builtNodes: Node[] = [
       {
-        id: "finsim-hub",
+        id: HUB_NODE_ID,
         type: "hub",
-        position: { x: 280, y: total <= 2 ? 80 : 35 },
+        position: isStacked ? { x: 20, y: 195 } : { x: 280, y: total <= 2 ? 80 : 35 },
         draggable: false,
         data: {},
       },
@@ -226,59 +305,48 @@ export function TopologyCanvas({
 
     participants.forEach((inst, index) => {
       const isLeft = index % 2 === 0;
-      const row = Math.floor(index / 2);
-      const x = isLeft ? 20 : 535;
-      const y = total <= 2 ? 55 : 20 + row * 140;
+      const { position, side, hubSide, type } = bankPlace(index, total, isStacked);
 
       const instFaults = faultsByTarget.get(inst.id) ?? [];
       const hasFault = instFaults.length > 0;
-
-      // Extract accounts for this bank if balances provided
-      const accounts: { acc: string; bal: number }[] = [];
-      if (balances) {
-        const prefix = `${inst.id}:`;
-        for (const [k, v] of Object.entries(balances)) {
-          if (k.startsWith(prefix)) {
-            accounts.push({ acc: k.slice(prefix.length), bal: v });
-          }
-        }
-      }
 
       const { isSource, isDest, debitFailed, statusPills, edgeLabel, strokeColor } =
         computeParticipantVisualState(inst.id, activeTransfer, isDark);
 
       builtNodes.push({
-        id: inst.id,
+        id: bankNodeId(inst.id),
         type: "bank",
-        position: { x, y },
+        position,
         draggable: false,
         data: {
           institution: inst,
           faults: instFaults,
           statusPills,
-          accounts,
-          currency,
+          accounts: accountsByBank.get(inst.id) ?? NO_ACCOUNTS,
           isSource,
           isDest,
           hasFault,
           onQuickToggleTimeout,
           isLeft,
+          isStacked,
         },
       });
 
       // Direction follows the payment legs, not array position: the debit leg runs
       // participant -> switch, the credit leg runs switch -> participant. Neutral
       // membership edges keep the participant -> switch direction.
-      const participantSide = isLeft ? "right" : "left";
-      const hubSide = isLeft ? "left" : "right";
       const creditLeg = !isSource && isDest && !debitFailed;
 
       builtEdges.push({
         id: `e-${inst.id}-hub`,
-        source: creditLeg ? "finsim-hub" : inst.id,
-        sourceHandle: creditLeg ? `hub-${hubSide}-src` : `${participantSide}-src`,
-        target: creditLeg ? inst.id : "finsim-hub",
-        targetHandle: creditLeg ? `${participantSide}-tgt` : `hub-${hubSide}-tgt`,
+        type,
+        source: creditLeg ? HUB_NODE_ID : bankNodeId(inst.id),
+        sourceHandle: creditLeg ? `hub-${hubSide}-src` : `${side}-src`,
+        target: creditLeg ? bankNodeId(inst.id) : HUB_NODE_ID,
+        targetHandle: creditLeg ? `${side}-tgt` : `hub-${hubSide}-tgt`,
+        ariaLabel: creditLeg
+          ? `Edge from FinSim Switch to ${inst.id}`
+          : `Edge from ${inst.id} to FinSim Switch`,
         animated: !reducedMotion && Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
         label: edgeLabel,
         labelStyle: {
@@ -304,66 +372,151 @@ export function TopologyCanvas({
     });
 
     return { nodes: builtNodes, edges: builtEdges };
-  }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark, reducedMotion]);
+  }, [participants, faults, activeTransfer, onQuickToggleTimeout, demoAccounts, isDark, isStacked, reducedMotion]);
+  const { nodes: computedNodes, edges } = useSharedValue(graph);
 
   // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
-  // like finsim-hub are never reset back to visibility:hidden and drop their edges (#463).
+  // like the hub are never reset back to visibility:hidden and drop their edges (#463).
   const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
   useEffect(() => {
     setNodes((prev) => {
       const prevById = new Map(prev.map((node) => [node.id, node]));
-      return computedNodes.map((next) => {
-        const existing = prevById.get(next.id);
-        return existing?.measured ? { ...next, measured: existing.measured } : next;
+      const next = computedNodes.map((node) => {
+        const existing = prevById.get(node.id);
+        return existing?.measured ? { ...node, measured: existing.measured } : node;
       });
+      return replaceEqualDeep(prev, next);
     });
   }, [computedNodes, setNodes]);
 
-  const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(balances)}`;
+  const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(demoAccounts)}:${isStacked}`;
   const hasManyNodes = participants.length > 2;
 
+  const height = isStacked
+    ? hasManyNodes ? "h-[640px]" : "h-[540px]"
+    : hasManyNodes ? "h-[380px]" : "h-[285px]";
+
+  const flowRef = useRef<ReactFlowInstance | null>(null);
+  const showBank = (institutionId: string) => {
+    const box = Array.from(
+      containerRef.current?.querySelectorAll<HTMLElement>("[data-institution-id]") ?? [],
+    ).find((element) => element.dataset.institutionId === institutionId);
+    const node = flowRef.current?.getNode(bankNodeId(institutionId));
+    if (!box || !node) return;
+    viewportChosen.current = true;
+    void flowRef.current?.setCenter(
+      node.position.x + box.offsetWidth / 2,
+      node.position.y + box.offsetHeight / 2,
+      { zoom: 1, duration: reducedMotion ? 0 : 150 },
+    );
+    // Without preventScroll the browser would scroll the graph's frame to where the box was.
+    box.focus({ preventScroll: true });
+    containerRef.current?.scrollIntoView({ block: "nearest" });
+  };
+
   return (
-    <div
-      className={cn(
-        "w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
-        hasManyNodes ? "h-[380px]" : "h-[285px]",
+    <>
+      {participants.length > SEARCH_ABOVE_BANKS && (
+        <BankSearch participants={participants} onFind={showBank} />
       )}
-    >
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        nodeTypes={nodeTypes}
-        colorMode={isDark ? "dark" : "light"}
-        fitView
-        fitViewOptions={{ padding: 0.18 }}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        panOnDrag={hasManyNodes}
-        zoomOnScroll={hasManyNodes}
+      <div
+        ref={containerRef}
+        className={cn(
+          "relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950",
+          height,
+        )}
       >
-        <AutoFitView layoutKey={layoutKey} reducedMotion={reducedMotion} />
-        <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
-        <Controls showInteractive={false} />
-      </ReactFlow>
-    </div>
+        <p id={descriptionId} className="sr-only">
+          {describeTopology(participants, activeTransfer)}
+        </p>
+        <ReactFlow
+          aria-label="Network graph"
+          aria-describedby={descriptionId}
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          nodeTypes={nodeTypes}
+          colorMode={isDark ? "dark" : "light"}
+          fitView
+          fitViewOptions={{ padding: 0.18 }}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable={false}
+          // Nothing happens on a box or a line; the buttons in the boxes are tab stops.
+          nodesFocusable={false}
+          edgesFocusable={false}
+          disableKeyboardA11y
+          onInit={(flow) => { flowRef.current = flow; }}
+          panOnDrag={hasManyNodes}
+          zoomOnScroll={hasManyNodes}
+          onMove={(event) => {
+            // No event: a move of the program, not of the person.
+            if (event) viewportChosen.current = true;
+          }}
+        >
+          <AutoFitView
+            layoutKey={layoutKey}
+            size={size}
+            reducedMotion={reducedMotion}
+            viewportChosen={viewportChosen}
+          />
+          <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
+          <Controls
+            showInteractive={false}
+            onZoomIn={() => { viewportChosen.current = true; }}
+            onZoomOut={() => { viewportChosen.current = true; }}
+            onFitView={() => { viewportChosen.current = false; }}
+          />
+        </ReactFlow>
+      </div>
+    </>
   );
+});
+
+interface ElementSize {
+  width: number;
+  height: number;
 }
 
-function AutoFitView({ layoutKey, reducedMotion }: { layoutKey: string; reducedMotion: boolean }) {
+function useElementSize(ref: RefObject<HTMLElement | null>): ElementSize {
+  const [size, setSize] = useState<ElementSize>({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = element;
+      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return size;
+}
+
+interface AutoFitViewProps {
+  layoutKey: string;
+  size: ElementSize;
+  reducedMotion: boolean;
+  /** Whether the person zoomed or panned since the graph was last laid out or fitted by them. */
+  viewportChosen: RefObject<boolean>;
+}
+
+function AutoFitView({ layoutKey, size, reducedMotion, viewportChosen }: AutoFitViewProps) {
   const { fitView } = useReactFlow();
 
   useEffect(() => {
-    if (reducedMotion) {
-      void fitView({ padding: 0.18, duration: 0 });
-      return;
-    }
+    viewportChosen.current = false;
+  }, [layoutKey, viewportChosen]);
+
+  useEffect(() => {
+    if (viewportChosen.current) return;
     const id = window.requestAnimationFrame(() => {
-      fitView({ padding: 0.18, duration: 150 });
+      void fitView({ padding: 0.18, duration: reducedMotion ? 0 : 150 });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [fitView, layoutKey, reducedMotion]);
+  }, [fitView, layoutKey, size, reducedMotion, viewportChosen]);
 
   return null;
 }

@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
 import io.github.mhnuk2007.finsim.core.TransferState;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -47,6 +48,27 @@ public interface TransferRepository extends JpaRepository<TransferEntity, String
               + " AND state NOT IN ('COMPLETED', 'REJECTED')",
       nativeQuery = true)
   long countUnresolvedByRunId(@Param("runId") String runId);
+
+  /** A capture is left out: it uses the funds of its own hold. */
+  @Query(
+      value =
+          """
+          SELECT COALESCE(SUM(t.amount), 0) FROM transfers t
+          WHERE t.simulation_run_id = :run AND t.from_institution = :institution
+            AND t.from_account = :account AND t.currency = :currency
+            AND t.state NOT IN ('COMPLETED', 'REJECTED')
+            AND NOT t.settles_authorization_hold
+            AND NOT EXISTS (
+              SELECT 1 FROM journal_entries j
+              WHERE j.simulation_run_id = t.simulation_run_id
+                AND j.idempotency_key IN (t.id || ':debit', t.id || ':settle'))
+          """,
+      nativeQuery = true)
+  BigDecimal sumPendingDebits(
+      @Param("run") String run,
+      @Param("institution") String institution,
+      @Param("account") String account,
+      @Param("currency") String currency);
 
   @Query(
       value =

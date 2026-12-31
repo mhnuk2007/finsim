@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -61,6 +62,13 @@ class AtmWithdrawalOrchestratorTest {
     persistenceHelper = mock(TransferPersistenceHelper.class);
     withdrawalRepository = mock(AtmWithdrawalRepository.class);
     traceRecorder = mock(TransferTraceRecorder.class);
+    doAnswer(
+            call -> {
+              call.getArgument(0, Runnable.class).run();
+              return null;
+            })
+        .when(traceRecorder)
+        .recordTogether(any());
     faultService = mock(FaultService.class);
     orchestrator =
         new AtmWithdrawalOrchestrator(

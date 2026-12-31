@@ -1,15 +1,25 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Search, RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import type { SimulationRun } from "@/api/useSimulationRun";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { PAGE_SIZE, useTransferHistory } from "@/features/traces/useTransferHistory";
+import { type ResolveScope, resolveMutationKey, useResolving } from "@/features/traces/useResolving";
+import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
+import { resolveOutcome } from "@/lib/resolveOutcome";
 
 interface TracesViewProps {
   mode: ConnectionMode;
@@ -17,13 +27,15 @@ interface TracesViewProps {
   selected: TransferResponse | null;
   onSelect: (tx: TransferResponse) => void;
   onUpdate: (tx: TransferResponse) => void;
+  /** Takes the result of a Resolve that ended after this view was left. */
+  onLeftResolve?: (tx: TransferResponse) => void;
+  /** Takes the failure of one. */
+  onLeftResolveError?: (transactionId: string, error: unknown) => void;
+  scopeEpoch?: number;
+  /** The active run of a Live simulation. */
+  run?: SimulationRun;
 
   onOpenLiveAuth?: () => void;
-}
-
-interface ResolveScope {
-  mode: ConnectionMode;
-  apiBaseUrl: string;
 }
 
 const historyButtonClass =
@@ -35,6 +47,10 @@ export function TracesView({
   selected,
   onSelect,
   onUpdate,
+  onLeftResolve,
+  onLeftResolveError,
+  scopeEpoch = 0,
+  run,
 
   onOpenLiveAuth,
 }: TracesViewProps) {
@@ -43,23 +59,20 @@ export function TracesView({
   const { showToast } = useToast();
   const [lookupId, setLookupId] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [resolveErrorState, setResolveErrorState] = useState<{
-    message: string;
-    isAuthGuard: boolean;
-  } | null>(null);
+  const [resolveErrorState, setResolveErrorState] = useState<MutationError | null>(null);
 
-  const [offset, setOffset] = useState(0);
-  useEffect(() => setOffset(0), [mode, apiBaseUrl, networkId]);
+  const { query: historyQuery, transfers: history, offset, setOffset, restart, shifted } = useTransferHistory(mode, networkId, scopeEpoch);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const selectionRequest = useRef(0);
   const detailRefreshVersion = useRef(0);
   const resolveScope = useRef<ResolveScope | null>(null);
   useLayoutEffect(() => {
-    resolveScope.current = { mode, apiBaseUrl };
+    resolveScope.current = { mode, apiBaseUrl, networkId, scopeEpoch };
     return () => {
       resolveScope.current = null;
       selectionRequest.current += 1;
     };
-  }, [mode, apiBaseUrl, networkId]);
+  }, [mode, apiBaseUrl, networkId, scopeEpoch]);
   const selectedId = selected?.transactionId;
   const activeTransferId = useRef(selectedId);
   const [detailStale, setDetailStale] = useState(false);
@@ -69,11 +82,10 @@ export function TracesView({
     setResolveErrorState(null);
     setDetailStale(false);
   }, [selectedId, mode, apiBaseUrl, networkId]);
-  const historyQuery = useQuery({
-    queryKey: ["transfers", mode, apiBaseUrl, networkId, offset],
-    queryFn: () => api.listTransfers({ networkId, limit: 25, offset }),
-  });
-  const history = historyQuery.data?.items ?? [];
+  // A Resolve started in the Workbench can replace the transfer while a refresh of it runs.
+  useLayoutEffect(() => {
+    detailRefreshVersion.current += 1;
+  }, [selected]);
   const selectTransfer = async (id: string) => {
     const request = ++selectionRequest.current;
     setLookupError(null);
@@ -87,11 +99,7 @@ export function TracesView({
     }
   };
 
-  const traceQuery = useQuery({
-    queryKey: ["trace", mode, apiBaseUrl, selected?.transactionId, selected?.state],
-    queryFn: () => api.getTrace(selected!.transactionId),
-    enabled: Boolean(selected?.transactionId),
-  });
+  const traceQuery = useTransferTrace(mode, selected);
 
   // Refresh the selected transfer (and its trace) along with the history list.
   // The result is applied only if the same transfer is still selected in the same scope,
@@ -118,27 +126,38 @@ export function TracesView({
     }
   };
 
+  const shownScope = { mode, apiBaseUrl, networkId, scopeEpoch };
+  const resolving = useResolving(shownScope, selectedId);
   const resolveMutation = useMutation({
+    mutationKey: resolveMutationKey(shownScope),
+    networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ onLeftResolve, onLeftResolveError }),
     mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
-    onSuccess: (tx, { id, scope }) => {
+    onSuccess: (tx, { id, scope }, context) => {
       if (resolveScope.current === scope && activeTransferId.current === id && tx.transactionId === id) {
         detailRefreshVersion.current += 1;
         setResolveErrorState(null);
         onUpdate(tx);
+        showToast(...resolveOutcome(tx));
+      } else {
+        context?.onLeftResolve?.(tx);
       }
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
       queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });
     },
-    onError: (err, { id, scope }) => {
-      if (resolveScope.current !== scope || activeTransferId.current !== id) return;
+    onError: (err, { id, scope }, context) => {
+      if (resolveScope.current !== scope || activeTransferId.current !== id) {
+        context?.onLeftResolveError?.(id, err);
+        return;
+      }
       const isAuthGuard = isOperatorGuardError(err);
       const msg = formatMutationError(
         err,
         "Resolve failed",
         Boolean(getStoredOperatorToken()),
       );
-      setResolveErrorState({ message: msg, isAuthGuard });
-      showToast(msg, isAuthGuard ? "warning" : "error");
+      setResolveErrorState(mutationError(msg, isAuthGuard));
+      showToast(msg, isAuthGuard ? "warning" : "error", { announced: false });
     },
   });
 
@@ -156,6 +175,7 @@ export function TracesView({
             Transfers & Lookup
           </h2>
           <button
+            ref={refreshButton}
             type="button"
             onClick={() => {
               void historyQuery.refetch();
@@ -182,15 +202,36 @@ export function TracesView({
           <button
             type="submit"
             aria-label="Search transfer"
-            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
           >
             <Search className="h-3.5 w-3.5" />
           </button>
         </form>
 
         {lookupError && (
-          <p className="font-mono text-xs text-rose-500">{lookupError}</p>
+          <p className="font-mono text-xs text-rose-700 dark:text-rose-500">{lookupError}</p>
         )}
+
+        <div role="status">
+          {shifted && (
+            <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <p>
+                The list changed while you were paging. A transfer can be repeated or missing between
+                these pages.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  restart();
+                  refreshButton.current?.focus();
+                }}
+                className={historyButtonClass}
+              >
+                Start again from the newest
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {historyQuery.isLoading ? (
@@ -211,7 +252,9 @@ export function TracesView({
             </div>
           ) : history.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">
-              No transfers recorded yet. Execute one in Workbench or look up a transactionId above.
+              {offset > 0
+                ? "No transfers on this page."
+                : "No transfers recorded yet. Execute one in Workbench or look up a transactionId above."}
             </p>
           ) : (
             history.map((tx) => (
@@ -248,7 +291,7 @@ export function TracesView({
           <button
             type="button"
             disabled={offset === 0}
-            onClick={() => setOffset(Math.max(0, offset - 25))}
+            onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
             className={historyButtonClass}
           >
             Previous
@@ -256,8 +299,8 @@ export function TracesView({
           <span>{historyQuery.data?.total ?? 0} transfers</span>
           <button
             type="button"
-            disabled={!historyQuery.data || offset + 25 >= historyQuery.data.total}
-            onClick={() => setOffset(offset + 25)}
+            disabled={!historyQuery.data || offset + PAGE_SIZE >= historyQuery.data.total}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
             className={historyButtonClass}
           >
             Next
@@ -268,6 +311,7 @@ export function TracesView({
       <div className="space-y-3 lg:col-span-2">
         {resolveErrorState && (
           <MutationAlert
+            key={resolveErrorState.id}
             message={resolveErrorState.message}
             isAuthGuard={resolveErrorState.isAuthGuard}
             mode={mode}
@@ -279,26 +323,21 @@ export function TracesView({
             {detailStale && (
               <div
                 role="status"
-                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300"
+                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-800 dark:text-amber-300"
               >
                 Could not refresh {selected.transactionId}. The details below may be out of date.
-              </div>
-            )}
-            {traceQuery.isError && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300">
-                Could not fetch trace for {selected.transactionId}:{" "}
-                {traceQuery.error instanceof Error ? traceQuery.error.message : "Trace unavailable"}
               </div>
             )}
             <TraceWaterfall
               mode={mode}
               transfer={selected}
-              trace={traceQuery.data}
+              traceQuery={traceQuery}
               onResolve={(id) => {
                 const scope = resolveScope.current;
                 if (scope) resolveMutation.mutate({ id, scope });
               }}
-              resolving={resolveMutation.isPending}
+              resolving={resolving}
+              run={run}
             />
           </>
         ) : (

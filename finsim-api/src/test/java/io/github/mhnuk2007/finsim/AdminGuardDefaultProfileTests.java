@@ -10,14 +10,18 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /** Default (local development) profile: guarded routes stay open with no token configured. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -30,6 +34,10 @@ class AdminGuardDefaultProfileTests {
   int port;
 
   @Autowired FaultService faultService;
+
+  @Autowired
+  @Qualifier("requestMappingHandlerMapping")
+  RequestMappingHandlerMapping mapping;
 
   @AfterEach
   void clearFaults() {
@@ -90,6 +98,24 @@ class AdminGuardDefaultProfileTests {
             post(port, "/api/v1/networks", networkJson(uniqueId()), "Bearer not-a-real-token")
                 .statusCode())
         .isEqualTo(201);
+  }
+
+  @Test
+  @DisplayName("Issue #567: SECURITY.md gives each write the control it has by default")
+  void documentedDefaultsMatchTheRoutes() throws Exception {
+    var controls =
+        SecurityControls.observe(
+            mapping, (method, path, body) -> send(port, method, path, body, null));
+    String policy = Files.readString(Path.of("..", SecurityControls.SECURITY));
+
+    var drift =
+        SecurityControls.drift(
+            SecurityControls.SECURITY,
+            SecurityControls.inSecurityPolicy(policy, "Local default"),
+            SecurityControls.withoutOpenReads(SecurityControls.toggles(controls)));
+
+    assertThat(controls).isNotEmpty();
+    assertThat(drift).as(String.join("\n", drift)).isEmpty();
   }
 
   private static HttpResponse<String> post(int port, String path, String body, String auth)

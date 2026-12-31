@@ -65,3 +65,35 @@ The [machine-readable results](payment-load-baseline.json) cover Spring Boot 4.2
 | Capture delay | 79.7 ± 1.1 | 347 | 993 |
 
 The shared host showed substantial variation. For example, the eight-worker transfer-delay repetitions ranged from 3.9 to 118.4 payments/s. All repetitions were retained. Avoid ranking workloads by these timings. The 32-worker mixed capture run showed a p95 cumulative pool wait of 894 ms for independent transfers. Repeat on a quiet host with the full profile and a matching traffic mix before attributing that wait to a particular transaction boundary.
+
+## Stage counts and grouped trace events
+
+For [#326](https://github.com/mhnuk2007/finsim/issues/326) a save counts the stored stages in the database, where it used to load them all. Trace events that follow each other with no save and no bank call in between share one transaction. No transaction spans a call to a bank.
+
+`TransferPersistenceCostTests` counts one operation at a time against PostgreSQL and keeps the numbers after the change as a budget in CI. Read-only transactions count among the commits.
+
+| Operation | Statements | Commits | Stage rows loaded |
+| --- | ---: | ---: | ---: |
+| Clean transfer | 34 → 34 | 19 → 14 | 3 → 0 |
+| Rejected by FinSim | 15 → 15 | 8 → 5 | 0 → 0 |
+| Rejected by the source | 26 → 26 | 15 → 10 | 3 → 0 |
+| Replay of a key | 3 → 3 | 1 → 1 | 4 → 4 |
+| Capture | 36 → 36 | 22 → 17 | 3 → 0 |
+| One more resolution of an UNKNOWN transfer | 12 → 12 | 8 → 8 | history twice → once |
+
+The number of statements stays, since each event is still a row of its own and a count takes the place of each read. A failure in the middle of a group now stores none of its events, where the ones before it used to stay. The stages are saved before the group, so the transfer can still be resolved.
+
+The load test ran on one GitHub-hosted runner with the baseline profile, `caa4a68` and the change in turns, twice each. Both rounds are shown.
+
+| Workload | Workers | Payments/s before | Payments/s after | Primary p95 before (ms) | Primary p95 after (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Healthy | 1 | 63.2 / 64.2 | 68.8 / 71.0 | 20.2 / 20.3 | 18.8 / 17.7 |
+| Healthy | 32 | 183.0 / 185.9 | 196.2 / 198.4 | 223.9 / 216.2 | 219.0 / 221.0 |
+| Duplicate debit delivery | 1 | 64.7 / 66.3 | 72.8 / 75.8 | 18.1 / 18.1 | 16.0 / 15.3 |
+| Duplicate debit delivery | 32 | 176.3 / 174.1 | 191.6 / 191.9 | 236.3 / 236.3 | 215.8 / 221.1 |
+| Lost debit reply and resolution | 1 | 40.2 / 41.6 | 43.2 / 45.4 | 28.6 / 27.5 | 26.5 / 25.5 |
+| Lost debit reply and resolution | 32 | 111.4 / 106.8 | 111.4 / 112.9 | 355.9 / 369.8 | 358.5 / 356.9 |
+| Capture | 1 | 52.9 / 54.9 | 58.5 / 60.5 | 22.3 / 21.0 | 19.6 / 18.7 |
+| Capture | 32 | 162.6 / 158.5 | 165.8 / 166.4 | 247.5 / 264.2 | 256.3 / 264.5 |
+
+With one worker both rounds after the change were faster than both before it, by 6 to 13% in payments per second across the six workloads. With 32 workers, recovery and the p95 of healthy transfers and captures did not move beyond the spread of the rounds. PostgreSQL's execution time per payment did not fall. For captures at 8 workers it rose from 12.9 / 11.6 to 16.0 / 16.3 ms. Two rounds on a shared runner show a direction, not an exact size.

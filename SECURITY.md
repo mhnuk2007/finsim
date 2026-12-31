@@ -26,8 +26,10 @@ When an admin toggle (`finsim.platform.*`) is `false`, its routes return `403` w
 
 The admin guard is not authentication. In hosted `prod` deployments these remain reachable by anyone who can reach the API:
 
-- Synthetic transfer, resolve, and ATM withdrawal routes, which write to the shared database. Hosted-demo transfer rate limits and retention are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
+- Synthetic payment routes, which write to the shared database: `POST /api/v1/networks/{networkId}/transfers`, `POST /api/v1/transfers/{transactionId}/resolve`, `POST /api/v1/networks/{networkId}/atm/withdrawals`, `POST /api/v1/atm/withdrawals/{transactionId}/confirmations`, `POST /api/v1/authorizations`, `POST /api/v1/authorizations/{authorizationId}/capture` and `POST /api/v1/authorizations/{authorizationId}/void`. Hosted-demo transfer rate limits and retention are tracked in [#281](https://github.com/mhnuk2007/finsim/issues/281).
 - Fault injection, if an operator sets `FINSIM_PLATFORM_FAULT_INJECTION_ENABLED=true` for an interactive sandbox.
+
+The build compares both lists with the running application, the [OpenAPI contract](contract/finsim-v1.openapi.yaml) and the [API catalogue](docs/api-catalogue.md). List each new write here, by its route.
 
 Treat a public instance as a disposable shared sandbox, or restrict it to trusted networks. See the [Oracle Cloud deployment guide](docs/deployment-oracle-cloud.md) for the recommended settings.
 

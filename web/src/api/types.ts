@@ -1,8 +1,8 @@
 /**
  * TypeScript contracts mirroring FinSim backend DTOs 1:1:
- * - finsim-api: TransferDtos, FaultRuleDto
+ * - finsim-api: TransferDtos, AuthorizationDtos, FaultRuleDto
  * - finsim-registry: Institution, Network, NetworkDirectory
- * - finsim-core: TransferState, PendingAction
+ * - finsim-core: TransferState, PendingAction, AuthorizationState
  * - finsim-sim: FaultType
  */
 
@@ -14,7 +14,12 @@ export type TransferState =
   | "REJECTED"
   | "UNKNOWN";
 
-export type PendingAction = "NONE" | "RETRY_CREDIT" | "REVERSE_DEBIT";
+export type PendingAction =
+  | "NONE"
+  | "RETRY_CREDIT"
+  | "REVERSE_DEBIT"
+  | "QUERY_DISPENSE"
+  | "COMPENSATE_UNFULFILLED";
 
 export type FaultType = "DELAY" | "TIMEOUT" | "DUPLICATE_DELIVERY";
 
@@ -25,13 +30,21 @@ export type FaultStage =
   | "CREDIT_DESTINATION"
   | "RESOLVE_CREDIT"
   | "REVERSAL"
-  | "RESOLVE_REVERSAL";
+  | "RESOLVE_REVERSAL"
+  | "ATM_DISPENSE"
+  | "QUERY_DISPENSE"
+  | "COMPENSATE_UNFULFILLED";
 
 export type FaultBehavior = "BEFORE_PROCESSING" | "RESPONSE_LOST_AFTER_PROCESSING";
 
-export type Capability = "ACCOUNT_DEBIT" | "ACCOUNT_CREDIT" | "STATUS_QUERY";
+export type Capability =
+  | "ACCOUNT_DEBIT"
+  | "ACCOUNT_CREDIT"
+  | "STATUS_QUERY"
+  | "CASH_DISPENSE"
+  | "ACCOUNT_INQUIRY";
 
-export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "CUSTOM";
+export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "ATM" | "CUSTOM";
 
 export type InstitutionStatus = "ACTIVE" | "SUSPENDED";
 
@@ -67,9 +80,11 @@ export interface StageEntryDto {
 }
 
 export interface TransferResponse {
-  networkId?: string;
-  createdAt?: string;
-  updatedAt?: string;
+  networkId: string;
+  /** The run it was sent in. A Demo payment has none: its session is the run. */
+  simulationRunId?: string;
+  createdAt: string;
+  updatedAt: string;
   transactionId: string;
   state: TransferState;
   currentStage: string;
@@ -103,11 +118,53 @@ export interface TransferListOptions {
   offset?: number;
 }
 
+export type AuthorizationState =
+  | "AUTHORIZED"
+  | "PARTIALLY_CAPTURED"
+  | "CAPTURED"
+  | "VOIDED"
+  | "EXPIRED";
+
+export interface AuthorizeRequest {
+  networkId: string;
+  from: AccountRefDto;
+  to: AccountRefDto;
+  money: MoneyDto;
+  /** ISO-8601 duration on the virtual clock. The API also takes `expiresAt` in its place. */
+  ttl?: string;
+}
+
+/** Without an amount, the capture takes all of the remaining hold. */
+export interface CaptureAuthorizationRequest {
+  amount?: string;
+  finalCapture?: boolean;
+}
+
+export interface AuthorizationResponse {
+  authorizationId: string;
+  networkId: string;
+  from: AccountRefDto;
+  to: AccountRefDto;
+  currency: string;
+  state: AuthorizationState;
+  authorizedAmount: string;
+  capturedAmount: string;
+  /** What a final capture, a void or the expiry released. */
+  voidedAmount: string;
+  remainingHold: string;
+  expiresAt: string;
+  captureTransferIds: string[];
+  provenance: string;
+  /** Only in the answer to a capture: the transfer it made, whatever became of it. */
+  captureTransferId?: string;
+  captureTransferState?: "COMPLETED" | "REJECTED" | "UNKNOWN";
+}
+
 export interface TraceEventDto {
   at: string;
   virtualAt?: string;
   kind: TraceEventKind;
-  stage: string;
+  stage?: string;
   target?: string;
   request?: unknown;
   response?: unknown;
@@ -125,9 +182,9 @@ export interface TraceResponse {
 export interface ErrorResponse {
   code: string;
   message: string;
-  stage?: string;
-  emittedBy?: string;
-  traceId?: string;
+  stage?: string | null;
+  emittedBy?: string | null;
+  traceId?: string | null;
 }
 
 export interface FaultRuleDto {
@@ -160,6 +217,12 @@ export interface RegisterInstitutionRequest {
   capabilities: Capability[];
 }
 
+export interface CreateNetworkRequest {
+  id: string;
+  name: string;
+  currencies: string[];
+}
+
 export interface Scheme {
   id: string;
   workflow: string;
@@ -188,10 +251,20 @@ export interface VirtualClockState {
   controlEnabled: boolean;
 }
 
-export interface AdvanceClockRequest {
-  advanceBy?: string;
-  advanceTo?: string;
+export type SimulationLifecycleStatus = "ACTIVE" | "RESTORE_PENDING" | "FAILED_RESTORE";
+
+/** The part of the status that says which run is active. */
+export interface SimulationStatus {
+  activeRunId: string;
+  lifecycleStatus: SimulationLifecycleStatus;
+  /** Whether the simulation takes no new work, because a snapshot, a restore or a reset waits for it. */
+  draining: boolean;
 }
+
+/** Exactly one of the two, as the API requires. */
+export type AdvanceClockRequest =
+  | { advanceBy: string; advanceTo?: never }
+  | { advanceTo: string; advanceBy?: never };
 
 export interface AdvanceClockResponse {
   previousVirtualTime: string;

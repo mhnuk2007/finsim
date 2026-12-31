@@ -11,6 +11,7 @@ import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.faults.FaultService.TrackedUses;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.JournalEntryView;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
@@ -166,6 +167,18 @@ public class TransferOrchestrator {
       String idempotencyKey,
       CreateTransferRequest request,
       boolean settlesAuthorizationHold) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return orchestrateTracked(
+          transactionId, networkId, idempotencyKey, request, settlesAuthorizationHold);
+    }
+  }
+
+  private Transfer orchestrateTracked(
+      String transactionId,
+      String networkId,
+      String idempotencyKey,
+      CreateTransferRequest request,
+      boolean settlesAuthorizationHold) {
     AccountRef from =
         new AccountRef(request.from().institutionId(), request.from().accountReference());
     AccountRef to = new AccountRef(request.to().institutionId(), request.to().accountReference());
@@ -223,11 +236,25 @@ public class TransferOrchestrator {
           ex.getMessage());
     }
 
-    // 1b. Protect active authorization holds on customer accounts before external debit dispatch.
+    // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
+    Instant now = clock.instant();
+    Transfer transfer =
+        Transfer.create(
+            transactionId, networkId, idempotencyKey, from, to, money, request.reference(), now);
+    if (settlesAuthorizationHold) {
+      transfer.useAuthorizationHoldSettlement();
+    }
+    transfer.accept("accepted", clock.instant());
+    transfer.startProcessing("debit_source", clock.instant());
+
+    // 2b. Save it together with the check against active holds, before the external debit.
     if (ledgerService != null && !settlesAuthorizationHold) {
       try {
-        ledgerService.assertHoldSafeForDebit(
-            SimulationRunContext.resolveRunId(runContext), from, money);
+        ledgerService.admitDebit(
+            SimulationRunContext.resolveRunId(runContext),
+            from,
+            money,
+            () -> persistenceHelper.persistTransfer(transfer));
       } catch (InsufficientAvailableBalanceException ex) {
         return createAndReject(
             transactionId,
@@ -242,37 +269,31 @@ public class TransferOrchestrator {
             Emitter.FINSIM,
             ex.getMessage());
       }
+    } else {
+      persistTransfer(transfer);
     }
-
-    // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
-    Instant now = clock.instant();
-    Transfer transfer =
-        Transfer.create(
-            transactionId, networkId, idempotencyKey, from, to, money, request.reference(), now);
-    if (settlesAuthorizationHold) {
-      transfer.useAuthorizationHoldSettlement();
-    }
-    transfer.accept("accepted", clock.instant());
-    transfer.startProcessing("debit_source", clock.instant());
-    persistTransfer(transfer);
 
     if (traceRecorder != null) {
-      traceRecorder.recordStage(transactionId, "created", now);
-      traceRecorder.recordStateChange(transactionId, "created", null, TransferState.CREATED, now);
-      traceRecorder.recordStage(transactionId, "accepted", clock.instant());
-      traceRecorder.recordStateChange(
-          transactionId,
-          "accepted",
-          TransferState.CREATED,
-          TransferState.ACCEPTED,
-          clock.instant());
-      traceRecorder.recordStage(transactionId, "debit_source", clock.instant());
-      traceRecorder.recordStateChange(
-          transactionId,
-          "debit_source",
-          TransferState.ACCEPTED,
-          TransferState.IN_PROGRESS,
-          clock.instant());
+      traceRecorder.recordTogether(
+          () -> {
+            traceRecorder.recordStage(transactionId, "created", now);
+            traceRecorder.recordStateChange(
+                transactionId, "created", null, TransferState.CREATED, now);
+            traceRecorder.recordStage(transactionId, "accepted", clock.instant());
+            traceRecorder.recordStateChange(
+                transactionId,
+                "accepted",
+                TransferState.CREATED,
+                TransferState.ACCEPTED,
+                clock.instant());
+            traceRecorder.recordStage(transactionId, "debit_source", clock.instant());
+            traceRecorder.recordStateChange(
+                transactionId,
+                "debit_source",
+                TransferState.ACCEPTED,
+                TransferState.IN_PROGRESS,
+                clock.instant());
+          });
     }
 
     // 3. Execute Step 1: Outbound DEBIT to source institution
@@ -444,6 +465,12 @@ public class TransferOrchestrator {
   }
 
   public Transfer resolve(Transfer transfer) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return resolveTracked(transfer);
+    }
+  }
+
+  private Transfer resolveTracked(Transfer transfer) {
     if (transfer.getState() != TransferState.UNKNOWN) {
       return transfer;
     }
@@ -461,13 +488,16 @@ public class TransferOrchestrator {
         Instant resolvedAt = clock.instant();
         transfer.complete("resolve", resolvedAt);
         if (traceRecorder != null) {
-          traceRecorder.recordStage(transfer.getId(), "stale_ledger_recovery", resolvedAt);
-          traceRecorder.recordStateChange(
-              transfer.getId(),
-              "stale_ledger_recovery",
-              TransferState.UNKNOWN,
-              TransferState.COMPLETED,
-              resolvedAt);
+          traceRecorder.recordTogether(
+              () -> {
+                traceRecorder.recordStage(transfer.getId(), "stale_ledger_recovery", resolvedAt);
+                traceRecorder.recordStateChange(
+                    transfer.getId(),
+                    "stale_ledger_recovery",
+                    TransferState.UNKNOWN,
+                    TransferState.COMPLETED,
+                    resolvedAt);
+              });
         }
         persistTransfer(transfer);
         return transfer;
@@ -555,13 +585,16 @@ public class TransferOrchestrator {
           "Debit leg was not found at source institution",
           clock.instant());
       if (traceRecorder != null) {
-        traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
-        traceRecorder.recordStateChange(
-            transfer.getId(),
-            "resolve",
-            TransferState.UNKNOWN,
-            TransferState.REJECTED,
-            clock.instant());
+        traceRecorder.recordTogether(
+            () -> {
+              traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
+              traceRecorder.recordStateChange(
+                  transfer.getId(),
+                  "resolve",
+                  TransferState.UNKNOWN,
+                  TransferState.REJECTED,
+                  clock.instant());
+            });
       }
       persistTransfer(transfer);
       return transfer;
@@ -582,13 +615,16 @@ public class TransferOrchestrator {
           "Debit leg was rejected by source institution",
           clock.instant());
       if (traceRecorder != null) {
-        traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
-        traceRecorder.recordStateChange(
-            transfer.getId(),
-            "resolve",
-            TransferState.UNKNOWN,
-            TransferState.REJECTED,
-            clock.instant());
+        traceRecorder.recordTogether(
+            () -> {
+              traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
+              traceRecorder.recordStateChange(
+                  transfer.getId(),
+                  "resolve",
+                  TransferState.UNKNOWN,
+                  TransferState.REJECTED,
+                  clock.instant());
+            });
       }
       persistTransfer(transfer);
       return transfer;
@@ -665,13 +701,16 @@ public class TransferOrchestrator {
           "Transfer credit confirmed at " + toInst.id());
       transfer.complete("resolve", clock.instant());
       if (traceRecorder != null) {
-        traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
-        traceRecorder.recordStateChange(
-            transfer.getId(),
-            "resolve",
-            TransferState.UNKNOWN,
-            TransferState.COMPLETED,
-            clock.instant());
+        traceRecorder.recordTogether(
+            () -> {
+              traceRecorder.recordStage(transfer.getId(), "resolve", clock.instant());
+              traceRecorder.recordStateChange(
+                  transfer.getId(),
+                  "resolve",
+                  TransferState.UNKNOWN,
+                  TransferState.COMPLETED,
+                  clock.instant());
+            });
       }
       persistTransfer(transfer);
       return transfer;
@@ -826,13 +865,16 @@ public class TransferOrchestrator {
             "Reversal completed after destination rejection",
             clock.instant());
         if (traceRecorder != null) {
-          traceRecorder.recordStage(transfer.getId(), "resolve_reversal", clock.instant());
-          traceRecorder.recordStateChange(
-              transfer.getId(),
-              "resolve_reversal",
-              TransferState.UNKNOWN,
-              TransferState.REJECTED,
-              clock.instant());
+          traceRecorder.recordTogether(
+              () -> {
+                traceRecorder.recordStage(transfer.getId(), "resolve_reversal", clock.instant());
+                traceRecorder.recordStateChange(
+                    transfer.getId(),
+                    "resolve_reversal",
+                    TransferState.UNKNOWN,
+                    TransferState.REJECTED,
+                    clock.instant());
+              });
         }
         persistTransfer(transfer);
         return transfer;
@@ -1077,17 +1119,32 @@ public class TransferOrchestrator {
     persistTransfer(transfer);
 
     if (traceRecorder != null) {
-      traceRecorder.recordStage(transactionId, "created", now);
-      traceRecorder.recordStateChange(transactionId, "created", null, TransferState.CREATED, now);
-      traceRecorder.recordStage(transactionId, "validate_routing", now);
-      traceRecorder.recordStateChange(
-          transactionId, "validate_routing", TransferState.CREATED, TransferState.REJECTED, now);
+      traceRecorder.recordTogether(
+          () -> {
+            traceRecorder.recordStage(transactionId, "created", now);
+            traceRecorder.recordStateChange(
+                transactionId, "created", null, TransferState.CREATED, now);
+            traceRecorder.recordStage(transactionId, "validate_routing", now);
+            traceRecorder.recordStateChange(
+                transactionId,
+                "validate_routing",
+                TransferState.CREATED,
+                TransferState.REJECTED,
+                now);
+          });
     }
     return transfer;
   }
 
   public void persistTransfer(Transfer transfer) {
     persistenceHelper.persistTransfer(transfer);
+    if (faultService != null) {
+      faultService.confirmUses();
+    }
+  }
+
+  private TrackedUses trackFaultUses() {
+    return faultService != null ? faultService.trackUses() : null;
   }
 
   private void recordLedgerReversal(Transfer transfer, Institution fromInst) {

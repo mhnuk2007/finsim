@@ -4,12 +4,14 @@ The registry knows which institutions exist, what they declared they can do, whe
 
 ## Concepts
 
-- **Institution:** an independently owned service (`id`, `name`, `type`, `baseUrl`, declared `capabilities` — `BANK`, `MERCHANT`, `PAYMENT_GATEWAY`, `ATM`, or `CUSTOM`). Registering one does not run any of its code; FinSim only calls its contract endpoints.
-- **Capability:** `ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE`. FinSim routes a call only to an institution that declared the matching capability.
+- **Institution** — An independent service with an `id`, `name`, `type`, `baseUrl` and declared `capabilities`. Its type is `BANK`, `MERCHANT`, `PAYMENT_GATEWAY`, `ATM` or `CUSTOM`. Registration records the service without running its code.
+- **Capability** — An operation the institution declares. The registry accepts `ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE` and `ACCOUNT_INQUIRY`. Routing checks the relevant capability before dispatch.
 - **Network:** a controlled environment with member institutions and currencies. The seeded network is `sandbox` (USD only); custom networks can be created through the API or CLI.
 - **Scheme:** the rules a network applies. Currently there is one hardcoded scheme, `sandbox-v1`, with one workflow, `wf.transfer.v1` (debit, then credit).
 
 Everything is labeled `"provenance": "SYNTHETIC"`.
+
+[Migration V18](database.md) allows explicit `ACCOUNT_INQUIRY` registration and preserves existing declarations. For a registry-routed balance read, [ADR 0009](adr/0009-optional-account-inquiry-capability.md) requires both a matching registry entry and participant discovery. The [sample-bank endpoint](api-catalogue.md#12-capability-gated-optional-extensions) remains contract only.
 
 ## HTTP API
 

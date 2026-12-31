@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "site/out"
+EXAMPLES = "site/src/lib/payment-example.json"
 
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 _HTML_ANCHOR_RE = re.compile(r"<a\s+[^>]*(?:id|name)=[\"\']([^\"\']+)[\"\']", re.IGNORECASE)
@@ -26,33 +27,50 @@ def check_catalogue(spec, catalogue):
         for method, op in item.items()
         if isinstance(op, dict) and "responses" in op
     }
+    remaining = dict(operations)
     rows = re.findall(
-        r"`([A-Z]+) (/[^`?]+)(?:\?[^`]+)?` \| `\[Implemented\]` \| ([^|]+)",
+        r"`([A-Z]+) (/[^`?]+)(?:\?[^`]+)?` \| `\[(Implemented|Contract only)\]` \| ([^|]+)",
         catalogue,
     )
-    for method, path, codes in rows:
+    for method, path, status, codes in rows:
         key = (method, path)
-        if key not in operations:
-            raise ValueError(f"Unexpected or duplicate implemented operation {key}")
-        expected = operations.pop(key)
+        if key not in remaining:
+            raise ValueError(f"Unexpected or duplicate {status.lower()} operation {key}")
+        expected = remaining.pop(key)
         actual = set(re.findall(r"`(\d{3})`", codes))
         if actual != expected:
             raise ValueError(f"{key} documents {actual}, OpenAPI declares {expected}")
-    if operations:
-        raise ValueError(f"Missing catalogue operations {list(operations)}")
-    print(f"Checked {len(rows)} implemented operations and their response codes")
+    proposed_rows = re.findall(
+        r"`([A-Z]+) (/[^`?]+)(?:\?[^`]+)?` \| `\[Proposed\]` \|",
+        catalogue,
+    )
+    for method, path in proposed_rows:
+        key = (method, path)
+        if key in operations:
+            raise ValueError(
+                f"Operation {key} is marked [Proposed] but already exists in OpenAPI"
+            )
+    if remaining:
+        raise ValueError(f"Missing catalogue operations {list(remaining)}")
+    print(f"Checked {len(rows)} implemented/contract-only operations and their response codes")
+
+
+def example_errors(schema, name, payload):
+    from jsonschema import Draft202012Validator
+
+    return [f"{EXAMPLES}: {name}{error.json_path[1:]}: {error.message}"
+            for error in Draft202012Validator(schema).iter_errors(payload)]
 
 
 def check_examples(spec, catalogue):
-    from jsonschema import Draft202012Validator
-
-    samples = json.loads(read("site/src/lib/payment-example.json"))
+    samples = json.loads(read(EXAMPLES))
     for field, name in (("fault", "FaultRule"), ("debit", "PaymentLegRequest"),
                         ("credit", "PaymentLegRequest")):
         # Forbid typos in our examples without changing the public schema.
         schema = dict(spec["components"]["schemas"][name], additionalProperties=False)
         schema["components"] = spec["components"]
-        Draft202012Validator(schema).validate(samples[field])
+        if errors := example_errors(schema, field, samples[field]):
+            raise ValueError("\n".join(errors))
     debit, credit, fault = (samples[k] for k in ("debit", "credit", "fault"))
     import yaml
 
@@ -85,7 +103,7 @@ def check_examples(spec, catalogue):
         if leg.get("provenance") != "SYNTHETIC":
             raise ValueError("Homepage payment legs must expose SYNTHETIC provenance")
         broken = {k: v for k, v in leg.items() if k != "transactionId"}
-        if not list(Draft202012Validator(schema).iter_errors(broken)):
+        if not example_errors(schema, "leg", broken):
             raise ValueError("PaymentLegRequest validation must reject a missing transactionId")
     print("Validated debit, credit and fault examples against OpenAPI and the scenario")
 

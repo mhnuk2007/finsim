@@ -1,12 +1,18 @@
 import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
+  AuthorizationResponse,
+  AuthorizationState,
+  AuthorizeRequest,
   Capability,
+  CaptureAuthorizationRequest,
+  CreateNetworkRequest,
   CreateTransferRequest,
   FaultBehavior,
   FaultRuleDto,
   FaultStage,
   Institution,
+  InstitutionStatus,
   InstitutionType,
   Network,
   NetworkDirectory,
@@ -81,7 +87,16 @@ export interface DemoAccountView {
   closed: boolean;
 }
 
+/** What FinSim's ledger says of an account. A capture moves money there once it is settled. */
+export interface DemoLedgerView {
+  ledger: string;
+  held: string;
+  available: string;
+}
+
 const DEMO_VIRTUAL_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
+const DEFAULT_HOLD_TTL = "PT168H";
+const LATEST_HOLD_EXPIRY_MS = Date.UTC(9999, 11, 31, 23, 59, 59);
 
 export class DemoApiError extends Error {
   readonly status: number;
@@ -103,7 +118,24 @@ export type DemoPaymentPostOverride =
   | { kind: "ACCEPTED"; once?: boolean }
   | { kind: "REJECTED"; reasonCode: string; message?: string; once?: boolean };
 
+/** A card authorization (ADR 0004). FinSim holds the money, the banks see its captures only. */
+interface DemoHold {
+  id: string;
+  request: Pick<AuthorizeRequest, "networkId" | "from" | "to">;
+  currency: string;
+  state: AuthorizationState;
+  authorized: bigint;
+  captured: bigint;
+  voided: bigint;
+  expiresAtMs: number;
+  captureTransferIds: string[];
+  /** The capture whose payment is not settled. It blocks the next one, a void and the expiry. */
+  unsettled: { transactionId: string; amount: bigint; finalCapture: boolean } | null;
+}
+
 interface DemoState {
+  /** Names this state in a link: payment IDs start again with each one. */
+  session: string;
   institutions: Institution[];
   networks: Network[];
   faults: FaultRuleDto[];
@@ -111,15 +143,20 @@ interface DemoState {
   transfers: Map<string, TransferResponse>;
   traces: Map<string, TraceEventDto[]>;
   appliedLegs: Map<string, Set<"DEBIT" | "CREDIT" | "REVERSAL">>;
+  rejectedLegs: Map<string, { reasonCode: string; message: string }>;
   rejectedReversals: Map<string, { reasonCode: string; message: string }>;
   pendingRejectionReasons: Map<string, string>;
   statusQueryOverrides: Map<string, DemoStatusQueryOverride>;
   paymentPostOverrides: Map<string, DemoPaymentPostOverride>;
   idempotencyIndex: Map<string, { fingerprint: string; transactionId: string }>;
   accounts: Map<string, DemoAccount>;
+  holds: Map<string, DemoHold>;
+  /** The first answer to each authorization request, by hold and key. */
+  holdAnswers: Map<string, { fingerprint: string; answer: AuthorizationResponse }>;
   seq: number;
   faultSeq: number;
   virtualOffsetMs: number;
+  changed: boolean;
 }
 
 function createInitialState(): DemoState {
@@ -167,6 +204,7 @@ function createInitialState(): DemoState {
   ]);
 
   return {
+    session: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(""),
     institutions,
     networks,
     faults: [],
@@ -174,15 +212,19 @@ function createInitialState(): DemoState {
     transfers: new Map(),
     traces: new Map(),
     appliedLegs: new Map(),
+    rejectedLegs: new Map(),
     rejectedReversals: new Map(),
     pendingRejectionReasons: new Map(),
     statusQueryOverrides: new Map(),
     paymentPostOverrides: new Map(),
     idempotencyIndex: new Map(),
     accounts,
+    holds: new Map(),
+    holdAnswers: new Map(),
     seq: 1,
     faultSeq: 1,
     virtualOffsetMs: 0,
+    changed: false,
   };
 }
 
@@ -190,6 +232,32 @@ let state: DemoState = createInitialState();
 
 export function resetDemoEngine(): void {
   state = createInitialState();
+}
+
+/** The session a Demo payment belongs to. A reload, another tab and a reset each have a new one. */
+export function getDemoSession(): string {
+  return state.session;
+}
+
+/** Whether a reset would lose anything: a payment, a hold, a fault rule, a member or clock time. */
+export function hasDemoChanges(): boolean {
+  return state.changed;
+}
+
+/**
+ * Binds a change to the state it was requested in. If a reset replaces that state before the
+ * change runs, it is rejected instead of being applied to the new state.
+ */
+export function bindDemoChange<T>(change: () => T): () => T {
+  const requestedIn = state;
+  return () => {
+    if (state !== requestedIn) {
+      throw new DemoApiError(409, "DEMO_RESET", "Demo was reset before this change ran.");
+    }
+    const result = change();
+    state.changed = true;
+    return result;
+  };
 }
 
 export function setDemoStatusQueryOverride(
@@ -268,6 +336,17 @@ export function getDemoAccounts(): Record<string, DemoAccountView> {
   return result;
 }
 
+export function getDemoLedger(institutionId: string, accountReference: string): DemoLedgerView | null {
+  const view = readLedger(accountKey(institutionId, accountReference));
+  return (
+    view && {
+      ledger: formatScaled(view.ledger),
+      held: formatScaled(view.held),
+      available: formatScaled(view.available),
+    }
+  );
+}
+
 export function listDemoTransfers(): TransferResponse[] {
   return Array.from(state.transfers.values()).reverse();
 }
@@ -276,13 +355,155 @@ function accountKey(inst: string, acc: string): string {
   return `${inst}:${acc}`;
 }
 
-function nowIso(offsetMs = 0): string {
-  return new Date(Date.now() + offsetMs).toISOString();
+/**
+ * Times the events of one operation. Each step adds its simulated latency to `at`, which starts at
+ * the wall clock, or at the transfer's last event when an earlier operation simulated past it.
+ */
+function simulatedTimeline(events: TraceEventDto[]): (ms: number) => {
+  at: string;
+  virtualAt: string;
+} {
+  const last = events[events.length - 1];
+  let atMs = Math.max(Date.now(), last ? Date.parse(last.at) : 0);
+  return (ms) => {
+    atMs += ms;
+    return { at: new Date(atMs).toISOString(), virtualAt: nextVirtualIso(ms) };
+  };
 }
 
 function nextVirtualIso(deltaMs: number): string {
   state.virtualOffsetMs += deltaMs;
   return new Date(DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs).toISOString();
+}
+
+const virtualNowMs = () => DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs;
+
+const isOpenHold = (hold: DemoHold) =>
+  hold.state === "AUTHORIZED" || hold.state === "PARTIALLY_CAPTURED";
+
+const remainingHold = (hold: DemoHold) => hold.authorized - hold.captured - hold.voided;
+
+function closeHold(hold: DemoHold, closed: "CAPTURED" | "VOIDED" | "EXPIRED"): void {
+  hold.voided += remainingHold(hold);
+  hold.state = closed;
+}
+
+/** Runs before each read of a hold or a ledger balance, since payments move the virtual clock too. */
+function expireDueHolds(): void {
+  for (const hold of state.holds.values()) {
+    if (isOpenHold(hold) && !hold.unsettled && virtualNowMs() >= hold.expiresAtMs) {
+      closeHold(hold, "EXPIRED");
+    }
+  }
+}
+
+function countExpiries(afterMs: number, untilMs = Infinity): number {
+  return Array.from(state.holds.values()).filter(
+    (hold) => isOpenHold(hold) && hold.expiresAtMs > afterMs && hold.expiresAtMs <= untilMs,
+  ).length;
+}
+
+function readLedger(key: string): { ledger: bigint; held: bigint; available: bigint } | null {
+  const account = state.accounts.get(key);
+  if (!account) return null;
+  expireDueHolds();
+  let ledger = account.balanceScaled;
+  let held = 0n;
+  for (const hold of state.holds.values()) {
+    const { from } = hold.request;
+    if (!isOpenHold(hold) || accountKey(from.institutionId, from.accountReference) !== key) continue;
+    held += remainingHold(hold);
+    // The bank has taken this money already, the ledger takes it when the capture is settled.
+    const legs = hold.unsettled && state.appliedLegs.get(hold.unsettled.transactionId);
+    if (hold.unsettled && legs?.has("DEBIT") && !legs.has("REVERSAL")) {
+      ledger += hold.unsettled.amount;
+    }
+  }
+  return { ledger, held, available: ledger - held };
+}
+
+function requireHold(authorizationId: string): DemoHold {
+  expireDueHolds();
+  const hold = state.holds.get(authorizationId);
+  if (!hold) {
+    throw new DemoApiError(404, "NOT_FOUND", `Authorization ${authorizationId} was not found`);
+  }
+  return hold;
+}
+
+function requireUsableHold(hold: DemoHold): void {
+  if (hold.unsettled) {
+    throw new DemoApiError(
+      409,
+      "RECONCILIATION_REQUIRED",
+      `Resolve capture transfer ${hold.unsettled.transactionId} before changing the hold`,
+    );
+  }
+  if (hold.state === "EXPIRED") {
+    throw new DemoApiError(409, "AUTHORIZATION_EXPIRED", "Authorization has expired");
+  }
+  if (!isOpenHold(hold)) {
+    throw new DemoApiError(
+      409,
+      "AUTHORIZATION_ALREADY_TERMINAL",
+      `Authorization is ${hold.state}`,
+    );
+  }
+}
+
+/** Gives a repeated request its first answer. A request that failed left no answer. */
+function answerOnce(
+  scope: string,
+  idempotencyKey: string,
+  request: unknown[],
+  change: () => AuthorizationResponse,
+): AuthorizationResponse {
+  const key = `${scope}:${idempotencyKey}`;
+  const fingerprint = JSON.stringify(request);
+  const known = state.holdAnswers.get(key);
+  if (known && known.fingerprint !== fingerprint) {
+    throw new DemoApiError(
+      409,
+      "IDEMPOTENCY_CONFLICT",
+      "Idempotency-Key was used with a different operation or body",
+    );
+  }
+  const answer = known?.answer ?? change();
+  state.holdAnswers.set(key, { fingerprint, answer });
+  return answer;
+}
+
+function describeHold(hold: DemoHold): AuthorizationResponse {
+  return {
+    authorizationId: hold.id,
+    ...hold.request,
+    currency: hold.currency,
+    state: hold.state,
+    authorizedAmount: formatScaled(hold.authorized),
+    capturedAmount: formatScaled(hold.captured),
+    voidedAmount: formatScaled(hold.voided),
+    remainingHold: formatScaled(remainingHold(hold)),
+    expiresAt: new Date(hold.expiresAtMs).toISOString(),
+    captureTransferIds: [...hold.captureTransferIds],
+    provenance: "SYNTHETIC",
+  };
+}
+
+/** Takes a settled payment over into the hold it captures, if it is a capture. */
+function settleCapture({ transactionId, state: outcome }: TransferResponse): void {
+  const hold = Array.from(state.holds.values()).find(
+    ({ unsettled }) => unsettled?.transactionId === transactionId,
+  );
+  if (!hold?.unsettled || (outcome !== "COMPLETED" && outcome !== "REJECTED")) return;
+  const { amount, finalCapture } = hold.unsettled;
+  hold.unsettled = null;
+  if (outcome === "COMPLETED") {
+    hold.captured += amount;
+    hold.captureTransferIds.push(transactionId);
+    if (finalCapture || remainingHold(hold) === 0n) closeHold(hold, "CAPTURED");
+    else hold.state = "PARTIALLY_CAPTURED";
+  }
+  expireDueHolds();
 }
 
 function parsePositiveScaledAmount(amountText: unknown): bigint {
@@ -362,6 +583,15 @@ function markLegApplied(txId: string, leg: "DEBIT" | "CREDIT" | "REVERSAL"): voi
   const existing = state.appliedLegs.get(txId) ?? new Set<"DEBIT" | "CREDIT" | "REVERSAL">();
   existing.add(leg);
   state.appliedLegs.set(txId, existing);
+}
+
+function recordRejectedLeg(
+  txId: string,
+  leg: "DEBIT" | "CREDIT",
+  reasonCode: string,
+  message: string,
+): void {
+  state.rejectedLegs.set(`${txId}:${leg}`, { reasonCode, message });
 }
 
 function stageMatches(
@@ -523,6 +753,22 @@ function validateTransferRequest(networkId: string, req: CreateTransferRequest):
   }
 
   return amountScaled;
+}
+
+/** FinSim refuses a payment that would use held money, before it asks a bank. */
+function describeHeldFunds(req: CreateTransferRequest, amountScaled: bigint): string | null {
+  const key = accountKey(req.from.institutionId, req.from.accountReference);
+  const view = state.accounts.get(key)?.currency === req.money.currency ? readLedger(key) : null;
+  if (!view || view.held === 0n || view.available >= amountScaled) return null;
+  return describeShortfall(req, view.available, amountScaled);
+}
+
+function describeShortfall(
+  { from, money }: Pick<CreateTransferRequest, "from" | "money">,
+  available: bigint,
+  requested: bigint,
+): string {
+  return `Insufficient available balance on ${from.institutionId}:${from.accountReference} (${money.currency}): available=${formatScaled(available)}, requested=${formatScaled(requested)}`;
 }
 
 function buildTransferFingerprint(
@@ -708,6 +954,28 @@ function queryDemoLegStatus(
 
   if (appliedLookup.leg === "REVERSAL") {
     const rejected = state.rejectedReversals.get(appliedLookup.txId);
+    if (rejected) {
+      events.push({
+        ...step(24),
+        kind: "OUTBOUND_CALL",
+        stage: "RESOLUTION",
+        target: institutionId,
+        request: { method: "GET", path },
+        response: {
+          status: 200,
+          transactionId: queryTxId,
+          leg,
+          paymentStatus: "REJECTED",
+          reasonCode: rejected.reasonCode,
+          provenance: "SYNTHETIC",
+          message: rejected.message,
+        },
+        durationMs: 24,
+      });
+      return { kind: "REJECTED", reasonCode: rejected.reasonCode };
+    }
+  } else {
+    const rejected = state.rejectedLegs.get(`${appliedLookup.txId}:${appliedLookup.leg}`);
     if (rejected) {
       events.push({
         ...step(24),
@@ -1310,6 +1578,75 @@ export const demoEngine = {
     return created;
   },
 
+  updateInstitutionStatus(id: string, status: InstitutionStatus): Institution {
+    if (status !== "ACTIVE" && status !== "SUSPENDED") {
+      throw new DemoApiError(400, "INVALID_INSTITUTION", "status must be ACTIVE or SUSPENDED.");
+    }
+    const existing = state.institutions.find((i) => i.id === id);
+    if (!existing) {
+      throw new DemoApiError(404, "INSTITUTION_NOT_FOUND", `No institution with id '${id}'.`);
+    }
+    // A new object: readers of the old one compare by reference.
+    const updated = { ...existing, status };
+    state.institutions = state.institutions.map((i) => (i.id === id ? updated : i));
+    return updated;
+  },
+
+  /** Idempotent by ID, as in the registry: the same definition again returns the network. */
+  createNetwork(req: CreateNetworkRequest): Network {
+    if (typeof req?.id !== "string" || !SLUG_PATTERN.test(req.id)) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        "Network id must be lowercase letters, digits, and hyphens.",
+      );
+    }
+    if (!Array.isArray(req.currencies) || req.currencies.length === 0) {
+      throw new DemoApiError(400, "INVALID_INSTITUTION", "A network needs at least one currency.");
+    }
+    const unknown = req.currencies.find((currency) => !CURRENCY_PATTERN.test(currency));
+    if (unknown !== undefined) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        `Currency must be three uppercase letters: ${unknown}`,
+      );
+    }
+    if (typeof req.name !== "string" || !req.name.trim() || req.name.length > 100) {
+      throw new DemoApiError(
+        400,
+        "INVALID_INSTITUTION",
+        "name is required (up to 100 characters).",
+      );
+    }
+    const name = req.name.trim();
+    const currencies = [...new Set(req.currencies)].sort();
+    const existing = state.networks.find((n) => n.id === req.id);
+    if (existing) {
+      if (
+        existing.name === name &&
+        [...existing.currencies].sort().join() === currencies.join()
+      ) {
+        return { ...existing };
+      }
+      throw new DemoApiError(
+        409,
+        "NETWORK_ALREADY_EXISTS",
+        `A network with id '${req.id}' already exists with a different definition.`,
+      );
+    }
+    const created: Network = {
+      id: req.id,
+      name,
+      currencies,
+      memberIds: [],
+      scheme: { id: "sandbox-v1", workflow: "wf.transfer.v1" },
+      provenance: "SYNTHETIC",
+    };
+    state.networks.push(created);
+    return { ...created };
+  },
+
   listNetworks(): Network[] {
     return [...state.networks];
   },
@@ -1353,6 +1690,21 @@ export const demoEngine = {
     return { ...net };
   },
 
+  removeNetworkMember(networkId: string, institutionId: string): void {
+    const net = state.networks.find((n) => n.id === networkId);
+    if (!net) {
+      throw new DemoApiError(404, "NETWORK_NOT_FOUND", `No network with id '${networkId}'.`);
+    }
+    if (!net.memberIds.includes(institutionId)) {
+      throw new DemoApiError(
+        404,
+        "MEMBER_NOT_FOUND",
+        `Institution '${institutionId}' is not a member of network '${networkId}'.`,
+      );
+    }
+    net.memberIds = net.memberIds.filter((id) => id !== institutionId);
+  },
+
   listFaults(): FaultRuleDto[] {
     return [...state.faults];
   },
@@ -1361,7 +1713,7 @@ export const demoEngine = {
     return {
       virtualNow: new Date(DEMO_VIRTUAL_EPOCH_MS + state.virtualOffsetMs).toISOString(),
       baseline: new Date(DEMO_VIRTUAL_EPOCH_MS).toISOString(),
-      pendingEvents: 0,
+      pendingEvents: countExpiries(virtualNowMs()),
       controlEnabled: true,
     };
   },
@@ -1393,7 +1745,7 @@ export const demoEngine = {
       return {
         previousVirtualTime,
         virtualNow: new Date(previousMs + deltaMs).toISOString(),
-        drainedEvents: 0,
+        drainedEvents: countExpiries(previousMs, previousMs + deltaMs),
       };
     }
 
@@ -1416,7 +1768,7 @@ export const demoEngine = {
     return {
       previousVirtualTime,
       virtualNow: new Date(targetMs).toISOString(),
-      drainedEvents: 0,
+      drainedEvents: countExpiries(previousMs, targetMs),
     };
   },
 
@@ -1520,10 +1872,23 @@ export const demoEngine = {
     state.prngs.clear();
   },
 
+  createTransferWithStatus(
+    networkId: string,
+    idempotencyKey: string,
+    req: CreateTransferRequest,
+  ): { transfer: TransferResponse; replayed: boolean; status: 200 | 201 } {
+    const prev = state.idempotencyIndex.get(idempotencyKey);
+    const transfer = this.createTransfer(networkId, idempotencyKey, req);
+    const replayed = Boolean(prev && prev.transactionId === transfer.transactionId);
+    return { transfer, replayed, status: replayed ? 200 : 201 };
+  },
+
   createTransfer(
     networkId: string,
     idempotencyKey: string,
     req: CreateTransferRequest,
+    /** Whether the payment is a capture, which pays with held money. */
+    settlesHold = false,
   ): TransferResponse {
     validateIdempotencyKey(idempotencyKey);
     const amountScaled = validateTransferRequest(networkId, req);
@@ -1555,13 +1920,40 @@ export const demoEngine = {
     const events: TraceEventDto[] = [];
     const stages: TransferResponse["stageHistory"] = [];
 
-    let t = 0;
-    const step = (ms: number) => {
-      t += ms;
-      return { at: nowIso(t), virtualAt: nextVirtualIso(ms) };
-    };
+    const step = simulatedTimeline(events);
 
     events.push({ ...step(0), kind: "STAGE", stage: "VALIDATION" });
+    const heldFunds = settlesHold ? null : describeHeldFunds(req, amountScaled);
+    if (heldFunds) {
+      events.push({
+        ...step(4),
+        kind: "STATE_CHANGE",
+        stage: "VALIDATION",
+        fromState: "CREATED",
+        toState: "REJECTED",
+      });
+      stages.push({ stage: "VALIDATION", outcome: "REJECTED", at: step(0).at, details: heldFunds });
+      const transfer: TransferResponse = {
+        networkId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        transactionId: txId,
+        state: "REJECTED",
+        currentStage: "VALIDATION",
+        reasonCode: "AM04",
+        emittedBy: "FINSIM",
+        pendingAction: "NONE",
+        needsManualReview: false,
+        from: req.from,
+        to: req.to,
+        money: req.money,
+        reference: req.reference,
+        stageHistory: stages,
+        provenance: "SYNTHETIC",
+      };
+      state.transfers.set(txId, transfer);
+      state.traces.set(txId, events);
+      state.idempotencyIndex.set(idempotencyKey, { fingerprint, transactionId: txId });
+      return transfer;
+    }
     events.push({
       ...step(4),
       kind: "STATE_CHANGE",
@@ -1572,7 +1964,7 @@ export const demoEngine = {
     stages.push({
       stage: "VALIDATION",
       outcome: "PASSED",
-      at: nowIso(t),
+      at: step(0).at,
       details: `Verified members on network '${networkId}'`,
     });
 
@@ -1615,11 +2007,13 @@ export const demoEngine = {
     );
 
     if (debitFault?.type === "TIMEOUT") {
-      const lostAckAfterProcessing =
-        debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && debitCheck.ok;
+      const processedAfterFault = debitFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
+      const lostAckAfterProcessing = processedAfterFault && debitCheck.ok;
       if (lostAckAfterProcessing) {
         debitCheck.account.balanceScaled -= amountScaled;
         markLegApplied(txId, "DEBIT");
+      } else if (processedAfterFault && !debitCheck.ok) {
+        recordRejectedLeg(txId, "DEBIT", debitCheck.reasonCode, debitCheck.message);
       }
       events.push({
         ...step(120),
@@ -1632,7 +2026,9 @@ export const demoEngine = {
           behavior: debitFault.behavior ?? "BEFORE_PROCESSING",
           message: lostAckAfterProcessing
             ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): DEBIT applied at source, response lost"
-            : "Injected TIMEOUT fault on DEBIT leg",
+            : processedAfterFault
+              ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): DEBIT processed and rejected at source, response lost"
+              : "Injected TIMEOUT fault on DEBIT leg",
         },
         durationMs: 120,
       });
@@ -1646,7 +2042,7 @@ export const demoEngine = {
       stages.push({
         stage: "DEBIT_LEG",
         outcome: "UNKNOWN",
-        at: nowIso(t),
+        at: step(0).at,
         details: `Timeout calling ${req.from.institutionId}; reconciliation required`,
       });
       const transfer: TransferResponse = {
@@ -1714,7 +2110,7 @@ export const demoEngine = {
       stages.push({
         stage: "DEBIT_LEG",
         outcome: "REJECTED",
-        at: nowIso(t),
+        at: step(0).at,
         details: `Source rejected debit with ${debitCheck.reasonCode}: ${debitCheck.message}`,
       });
       const transfer: TransferResponse = {
@@ -1765,7 +2161,7 @@ export const demoEngine = {
     stages.push({
       stage: "DEBIT_LEG",
       outcome: "COMPLETED",
-      at: nowIso(t),
+      at: step(0).at,
       details: `Debited ${req.money.amount} ${req.money.currency} at ${req.from.institutionId}`,
     });
 
@@ -1800,11 +2196,13 @@ export const demoEngine = {
     );
 
     if (creditFault?.type === "TIMEOUT") {
-      const lostAckAfterProcessing =
-        creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" && creditCheck.ok;
+      const processedAfterFault = creditFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
+      const lostAckAfterProcessing = processedAfterFault && creditCheck.ok;
       if (lostAckAfterProcessing) {
         creditCheck.account.balanceScaled += amountScaled;
         markLegApplied(txId, "CREDIT");
+      } else if (processedAfterFault && !creditCheck.ok) {
+        recordRejectedLeg(txId, "CREDIT", creditCheck.reasonCode, creditCheck.message);
       }
       events.push({
         ...step(140),
@@ -1817,7 +2215,9 @@ export const demoEngine = {
           behavior: creditFault.behavior ?? "BEFORE_PROCESSING",
           message: lostAckAfterProcessing
             ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT applied at destination, response lost"
-            : "Injected TIMEOUT fault on CREDIT leg",
+            : processedAfterFault
+              ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT processed and rejected at destination, response lost"
+              : "Injected TIMEOUT fault on CREDIT leg",
         },
         durationMs: 140,
       });
@@ -1831,7 +2231,7 @@ export const demoEngine = {
       stages.push({
         stage: "CREDIT_LEG",
         outcome: "UNKNOWN",
-        at: nowIso(t),
+        at: step(0).at,
         details: lostAckAfterProcessing
           ? `Response lost after ${req.to.institutionId} applied credit; reconciliation will confirm without double-crediting`
           : `Timeout calling ${req.to.institutionId}; debit applied, credit outcome unknown (ADR 0001)`,
@@ -1894,7 +2294,7 @@ export const demoEngine = {
       stages.push({
         stage: "CREDIT_LEG",
         outcome: "REJECTED",
-        at: nowIso(t),
+        at: step(0).at,
         details: `Destination rejected credit with ${creditCheck.reasonCode}: ${creditCheck.message}`,
       });
       const baseTransfer: TransferResponse = {
@@ -1963,7 +2363,7 @@ export const demoEngine = {
     stages.push({
       stage: "CREDIT_LEG",
       outcome: "COMPLETED",
-      at: nowIso(t),
+      at: step(0).at,
       details: `Credited ${req.money.amount} ${req.money.currency} at ${req.to.institutionId}`,
     });
 
@@ -1989,6 +2389,129 @@ export const demoEngine = {
     return transfer;
   },
 
+  authorize(idempotencyKey: string, req: AuthorizeRequest): AuthorizationResponse {
+    validateIdempotencyKey(idempotencyKey);
+    const { networkId, from, to, money, ttl = DEFAULT_HOLD_TTL } = req;
+    // The rules of a payment, and a hold has no reference of its own.
+    const amountScaled = validateTransferRequest(networkId, { from, to, money, reference: "HOLD" });
+    const ttlMs = parsePositiveIsoDurationMs(ttl);
+    if (ttlMs === null) {
+      throw new DemoApiError(400, "INVALID_REQUEST", `Invalid or non-positive ttl '${ttl}'.`);
+    }
+    const request = [
+      networkId,
+      from.institutionId,
+      from.accountReference,
+      to.institutionId,
+      to.accountReference,
+      amountScaled.toString(),
+      money.currency,
+      ttlMs,
+    ];
+    return answerOnce("", idempotencyKey, request, () => {
+      const expiresAtMs = virtualNowMs() + ttlMs;
+      if (expiresAtMs > LATEST_HOLD_EXPIRY_MS) {
+        throw new DemoApiError(
+          400,
+          "INVALID_REQUEST",
+          "Expiration must be a future instant in the supported date range",
+        );
+      }
+      const network = state.networks.find((n) => n.id === networkId);
+      if (!network) {
+        throw new DemoApiError(422, "NETWORK_NOT_FOUND", `No network with id '${networkId}'.`);
+      }
+      requireRoutableParticipant(network, from.institutionId, "ACCOUNT_DEBIT");
+      requireRoutableParticipant(network, from.institutionId, "ACCOUNT_CREDIT");
+      requireRoutableParticipant(network, to.institutionId, "ACCOUNT_CREDIT");
+      if (!network.currencies.includes(money.currency)) {
+        throw new DemoApiError(
+          422,
+          "INVALID_REQUEST",
+          `Currency ${money.currency} is unsupported on ${networkId}`,
+        );
+      }
+      const key = accountKey(from.institutionId, from.accountReference);
+      const inCurrency = state.accounts.get(key)?.currency === money.currency;
+      const available = (inCurrency && readLedger(key)?.available) || 0n;
+      if (available < amountScaled) {
+        throw new DemoApiError(
+          422,
+          "INSUFFICIENT_AVAILABLE_BALANCE",
+          describeShortfall(req, available, amountScaled),
+        );
+      }
+      const hold: DemoHold = {
+        id: `auth-${String(state.holds.size + 1).padStart(5, "0")}`,
+        request: { networkId, from, to },
+        currency: money.currency,
+        state: "AUTHORIZED",
+        authorized: amountScaled,
+        captured: 0n,
+        voided: 0n,
+        expiresAtMs,
+        captureTransferIds: [],
+        unsettled: null,
+      };
+      state.holds.set(hold.id, hold);
+      return describeHold(hold);
+    });
+  },
+
+  getAuthorization(authorizationId: string): AuthorizationResponse {
+    return describeHold(requireHold(authorizationId));
+  },
+
+  captureAuthorization(
+    authorizationId: string,
+    idempotencyKey: string,
+    { amount, finalCapture = false }: CaptureAuthorizationRequest = {},
+  ): AuthorizationResponse {
+    validateIdempotencyKey(idempotencyKey);
+    const requested = amount === undefined ? null : parsePositiveScaledAmount(amount);
+    const hold = requireHold(authorizationId);
+    const request = ["CAPTURE", requested?.toString() ?? null, finalCapture];
+    return answerOnce(authorizationId, idempotencyKey, request, () => {
+      requireUsableHold(hold);
+      const captured = requested ?? remainingHold(hold);
+      if (captured > remainingHold(hold)) {
+        throw new DemoApiError(
+          422,
+          "OVER_CAPTURE_NOT_ALLOWED",
+          "Capture exceeds the remaining hold",
+        );
+      }
+      const transfer = this.createTransfer(
+        hold.request.networkId,
+        `${authorizationId}-capture-${state.seq}`,
+        {
+          from: hold.request.from,
+          to: hold.request.to,
+          money: { amount: formatScaled(captured), currency: hold.currency },
+          reference: authorizationId,
+        },
+        true,
+      );
+      hold.unsettled = { transactionId: transfer.transactionId, amount: captured, finalCapture };
+      settleCapture(transfer);
+      return {
+        ...describeHold(hold),
+        captureTransferId: transfer.transactionId,
+        captureTransferState: transfer.state as AuthorizationResponse["captureTransferState"],
+      };
+    });
+  },
+
+  voidAuthorization(authorizationId: string, idempotencyKey: string): AuthorizationResponse {
+    validateIdempotencyKey(idempotencyKey);
+    const hold = requireHold(authorizationId);
+    return answerOnce(authorizationId, idempotencyKey, ["VOID"], () => {
+      requireUsableHold(hold);
+      closeHold(hold, "VOIDED");
+      return describeHold(hold);
+    });
+  },
+
   listTransfers(options: TransferListOptions = {}): TransferPage {
     const { networkId, state: transferState, institutionId, simulationRunId, limit = 25, offset = 0 } = options;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) {
@@ -2002,7 +2525,7 @@ export const demoEngine = {
         && (!networkId?.trim() || tx.networkId === networkId.trim())
         && (!transferState || tx.state === transferState)
         && (!institutionId?.trim() || tx.from.institutionId === institutionId.trim() || tx.to.institutionId === institutionId.trim()))
-      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)
         || b.transactionId.localeCompare(a.transactionId));
     return {
       items: matches.slice(offset, offset + limit).map(({ stageHistory: _stages, ...summary }) => summary),
@@ -2027,6 +2550,12 @@ export const demoEngine = {
   },
 
   resolveTransfer(transactionId: string): TransferResponse {
+    const transfer = this.resolveLegs(transactionId);
+    settleCapture(transfer);
+    return transfer;
+  },
+
+  resolveLegs(transactionId: string): TransferResponse {
     const tx = state.transfers.get(transactionId);
     if (!tx) {
       throw new DemoApiError(404, "NOT_FOUND", `Transfer '${transactionId}' not found.`);
@@ -2044,11 +2573,7 @@ export const demoEngine = {
 
     const amountScaled = parsePositiveScaledAmount(tx.money.amount);
     const events = state.traces.get(transactionId) ?? [];
-    let t = 0;
-    const step = (ms: number) => {
-      t += ms;
-      return { at: nowIso(t), virtualAt: nextVirtualIso(ms) };
-    };
+    const step = simulatedTimeline(events);
 
     events.push({ ...step(0), kind: "STAGE", stage: "RESOLUTION" });
 
@@ -2192,13 +2717,24 @@ export const demoEngine = {
     const creditPostOverride = consumePaymentPostOverride(tx.to.institutionId, creditKey, "CREDIT");
 
     if (destFault?.type === "TIMEOUT") {
+      const processedAfterFault = destFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING";
       const lostAckAfterProcessing =
-        destFault.behavior === "RESPONSE_LOST_AFTER_PROCESSING" &&
-        creditCheck.ok &&
-        creditPostOverride === null;
+        processedAfterFault && creditCheck.ok && creditPostOverride === null;
+      const rejectedAfterProcessing =
+        processedAfterFault && (creditPostOverride?.kind === "REJECTED" || !creditCheck.ok);
       if (lostAckAfterProcessing && !state.appliedLegs.get(transactionId)?.has("CREDIT")) {
         creditCheck.account.balanceScaled += amountScaled;
         markLegApplied(transactionId, "CREDIT");
+      } else if (rejectedAfterProcessing) {
+        const rejectCode =
+          creditPostOverride?.kind === "REJECTED"
+            ? creditPostOverride.reasonCode
+            : (!creditCheck.ok ? creditCheck.reasonCode : "REJECTED");
+        const rejectMsg =
+          creditPostOverride?.kind === "REJECTED"
+            ? (creditPostOverride.message ?? `Credit rejected (${rejectCode})`)
+            : (!creditCheck.ok ? creditCheck.message : `Credit rejected (${rejectCode})`);
+        recordRejectedLeg(transactionId, "CREDIT", rejectCode, rejectMsg);
       }
       events.push({
         ...step(120),
@@ -2211,7 +2747,9 @@ export const demoEngine = {
           behavior: destFault.behavior ?? "BEFORE_PROCESSING",
           message: lostAckAfterProcessing
             ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT applied on retry, response lost"
-            : "Retried CREDIT timed out; remains UNKNOWN (RETRY_CREDIT)",
+            : rejectedAfterProcessing
+              ? "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING): CREDIT processed and rejected on retry, response lost"
+              : "Retried CREDIT timed out; remains UNKNOWN (RETRY_CREDIT)",
         },
         durationMs: 120,
       });

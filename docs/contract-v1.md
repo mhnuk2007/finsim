@@ -17,14 +17,19 @@ FinSim never reads or writes your database. It only knows what your institution 
 
 ## Participant contract (you implement)
 
+The first four endpoints form the mandatory core. The remaining operations are optional and depend on the capabilities the participant advertises.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /finsim/v1/institution/health` | Liveness and supported contract versions |
-| `GET /finsim/v1/institution/capabilities` | What you support (`ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE`) and currencies |
+| `GET /finsim/v1/institution/capabilities` | What you support (`ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE`, `ACCOUNT_INQUIRY`) and currencies |
 | `POST /finsim/v1/payments` | Apply one leg, `DEBIT` or `CREDIT`, of a transfer |
 | `GET /finsim/v1/payments/{transactionId}?leg=...` | Report the status of a leg (used to resolve `UNKNOWN`) |
 | `POST /finsim/v1/atm/dispenses` | *(Capability-gated: `CASH_DISPENSE`)* Physically dispense cash at an ATM participant ([ADR 0002](adr/0002-atm-participant-and-partial-dispense.md)) |
 | `GET /finsim/v1/atm/dispenses/{transactionId}` | *(Capability-gated: `CASH_DISPENSE` + `STATUS_QUERY`)* Report physical dispense hardware state and amounts |
+| `GET /finsim/v1/accounts/{accountReference}/balance` | **Contract only** · Optional `ACCOUNT_INQUIRY` returns a committed book balance before holds ([ADR 0009](adr/0009-optional-account-inquiry-capability.md)). |
+
+The [registry](registry.md) accepts explicit inquiry declarations from V18 onward. Sample-bank support is pending in [#171](https://github.com/mhnuk2007/finsim/issues/171). To resolve an `UNKNOWN` payment, check the original leg status. A balance alone cannot identify the transfer that produced it.
 
 ## Network API (FinSim implements)
 
@@ -61,6 +66,17 @@ FinSim never reads or writes your database. It only knows what your institution 
 | `POST /api/v1/authorizations/{authorizationId}/void` | Release the remaining hold |
 
 [Simulation controls](architecture/simulation-lifecycle.md) can be disabled on hosted servers. [Card holds](architecture/authorizations.md) are managed by the platform. Refunds use a separate transfer referencing a capture. For optional participant extensions and proposed routes see the [catalogue](api-catalogue.md).
+
+## Overlapping fault rules
+
+FinSim evaluates active rules in registration order. **The first rule that triggers wins.** A more specific stage never jumps the queue. For example, register a one-use delay for all stages on `bank-a`, then a timeout for `DEBIT_SOURCE` on the same bank. With probability 1, the first debit is delayed and the next debit times out.
+
+- Match the institution ID case-insensitively. Targets are literal, so `*` cannot match every bank.
+- An omitted stage matches all stages. A call without a stage can match only an unrestricted rule. Stage names are case-insensitive. `DEBIT` includes `DEBIT_SOURCE`, `CREDIT` includes `CREDIT_DESTINATION`, `RESOLVE_CREDIT` and `COMPENSATE_UNFULFILLED`, and `REVERSAL` includes `RESOLVE_REVERSAL`. Concrete stages match only themselves.
+- Skip exhausted and nonmatching rules. Probabilities 0 and 1 require no random draw. Each eligible intermediate probability consumes one draw from that rule's stream. A miss continues to the next rule. Only the winner consumes one finite `times` count. Later rules keep their counts and random positions.
+- A `times` count stays used only when FinSim saves the state the fault led to. If the save fails, the count is given back and the rule can trigger again. Random draws are not taken back. A process killed between the fault and the save leaves the count used.
+- `GET /api/v1/faults` lists active rules in evaluation order. Each POST appends a new rule with a server-generated ID. Delete and re-register to replace a rule at the end. Concurrent registrations follow database sequence allocation, with ascending rule ID breaking ties. Equal creation timestamps do not override this order.
+- A [snapshot restore](architecture/simulation-lifecycle.md#fault-generator-replay) replaces the entire set in saved order, retaining rule IDs, remaining counts and captured random positions. Java scenarios use declaration order. Browser Demo Mode follows the same first-trigger policy for shared stages. Compare effects across engines with deterministic probabilities. Seeded random samples are reproducible within each engine only.
 
 ## Request and response rules
 

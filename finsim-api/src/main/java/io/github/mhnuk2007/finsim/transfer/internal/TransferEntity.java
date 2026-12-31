@@ -192,6 +192,7 @@ public class TransferEntity {
             createdAt,
             updatedAt,
             version != null ? version : 0L);
+    transfer.recordSimulationRunId(simulationRunId);
     if (settlesAuthorizationHold) {
       transfer.useAuthorizationHoldSettlement();
     }

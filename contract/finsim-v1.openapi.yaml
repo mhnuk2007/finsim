@@ -184,6 +184,83 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /finsim/v1/accounts/{accountReference}/balance:
+    get:
+      tags: [Participant contract]
+      operationId: getParticipantAccountBalance
+      summary: Read a single committed participant balance (optional, ACCOUNT_INQUIRY).
+      description: |
+        Optional, read-only, capability-gated participant operation defined in ADR 0009.
+        Call only when the institution advertises `ACCOUNT_INQUIRY` in
+        `GET /finsim/v1/institution/capabilities` (and, for registry-routed callers, in the
+        registry). Requires no `Idempotency-Key`, never mutates state, and must never be used
+        to resolve `UNKNOWN` transfer outcomes.
+
+        Returns the participant's current committed book balance before subtracting holds
+        (corresponding to `settledBalance` in ADR 0006), serialized with exactly eight
+        fractional digits (including `"0.00000000"`).
+      parameters:
+        - name: accountReference
+          in: path
+          required: true
+          description: Opaque, non-blank participant account identifier (at most 64 characters).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+          examples:
+            default:
+              value: ACC-1
+        - name: currency
+          in: query
+          required: false
+          description: |
+            Optional ISO 4217 uppercase currency filter (`^[A-Z]{3}$`). Must appear at most
+            once and is neither trimmed nor uppercased. Omit only when the account holds a
+            single currency; otherwise `400 INVALID_REQUEST` is returned.
+          schema:
+            type: string
+            pattern: "^[A-Z]{3}$"
+          examples:
+            usd:
+              value: USD
+      responses:
+        "200":
+          description: Committed participant book balance for the selected account and currency.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountBalance" }
+              example:
+                accountReference: ACC-1
+                money:
+                  amount: "500.00000000"
+                  currency: USD
+                provenance: SYNTHETIC
+        "400":
+          description: Invalid `accountReference`, blank/repeated/malformed `currency`, or omitted `currency` on a multi-currency account (`INVALID_REQUEST`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                code: INVALID_REQUEST
+                message: Specify a valid uppercase ISO currency code.
+        "404":
+          description: Unknown account, no balance, or no balance in the requested currency (`ACCOUNT_NOT_FOUND`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                code: ACCOUNT_NOT_FOUND
+                message: No USD balance exists for this account.
+        "500":
+          description: Unexpected participant failure, including an unexpectedly negative balance (`INTERNAL_ERROR`); never clamps negative balances to zero or returns a `money` field.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                code: INTERNAL_ERROR
+                message: The request failed unexpectedly; see the server log for the cause.
+
   /api/v1/networks/{networkId}/directory:
     get:
       tags: [Network API]
@@ -361,7 +438,12 @@ paths:
       tags: [Network API]
       operationId: listTransfers
       summary: List transfers for a simulation run.
-      description: Returns a page of transfer summaries ordered by creation time and identifier descending. Defaults to the active simulation run.
+      description: >-
+        Returns a page of transfer summaries ordered by creation time and identifier descending. Defaults to the
+        active simulation run. Pages are cut by offset, so a transfer added or removed above a page between two
+        requests moves its rows, and a client that reads several pages can see a transfer twice or miss one. To
+        notice that, start each later page on the last row of the page before (advance `offset` by `limit - 1`)
+        and check that its first transfer is still that one. If it is not, start again from `offset=0`.
       parameters:
         - { name: networkId, in: query, schema: { type: string }, description: Filter by network. }
         - { name: state, in: query, schema: { $ref: "#/components/schemas/TransferState" }, description: Filter by state. }
@@ -458,7 +540,7 @@ paths:
       tags: [Network API]
       operationId: addFault
       summary: Add a fault rule on calls from FinSim to a participant.
-      description: Adds a fault rule (DELAY, TIMEOUT, or DUPLICATE_DELIVERY) on calls from FinSim to a participant.
+      description: Appends a rule. The first matching rule that triggers in registration order wins and consumes one finite count. A probability miss continues to the next rule. Stage specificity does not change precedence.
       security:
         - {}
         - adminBearer: []
@@ -484,7 +566,7 @@ paths:
       tags: [Network API]
       operationId: listFaults
       summary: List active fault rules.
-      description: Lists the fault rules currently active.
+      description: Lists active rules in evaluation order, by registration position then rule ID. Snapshot restore preserves the saved list order.
       responses:
         "200":
           description: Active rules.
@@ -797,6 +879,7 @@ paths:
       summary: Reserve funds for a card authorization.
       description: |
         Matching keys replay the original response. The platform reserves funds in the active simulation run.
+        Funds of a payment or withdrawal that is still in progress or `UNKNOWN` are not available. Resolve it first.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1001,7 +1084,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Simulation is in `FAILED_RESTORE` state until reset recovers (`SIMULATION_RESTORE_FAILED`).
+          description: Simulation is in `FAILED_RESTORE` state until reset recovers (`SIMULATION_RESTORE_FAILED`), or the clock could not be advanced (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1041,7 +1124,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Simulation is in `FAILED_RESTORE` state; reset required (`SIMULATION_RESTORE_FAILED`).
+          description: Simulation is in `FAILED_RESTORE` state; reset required (`SIMULATION_RESTORE_FAILED`), or the snapshot could not be captured (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1089,7 +1172,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Post-commit activation failed and simulation entered `FAILED_RESTORE` (`SIMULATION_RESTORE_FAILED`).
+          description: Post-commit activation failed and simulation entered `FAILED_RESTORE` (`SIMULATION_RESTORE_FAILED`), or the restore failed before its commit and left the active run unchanged (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1128,7 +1211,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Post-commit reset activation failed (`SIMULATION_RESTORE_FAILED`).
+          description: Post-commit reset activation failed (`SIMULATION_RESTORE_FAILED`), or the reset failed before its commit and left the active run unchanged (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1319,16 +1402,23 @@ components:
       required: [transactionId, state, money, from, to, provenance, networkId, createdAt, updatedAt]
       properties:
         networkId: { type: string }
+        simulationRunId:
+          type: string
+          description: The simulation run the transfer was created in. A reset or a restore starts another run and never changes this value. Older servers omit it.
+          examples: [run-ef567890]
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         transactionId: { type: string }
         state: { $ref: "#/components/schemas/TransferState" }
         currentStage: { type: string, examples: [credit_destination] }
         reasonCode:
-          type: string
-          description: Rejection reason code when state is REJECTED. Uses ISO 20022 reason codes where one exists.
+          type: [string, "null"]
+          description: Rejection reason code when state is REJECTED, null while there is none. Uses ISO 20022 reason codes where one exists.
           examples: [AC04, AM04, DUPL, FINSIM_TIMEOUT, ROUTING_ERROR]
-        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
+        emittedBy:
+          type: [string, "null"]
+          enum: [FINSIM, SOURCE, DESTINATION, null]
+          description: Who gave the reason code, null while there is none.
         pendingAction:
           type: string
           enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED]
@@ -1350,16 +1440,23 @@ components:
       required: [transactionId, state, money, from, to, provenance, networkId, createdAt, updatedAt]
       properties:
         networkId: { type: string }
+        simulationRunId:
+          type: string
+          description: The simulation run the transfer was created in. A reset or a restore starts another run and never changes this value. Older servers omit it.
+          examples: [run-ef567890]
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         transactionId: { type: string }
         state: { $ref: "#/components/schemas/TransferState" }
         currentStage: { type: string, examples: [credit_destination] }
         reasonCode:
-          type: string
-          description: Rejection reason code when state is REJECTED. Uses ISO 20022 reason codes where one exists.
+          type: [string, "null"]
+          description: Rejection reason code when state is REJECTED, null while there is none. Uses ISO 20022 reason codes where one exists.
           examples: [AC04, AM04, DUPL, FINSIM_TIMEOUT, ROUTING_ERROR]
-        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
+        emittedBy:
+          type: [string, "null"]
+          enum: [FINSIM, SOURCE, DESTINATION, null]
+          description: Who gave the reason code, null while there is none.
         pendingAction:
           type: string
           enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED]
@@ -1391,6 +1488,7 @@ components:
         stage: { type: string, examples: [debit_source] }
         outcome: { type: string, enum: [PASSED, FAILED, UNKNOWN] }
         at: { type: string, format: date-time }
+        details: { type: [string, "null"], description: What went wrong or was decided at this stage. }
 
     Trace:
       type: object
@@ -1425,7 +1523,7 @@ components:
       required: [target, type]
       properties:
         faultId: { type: string, readOnly: true }
-        target: { type: string, description: Institution id the rule applies to. }
+        target: { type: string, description: Literal institution ID matched case-insensitively. Target wildcards are not supported. }
         type: { type: string, enum: [DELAY, TIMEOUT, DUPLICATE_DELIVERY] }
         delayMs: { type: integer, minimum: 0, description: Used by DELAY. }
         probability: { type: number, minimum: 0, maximum: 1, default: 1 }
@@ -1460,8 +1558,32 @@ components:
 
     Capability:
       type: string
-      enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY, CASH_DISPENSE]
+      enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY, CASH_DISPENSE, ACCOUNT_INQUIRY]
       description: Operations an institution can declare. FinSim routes only to declared capabilities.
+
+    AccountBalance:
+      type: object
+      required: [accountReference, money, provenance]
+      description: |
+        Single committed participant book balance returned by optional `ACCOUNT_INQUIRY`
+        (`GET /finsim/v1/accounts/{accountReference}/balance`, ADR 0009). Reuses `Money` and
+        `Provenance` while constraining `money.amount` to exactly eight fractional digits.
+      properties:
+        accountReference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: [ACC-1]
+        money:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - type: object
+              properties:
+                amount:
+                  type: string
+                  pattern: "^\\d+\\.\\d{8}$"
+                  examples: ["500.00000000", "0.00000000"]
+        provenance: { $ref: "#/components/schemas/Provenance" }
 
     AtmDispenseStatus:
       type: string
@@ -1513,11 +1635,11 @@ components:
         pendingAction: { type: string, enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED] }
         needsManualReview: { type: boolean }
         requestedAmount: { type: string }
-        dispensedAmount: { type: string }
-        unfulfilledAmount: { type: string }
+        dispensedAmount: { type: [string, "null"] }
+        unfulfilledAmount: { type: [string, "null"] }
         currency: { type: string }
         hardwareState: { type: string }
-        reasonCode: { type: string }
+        reasonCode: { type: [string, "null"] }
         adjustmentTransactionId: { type: string }
         adjustmentIdempotencyKey: { type: string }
         conflictingEventDetected: { type: boolean }
@@ -1709,11 +1831,11 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
         message: { type: string }
-        stage: { type: string }
-        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
-        traceId: { type: string }
+        stage: { type: [string, "null"] }
+        emittedBy: { type: [string, "null"], enum: [FINSIM, SOURCE, DESTINATION, null] }
+        traceId: { type: [string, "null"] }
         transferId: { type: string, description: Capture transfer requiring reconciliation. }
 
     NetworkDirectory:
@@ -1755,6 +1877,9 @@ components:
     AdvanceClockRequest:
       type: object
       description: Mutually exclusive advance specification; supply exactly one of advanceBy or advanceTo.
+      oneOf:
+        - required: [advanceBy]
+        - required: [advanceTo]
       properties:
         advanceBy: { type: string, description: Strictly positive ISO-8601 duration (e.g. "PT24H")., examples: ["PT24H"] }
         advanceTo: { type: string, format: date-time, description: Target ISO-8601 timestamp (>= virtualNow)., examples: ["2026-01-02T00:00:00Z"] }
