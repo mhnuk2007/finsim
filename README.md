@@ -9,7 +9,7 @@
 
 **Live Website & Docs:** [finsim.mhnuk2007.tech](https://finsim.mhnuk2007.tech/) · **Interactive Cockpit (Demo Mode):** [finsim.mhnuk2007.tech/cockpit/](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox)
 
-> **Status: pre-alpha.** Milestone 1 is complete. The [Milestone 2 tracker](https://github.com/mhnuk2007/finsim/issues/300) records **26 of 38 items complete (68.4%)** as of 31 December 2026. See the [documentation index](docs/README.md) and [roadmap](docs/roadmap.md).
+> **Status: pre-alpha.** Milestone 1 is complete. The [Milestone 2 tracker](https://github.com/mhnuk2007/finsim/issues/300) records **27 of 38 items complete (71.1%)** as of 31 December 2026. See the [documentation index](docs/README.md) and [roadmap](docs/roadmap.md).
 
 **Try it now.** Open Demo Mode above. In a fresh tab, choose **Lost Ack After Processing ($50)**, then **Run Preset** once. In this fixture, check that the recipient has $550 while the transfer is `UNKNOWN`. The state alone cannot tell you whether the credit was applied. Choose **Resolve Transfer**. The transfer should complete with the same $550.
 

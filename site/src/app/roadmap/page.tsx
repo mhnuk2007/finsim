@@ -157,6 +157,12 @@ const AVAILABLE_M2 = [
     refText: "#212 / #326 / #371 / #556–#559",
     extra: { label: "large-directories.md", href: `${REPO_BLOB}/docs/architecture/large-directories.md` },
   },
+  {
+    label: "Guided lost-reply lesson, V19 restored journal sealing, Cockpit Cards view (ADR 0004), V20 hold/debit admission protection, and benchmark baseline restoration",
+    href: `${REPO_PULLS}/572`,
+    refText: "#213 / #314 / #561 / #564 / #568 / #570–#573",
+    extra: { label: "authorizations.md", href: `${REPO_BLOB}/docs/architecture/authorizations.md` },
+  },
 ];
 
 const INTERFACES = [
@@ -366,7 +372,7 @@ export default function RoadmapPage() {
               >
                 Milestone 2 Master Tracker #300
               </a>{" "}
-              (<strong>26/38 — 68.4%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
+              (<strong>27/38 — 71.1%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
               <a
                 href={`${REPO_ISSUES}/450`}
                 target="_blank"
