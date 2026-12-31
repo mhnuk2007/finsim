@@ -367,7 +367,7 @@ export default function RoadmapPage() {
               >
                 Milestone 2 Master Tracker #300
               </a>{" "}
-              (<strong>25/38 — 65.8%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
+              (<strong>26/38 — 68.4%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
               <a
                 href={`${REPO_ISSUES}/450`}
                 target="_blank"

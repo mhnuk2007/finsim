@@ -17,7 +17,7 @@
 
 ## Scope
 
-Milestone 1 is complete and Milestone 2 is in progress (**25/38 — 65.8%** on tracker `#300`). Independent banks keep their own balances across platform resets. Full snapshot restore requires the original JVM boot. The browser demo uses tab-local state.
+Milestone 1 is complete and Milestone 2 is in progress (**26/38 — 68.4%** on tracker `#300`). Independent banks keep their own balances across platform resets. Full snapshot restore requires the original JVM boot. The browser demo uses tab-local state.
 
 - [Known limitations](https://github.com/mhnuk2007/finsim/blob/main/docs/known-limitations.md)
 - [Implemented and proposed APIs](https://github.com/mhnuk2007/finsim/blob/main/docs/api-catalogue.md)
