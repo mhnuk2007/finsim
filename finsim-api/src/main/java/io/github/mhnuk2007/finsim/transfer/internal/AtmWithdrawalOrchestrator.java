@@ -13,6 +13,7 @@ import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.faults.FaultService.TrackedUses;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
 import io.github.mhnuk2007.finsim.ledger.LedgerExceptions.InsufficientAvailableBalanceException;
@@ -133,6 +134,13 @@ public class AtmWithdrawalOrchestrator {
 
   public Transfer orchestrate(
       String transactionId, String networkId, String idempotencyKey, AtmWithdrawalRequest request) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return orchestrateTracked(transactionId, networkId, idempotencyKey, request);
+    }
+  }
+
+  private Transfer orchestrateTracked(
+      String transactionId, String networkId, String idempotencyKey, AtmWithdrawalRequest request) {
     AccountRef from =
         new AccountRef(request.from().institutionId(), request.from().accountReference());
     AccountRef atmAccount = new AccountRef(request.terminalId(), ATM_TERMINAL_ACCOUNT);
@@ -202,26 +210,6 @@ public class AtmWithdrawalOrchestrator {
           ex.getMessage());
     }
 
-    // Protect active authorization holds on customer accounts before external debit dispatch.
-    if (ledgerService != null) {
-      try {
-        ledgerService.assertHoldSafeForDebit(
-            SimulationRunContext.resolveRunId(runContext), from, money);
-      } catch (InsufficientAvailableBalanceException ex) {
-        return createAndReject(
-            transactionId,
-            networkId,
-            idempotencyKey,
-            from,
-            atmAccount,
-            money,
-            request.reference(),
-            ReasonCode.AM04.code(),
-            Emitter.FINSIM,
-            ex.getMessage());
-      }
-    }
-
     Instant now = clock.instant();
     Transfer transfer =
         Transfer.create(
@@ -244,23 +232,51 @@ public class AtmWithdrawalOrchestrator {
             money.amount(),
             money.currency(),
             now);
-    persistenceHelper.persistWithdrawal(transfer, withdrawal);
+
+    // Save it together with the check against active holds, before the external debit.
+    if (ledgerService != null) {
+      try {
+        ledgerService.admitDebit(
+            SimulationRunContext.resolveRunId(runContext),
+            from,
+            money,
+            () -> persistenceHelper.persistWithdrawal(transfer, withdrawal));
+      } catch (InsufficientAvailableBalanceException ex) {
+        return createAndReject(
+            transactionId,
+            networkId,
+            idempotencyKey,
+            from,
+            atmAccount,
+            money,
+            request.reference(),
+            ReasonCode.AM04.code(),
+            Emitter.FINSIM,
+            ex.getMessage());
+      }
+    } else {
+      persistenceHelper.persistWithdrawal(transfer, withdrawal);
+    }
 
     if (traceRecorder != null) {
-      traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
-      traceRecorder.recordStateChange(transactionId, "created", null, TransferState.CREATED, now);
-      traceRecorder.recordStateChange(
-          transactionId,
-          "accepted",
-          TransferState.CREATED,
-          TransferState.ACCEPTED,
-          clock.instant());
-      traceRecorder.recordStateChange(
-          transactionId,
-          "WITHDRAWAL_REQUESTED",
-          TransferState.ACCEPTED,
-          TransferState.IN_PROGRESS,
-          clock.instant());
+      traceRecorder.recordTogether(
+          () -> {
+            traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
+            traceRecorder.recordStateChange(
+                transactionId, "created", null, TransferState.CREATED, now);
+            traceRecorder.recordStateChange(
+                transactionId,
+                "accepted",
+                TransferState.CREATED,
+                TransferState.ACCEPTED,
+                clock.instant());
+            traceRecorder.recordStateChange(
+                transactionId,
+                "WITHDRAWAL_REQUESTED",
+                TransferState.ACCEPTED,
+                TransferState.IN_PROGRESS,
+                clock.instant());
+          });
     }
 
     // Step 1: Debit issuing bank account
@@ -360,6 +376,12 @@ public class AtmWithdrawalOrchestrator {
   }
 
   public Transfer resolve(Transfer transfer, AtmWithdrawalEntity withdrawal) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return resolveTracked(transfer, withdrawal);
+    }
+  }
+
+  private Transfer resolveTracked(Transfer transfer, AtmWithdrawalEntity withdrawal) {
     if (transfer.getState() != TransferState.UNKNOWN) {
       return transfer;
     }
@@ -574,6 +596,13 @@ public class AtmWithdrawalOrchestrator {
    * reject with {@code ATM_CONFLICTING_OUTCOME} without triggering duplicate compensation.
    */
   public AtmWithdrawalEntity confirmDispense(
+      Transfer transfer, AtmWithdrawalEntity withdrawal, AtmDispenseResponsePayload notice) {
+    try (TrackedUses ignored = trackFaultUses()) {
+      return confirmDispenseTracked(transfer, withdrawal, notice);
+    }
+  }
+
+  private AtmWithdrawalEntity confirmDispenseTracked(
       Transfer transfer, AtmWithdrawalEntity withdrawal, AtmDispenseResponsePayload notice) {
     if (notice == null || notice.status() == null || notice.status().isBlank()) {
       throw new InvalidTransferRequestException("Dispense confirmation status is required.");
@@ -1338,17 +1367,32 @@ public class AtmWithdrawalOrchestrator {
     persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
-      traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
-      traceRecorder.recordStateChange(transactionId, "created", null, TransferState.CREATED, now);
-      traceRecorder.recordStage(transactionId, "validate_routing", now);
-      traceRecorder.recordStateChange(
-          transactionId, "validate_routing", TransferState.CREATED, TransferState.REJECTED, now);
+      traceRecorder.recordTogether(
+          () -> {
+            traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
+            traceRecorder.recordStateChange(
+                transactionId, "created", null, TransferState.CREATED, now);
+            traceRecorder.recordStage(transactionId, "validate_routing", now);
+            traceRecorder.recordStateChange(
+                transactionId,
+                "validate_routing",
+                TransferState.CREATED,
+                TransferState.REJECTED,
+                now);
+          });
     }
     return transfer;
   }
 
   private void persistTransfer(Transfer transfer) {
     persistenceHelper.persistTransfer(transfer);
+    if (faultService != null) {
+      faultService.confirmUses();
+    }
+  }
+
+  private TrackedUses trackFaultUses() {
+    return faultService != null ? faultService.trackUses() : null;
   }
 
   private void recordAtmLedgerLeg(

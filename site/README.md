@@ -20,7 +20,7 @@ The development server runs at `http://localhost:3001` (leaving port `3000` free
 | `NEXT_PUBLIC_COCKPIT_URL` | `/quickstart/` fallback (`https://finsim.mhnuk2007.tech/cockpit/` in `.env.example`, `/cockpit/` in `docker-compose.prod.yml`) | Target URL for "Launch Simulation Cockpit" CTAs |
 | `NEXT_PUBLIC_SITE_URL` | `https://finsim.mhnuk2007.tech` | Canonical origin for `sitemap.xml`, `robots.txt`, JSON-LD, and Open Graph metadata |
 
-Demo links preserve the configured Cockpit path and select `mode=demo`, `tab=workbench` and `network=sandbox`. With no configured URL the homepage opens Quickstart, which points to the local Vite server on port 3000. The supplied `.env.example` points to the hosted Cockpit. Use `/cockpit/` behind the production proxy. The site reads these public values at build time.
+Demo links preserve the configured Cockpit path and select `mode=demo`, `tab=workbench` and `network=sandbox`. **Try a lost reply** on the homepage adds `lesson=lost-reply`. With no configured URL the homepage opens Quickstart, which points to the local Vite server on port 3000. The supplied `.env.example` points to the hosted Cockpit. Use `/cockpit/` behind the production proxy. The site reads these public values at build time.
 
 ## Verification
 
@@ -44,7 +44,13 @@ python -m playwright install chromium
 python scripts/check-docs-browser.py
 ```
 
-The script serves the export on a temporary loopback port. It exercises keyboard activation, clipboard content, all five steps at six widths in light and dark themes, and Quickstart navigation to a local Cockpit stub. A browser failure writes `docs-failure.png`. On Linux, CI uses `python -m playwright install --with-deps chromium` to include system dependencies.
+The script serves the export on a temporary loopback port. It exercises keyboard activation, clipboard content, all five steps in light and dark themes, and Quickstart navigation to a local Cockpit stub. It looks for horizontal overflow on every page at eight widths. It also measures the text contrast of every page with axe-core, which `npm ci` installs, in both themes, with links and buttons at rest, hovered, focused and pressed. A failure names the page, theme, width and check, and writes `docs-failure.png`. On Linux, CI uses `python -m playwright install --with-deps chromium` to include system dependencies.
+
+To go from Quickstart into the real Cockpit, as the `site-cockpit` job does, build it for the proxy path too (in Bash `export VITE_BASE_PATH=/cockpit/ VITE_DEFAULT_MODE=live`, in PowerShell `$env:VITE_BASE_PATH = "/cockpit/"; $env:VITE_DEFAULT_MODE = "live"`) with `npm --prefix web ci` and `npm --prefix web run build`. Then run `python scripts/check-docs-browser.py --cockpit web/dist`. It serves both builds from one origin and needs no backend.
+
+With both builds in place, `npm --prefix site run check` runs all three checks.
+
+To follow the local Quickstart as CI does, commit your changes, build the site and run `python scripts/check-quickstart.py` with JDK 21 and Docker Compose. It runs every Bash block of the built page in one shell, in a clone of the last commit and a Compose project of its own, which it deletes afterwards. Stop your own stack first, since both use the same ports. The PowerShell blocks are not run.
 
 For a manual browser check, run `python -m http.server 8000 --directory site/out`. At `http://localhost:8000/` try all five recorder steps at 360 px and desktop widths. Copy the debit and credit JSON, compare the transaction IDs and distinct directions, then follow Quickstart. Verify that the Demo link selects the sandbox Workbench. Python only serves the static site, so use the deployed proxy or run the local Cockpit to open the simulator.
 
@@ -52,7 +58,7 @@ For a manual browser check, run `python -m http.server 8000 --directory site/out
 
 - `/` — Home landing page with interactive ADR 0001 horizon instrument, flight recorder, `finsim/v1` conformance bench, comparison block, 1:1 Engineering FAQ, and JSON-LD structured data
 - `/product/` — Architecture, transfer state machine, and shipped-vs-planned matrix
-- `/quickstart/` — Demo, offline replay and local Docker Compose paths with Bash and PowerShell setup
+- `/quickstart/` — Demo, offline replay and local Docker Compose paths with Bash and PowerShell setup, a replay and a reset
 - `/docs/`, `/docs/architecture/`, `/docs/contract/`, `/docs/unknown-reconciliation/`, `/docs/fault-injection/` — Technical documentation hub with `TechArticle` + `BreadcrumbList` JSON-LD
 - `/use-cases/`, `/academia/`, `/roadmap/`, `/contributing/`, `/about/` — Audience, citation, roadmap, and governance pages
 - `/sitemap.xml`, `/robots.txt`, `/llms.txt` — Generated trailing-slash SEO sitemap, crawler rules, and agentic markdown summary

@@ -6,4 +6,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface TransferStageRepository extends JpaRepository<TransferStageEntity, Long> {
 
   List<TransferStageEntity> findByTransferIdOrderByIdAsc(String transferId);
+
+  long countByTransferId(String transferId);
 }

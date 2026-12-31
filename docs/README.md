@@ -17,19 +17,20 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | Document | Audience | Purpose |
 |---|---|---|
 | [quickstart.md](quickstart.md) | Developers, evaluators | Zero-backend Demo Mode, offline CLI replay, and local Docker Compose recovery exercises |
-| [known-limitations.md](known-limitations.md) | Developers, reviewers | Reliable experiment guidance, participant reconciliation, current caveats, and local measurement links |
+| [known-limitations.md](known-limitations.md) | Developers, reviewers | Participant reconciliation, [posting identity across replay](known-limitations.md#check-posting-identity-across-replay), current caveats and local measurements |
 | [academic-lab-guide.md](academic-lab-guide.md) | Educators, students | Course labs covering `UNKNOWN` reconciliation, idempotency, faults, and conformance |
 | [roadmap.md](roadmap.md) | All contributors | Current committed milestones (M1–M3), fidelity tags, and Horizon items |
 | [deployment-oracle-cloud.md](deployment-oracle-cloud.md) | Operators | Deploying FinSim to Oracle Cloud Infrastructure (Always Free Tier) |
+| [restore-drill.md](restore-drill.md) | Operators | Replacement-host results, remaining recovery risks and steps to repeat the drill |
 
-## 2. Contracts, APIs & Schema (Implemented)
+## 2. Contracts, APIs & Schema
 
 | Document | Purpose |
 |---|---|
-| [contract-v1.md](contract-v1.md) | Mandatory `finsim/v1` participant HTTP contract and error semantics |
-| [api-catalogue.md](api-catalogue.md) | Canonical catalogue of implemented platform and participant endpoints |
+| [contract-v1.md](contract-v1.md) | Four mandatory participant endpoints, optional capabilities and error semantics |
+| [api-catalogue.md](api-catalogue.md) | Endpoint status by interface, including contract-only, proposed and planned operations |
 | [database.md](database.md) | PostgreSQL 17 schema, Flyway migration inventory, constraints, and Testcontainers notes |
-| [registry.md](registry.md) | Institutions, networks, memberships, and lifecycle rules |
+| [registry.md](registry.md) | Institutions, networks, memberships and explicit `ACCOUNT_INQUIRY` registration in V18 |
 
 ## 3. Architecture & Local Benchmarks (Implemented)
 
@@ -39,8 +40,11 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | [architecture/authorizations.md](architecture/authorizations.md) | Platform-managed card authorization, hold, capture, void, and expiry lifecycle |
 | [architecture/virtual-clock.md](architecture/virtual-clock.md) | Virtual clock and deterministic Two-Clocks time-travel engine |
 | [architecture/simulation-lifecycle.md](architecture/simulation-lifecycle.md) | Snapshot, restore, reset, durable pending activation, and lifecycle benchmark |
+| [architecture/lifecycle-load.md](architecture/lifecycle-load.md) | Matched single-entry and batched opening journal benchmarks for reset and restore |
 | [architecture/capture-pool.md](architecture/capture-pool.md) | Authorization capture connection occupancy study and settlement ownership (`V15`) |
 | [architecture/payment-load.md](architecture/payment-load.md) | Opt-in local loopback payment load test (in-process participant doubles) |
+| [architecture/fault-load.md](architecture/fault-load.md) | Fault-rule query, contention and retry profile |
+| [architecture/large-directories.md](architecture/large-directories.md) | Workbench with 2 to 250 banks: browser measurements before and after, budgets and the bank search |
 
 ## 4. Contributors, Governance & History
 
@@ -68,7 +72,6 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | [adr/0019-sandbox-identity-access-control-and-trust-boundaries.md](adr/0019-sandbox-identity-access-control-and-trust-boundaries.md) | **Proposed / Consultation (through 2027-01-06):** Sandbox identity, access control and trust boundaries |
 
 Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
-- [ADR 0009 (#341)](https://github.com/mhnuk2007/finsim/pull/341) — optional account inquiry
 - [ADR 0010 (#459)](https://github.com/mhnuk2007/finsim/pull/459) — durable financial operation identity and recovery
 - [ADR 0011 (#460)](https://github.com/mhnuk2007/finsim/pull/460) — merchant payment intent and attempt lifecycle
 - [ADR 0012 (#461)](https://github.com/mhnuk2007/finsim/pull/461) — commerce module boundaries, transaction management and repair
@@ -78,6 +81,8 @@ Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
 - [ADR 0016 (#471)](https://github.com/mhnuk2007/finsim/pull/471) — statements and reconciliation
 - [ADR 0017 (#472)](https://github.com/mhnuk2007/finsim/pull/472) — disputes, chargebacks and adjustments
 - [ADR 0018 (#489)](https://github.com/mhnuk2007/finsim/pull/489) — recorded scenario replay, determinism and compatibility
+- [ADR 0019 (#490)](https://github.com/mhnuk2007/finsim/pull/490) — sandbox identity, access control and trust boundaries
+- [ADR 0020 (#532)](https://github.com/mhnuk2007/finsim/pull/532) — optional issuer-managed card authorizations
 
 ---
 

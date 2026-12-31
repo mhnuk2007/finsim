@@ -24,7 +24,11 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V14__enforce_journal_commit_invariants.sql` preflights existing rows and adds composite foreign keys (`fk_postings_entry_run`, `fk_postings_account_run_currency`), `journal_entries.created_xid` (`xid8`) with sealing trigger `trg_journal_postings_entry_unsealed`, deferred empty-header completeness trigger `chk_journal_entry_has_postings` (`posting_count = 0`; single-line entries fall through to `V9`'s `chk_journal_postings_balanced`), and `atm_withdrawals` cash conservation `CHECK` constraints for [#346](https://github.com/mhnuk2007/finsim/issues/346) / [#406](https://github.com/mhnuk2007/finsim/pull/406).
   - `finsim-api/src/main/resources/db/migration/V15__capture_settlement_owner.sql`: adds durable capture settlement ownership columns (`settlement_owner`, `settlement_boot`) and the `capture_owner_consistency` `CHECK` constraint on `authorization_captures` so database connections are released during participant calls and interrupted work can be recovered across boots for [#325](https://github.com/mhnuk2007/finsim/issues/325) / [#441](https://github.com/mhnuk2007/finsim/pull/441).
   - `finsim-api/src/main/resources/db/migration/V16__interrupted_simulation_runs.sql`: adds nullable `simulation_state.source_run_id` and creates `simulation_interrupted_runs` so restore and reset keep `RESTORE_PENDING` committed until activation finishes and preserve interrupted transition diagnostics across recovery and startup for [#360](https://github.com/mhnuk2007/finsim/issues/360) / [#473](https://github.com/mhnuk2007/finsim/pull/473).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V17__fault_rule_registration_order.sql` persists [fault rule precedence](contract-v1.md#overlapping-fault-rules). Existing rows receive negative ranks in ascending `created_at`, then `id` order. Restores assign ranks from `-N` through `-1` in snapshot array order. New rules use the positive `fault_rule_registration_seq` sequence. Gaps are harmless.
+  - `finsim-registry/src/main/resources/db/migration/V18__add_account_inquiry_capability.sql` expands `chk_registry_institution_capabilities_capability` to allow the optional `ACCOUNT_INQUIRY` capability without modifying existing registrations ([ADR 0009](adr/0009-optional-account-inquiry-capability.md), `#171` Phase 2).
+  - `finsim-api/src/main/resources/db/migration/V19__seal_restored_journal_entries.sql` replaces the function of `trg_journal_postings_entry_unsealed`, so that journal entries stay sealed after `pg_restore` into a fresh cluster ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
+  - `finsim-api/src/main/resources/db/migration/V20__transfer_pending_debit_index.sql` adds `idx_transfers_pending_debits`, a partial index on the unresolved transfers of each source account ([#564](https://github.com/mhnuk2007/finsim/issues/564)).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -66,7 +70,7 @@ The central aggregate root for payment transfers.
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Record creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last updated timestamp |
 
-*Constraints & Indexes*: `uk_transfers_run_idempotency` on `(simulation_run_id, idempotency_key)`; `idx_transfers_run_created` on `(simulation_run_id, created_at DESC)`; `idx_transfers_run_history` on `(simulation_run_id, created_at DESC, id DESC)` (`V12`); `idx_transfers_run_network_state_history` on `(simulation_run_id, network_id, state, created_at DESC, id DESC)` (`V12`).
+*Constraints & Indexes*: `uk_transfers_run_idempotency` on `(simulation_run_id, idempotency_key)`; `idx_transfers_run_created` on `(simulation_run_id, created_at DESC)`; `idx_transfers_run_history` on `(simulation_run_id, created_at DESC, id DESC)` (`V12`); `idx_transfers_run_network_state_history` on `(simulation_run_id, network_id, state, created_at DESC, id DESC)` (`V12`); `idx_transfers_pending_debits` on `(simulation_run_id, from_institution, from_account, currency)` where `state` is neither `COMPLETED` nor `REJECTED` (`V20`).
 
 #### `transfer_stages`
 Append-only log of every state transition and workflow stage executed for a transfer.
@@ -110,6 +114,7 @@ Simulation rules injected dynamically to simulate real-world network anomalies.
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | `VARCHAR(64)` | `PRIMARY KEY` | Unique rule identifier |
+| `registration_order` | `BIGINT` | `NOT NULL` | Ascending evaluation order, with `id` as final tie-breaker |
 | `target_institution` | `VARCHAR(64)` | `NOT NULL` | Target institution slug to intercept |
 | `fault_type` | `VARCHAR(32)` | `NOT NULL` | `DELAY`, `TIMEOUT`, or `DUPLICATE_DELIVERY` |
 | `delay_ms` | `INTEGER` | Nullable | Milliseconds of simulated delay |
@@ -268,7 +273,7 @@ Archives the superseded `RESTORE_PENDING` or `FAILED_RESTORE` row from `simulati
 
 ---
 
-### Registry Domain (`V2__registry.sql`, expanded in `V8__add_atm_withdrawals_and_registry_expansion.sql`)
+### Registry Domain (`V2__registry.sql`, expanded in `V8__add_atm_withdrawals_and_registry_expansion.sql` and `V18__add_account_inquiry_capability.sql`)
 
 #### `registry_institutions`
 Institutions registered on the FinSim platform.
@@ -291,7 +296,7 @@ Normalized table of participant capabilities declared by registered institutions
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `institution_id` | `TEXT` | `NOT NULL REFERENCES registry_institutions(institution_id) ON DELETE CASCADE` | Associated institution |
-| `capability` | `TEXT` | `NOT NULL CHECK (capability IN ('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY', 'CASH_DISPENSE'))` | Contract capability |
+| `capability` | `TEXT` | `NOT NULL CHECK (capability IN ('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY', 'CASH_DISPENSE', 'ACCOUNT_INQUIRY'))` | Contract capability |
 
 *Primary Key*: `(institution_id, capability)`.
 
@@ -359,7 +364,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V16`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V20`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:
@@ -367,3 +372,35 @@ You can run the full API application against an ephemeral Testcontainers databas
 ./gradlew :finsim-api:bootTestRun
 ```
 This starts the Spring Boot application on `http://localhost:8080` backed by a temporary Testcontainers PostgreSQL 17 instance.
+
+### Pre-V13 Legacy `institutions` Preflight & Archive Procedure
+`V13__drop_legacy_institutions.sql` drops the unused `institutions` table from `V1__baseline.sql` (superseded by `registry_institutions` in `V2__registry.sql`). Before upgrading a deployed database from `V12` or earlier to `V13+`, pause writes to the database, check for any legacy rows, and archive them into a **new** table (omitting `IF NOT EXISTS` so a stale archive from an earlier attempt fails safely instead of silently skipping the copy):
+
+```sql
+-- 1. With writes paused, check whether legacy rows exist.
+SELECT COUNT(*) FROM institutions;
+
+-- 2. If the count is zero, skip to step 4. Otherwise create a fresh archive.
+--    Use a unique suffix (e.g. institutions_legacy_archive_20261230) when re-running.
+CREATE TABLE institutions_legacy_archive AS
+SELECT *, CURRENT_TIMESTAMP AS archived_at
+FROM institutions;
+
+-- 3. For a non-empty source, require equal counts and zero differences.
+SELECT (SELECT COUNT(*) FROM institutions) AS source_rows,
+       (SELECT COUNT(*) FROM institutions_legacy_archive) AS archive_rows;
+
+-- Compare every source column in both directions, excluding only the added timestamp.
+SELECT s.id AS source_id, a.id AS archive_id
+FROM institutions AS s
+FULL OUTER JOIN institutions_legacy_archive AS a ON a.id = s.id
+WHERE s.id IS NULL OR a.id IS NULL
+   OR to_jsonb(s) IS DISTINCT FROM (to_jsonb(a) - 'archived_at');
+
+-- 4. Confirm registry_institutions holds all active participants before proceeding.
+SELECT institution_id, status, base_url FROM registry_institutions ORDER BY institution_id;
+```
+
+If the source is empty, skip the archive and comparison queries and still check the registry. Otherwise use the same fresh archive name in every query. **Stop before V13** if the counts differ, the comparison returns any row, or an active participant is missing from the registry. Keep writes paused until the discrepancy is resolved and the checks pass.
+
+Do not rewrite or edit already-applied Flyway migrations; run the upgrade forward so Flyway checksums remain intact. `PopulatedMigrationUpgradeTests` verifies both `V8 -> current` and `V12 -> current` populated upgrades against PostgreSQL 17, including the archive step surviving `V13`.

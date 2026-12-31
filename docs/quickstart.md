@@ -1,12 +1,12 @@
 # Quickstart
 
-> **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V16`).**
+> **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V20`).**
 > The database, FinSim platform API, institution registry, payment transfer orchestration (`POST /api/v1/networks/{networkId}/transfers`), paginated transfer history (`GET /api/v1/transfers`), ATM withdrawal orchestration (`POST /api/v1/networks/{networkId}/atm/withdrawals`), reconciliation resolution (`POST /api/v1/transfers/{transactionId}/resolve`), trace recording (`GET /api/v1/transfers/{transactionId}/trace`), fault injection (`POST/GET/DELETE /api/v1/faults`), virtual clock API (`GET/POST /api/v1/clock*`), double-entry ledger core (`V9`), simulation snapshot/reset engine (`V10`, `/api/v1/simulations/*`), platform-managed card authorizations (`V11`, `/api/v1/authorizations*`), property-based chaos testing (#24), CLI commands, Web Simulation Cockpit (`web/`), four sample banks (Java, Python, Node.js, Go), and the Java sample ATM (`atm-01`) are **runnable today**.
 > Track remaining Milestone 2 work and open correctness/usability/performance issues in [Master Tracker #300](https://github.com/mhnuk2007/finsim/issues/300), [milestone-1-issues.md](milestone-1-issues.md), and [good-first-issues.md](good-first-issues.md).
 
 ## Choose a path
 
-- **Browser only.** Open [Demo Mode](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) in a fresh tab. Check the mode, choose **Lost Ack After Processing ($50)** once and inspect `UNKNOWN`. Choose **Resolve Transfer**. The recipient stays at $550. Reset only affects the local demo. For a separate $100 experiment, [compare lost requests and lost replies](#recovery-cases).
+- **Browser only.** Open [Demo Mode](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) in a fresh tab. Check the mode, choose **Lost Ack After Processing ($50)**, then **Run Preset** once, and inspect `UNKNOWN`. Choose **Resolve Transfer**. The recipient stays at $550. Reset only affects the local demo. For a separate $100 experiment, [compare lost requests and lost replies](#recovery-cases).
 - **Offline Java scenario.** With Git and JDK 21, skip Docker. [Install the CLI](#cli-setup), then [verify the scenario](#offline-replay).
 - **Local HTTP stack.** Start Compose below, [install the CLI](#cli-setup) and [resolve a lost reply](#local-recovery). Use a private stack with no other test traffic. Other sections are optional exercises.
 
@@ -23,7 +23,7 @@ See [known limitations](known-limitations.md) for differences in balances, repla
 
 ## Compare four timeout cases
 
-Start each run in a fresh [Demo Workbench](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) tab. Confirm **Demo Mode** and **sandbox**. These cases use the standard $100 form. The $50 preset above sends a different payment immediately.
+Start each run in a fresh [Demo Workbench](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox) tab. Confirm **Demo Mode** and **sandbox**. These cases use the standard $100 form. The $50 preset above sends a different payment.
 
 1. Open **Fault Rules**. Select **Target Institution** `bank-a` for `DEBIT` or `bank-b` for `CREDIT`. Choose **Fault Type** `TIMEOUT`, the **Workflow Stage** and **Delivery Behavior** from one row below. Set **Times** and **Probability** to 1. Choose **Inject Fault Rule**.
 2. In **Workbench**, send USD 100.00 from `bank-a:ACC-1` to `bank-b:ACC-2` using **Send Transfer**. Save the transaction ID. All four cases enter `UNKNOWN`.
@@ -119,7 +119,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-Flyway applies database migrations from `V1__baseline.sql` through `V16__interrupted_simulation_runs.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
+Flyway applies database migrations from `V1__baseline.sql` through `V20__transfer_pending_debit_index.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
 
 ---
 
@@ -210,6 +210,8 @@ curl http://localhost:9001/sample/accounts
 curl http://localhost:9002/sample/accounts
 curl http://localhost:9005/sample/cassettes
 ```
+
+The Java banks expose `/sample/accounts` as a local demo helper. The optional [`ACCOUNT_INQUIRY` route](contract-v1.md#participant-contract-you-implement) is still contract only. V18 lets institutions register that capability without enabling it automatically.
 
 Before sending a payment, record each starting balance. The platform and the sample banks can start with different amounts. See [how to reconcile all four samples across a platform reset](known-limitations.md#reconcile-participant-balances-with-the-platform).
 
@@ -365,7 +367,7 @@ Use the CLI from section 3. Start from fresh Java participants for the totals be
 
 ```bash
 finsim fault add --target bank-b --type TIMEOUT --stage CREDIT --behavior RESPONSE_LOST_AFTER_PROCESSING --times 1
-finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --json
+finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --idempotency-key LOST-ACK-0001 --json
 ```
 
 Save the `transactionId` returned with `state: UNKNOWN`. The debit and credit each ran once. The switch still needs confirmation. Set the ID using one of the prompts below.
@@ -390,7 +392,26 @@ curl http://localhost:9002/sample/accounts
 
 Expect a timeout, a status lookup confirming the existing credit and `COMPLETED`. ACC-1 at bank-a moves from 1,000 to 950 USD. ACC-2 at bank-b moves from 100 to 150 USD. Resolution adds no second credit. The sample balance route is a Java helper outside the participant contract.
 
-If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A fresh CLI transfer generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`. Stop the stack with `docker compose down`. The database volume persists, while restarted sample banks recreate in-memory state.
+If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A CLI transfer without `--idempotency-key` generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`.
+
+Send the same payment again, with its key.
+
+```bash
+finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --idempotency-key LOST-ACK-0001 --json
+curl http://localhost:9001/sample/accounts
+curl http://localhost:9002/sample/accounts
+```
+
+Expect the `transactionId` of the first payment, `COMPLETED`, and the same 950 and 150 USD. The banks are not called again. While a transfer is `UNKNOWN`, its key is refused with `409 RECONCILIATION_REQUIRED`.
+
+The key belongs to the first payment, so reset the stack before another run. This deletes the local FinSim database and every payment in it. The sample banks return to 1,000 and 100 USD.
+
+```bash
+docker compose down --volumes
+docker compose up -d --wait
+```
+
+To stop the stack and keep the database volume, use `docker compose down`. Restarted sample banks recreate their in-memory state either way.
 
 <a id="offline-replay"></a>
 

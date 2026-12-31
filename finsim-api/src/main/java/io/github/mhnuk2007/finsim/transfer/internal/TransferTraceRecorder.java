@@ -59,6 +59,17 @@ public class TransferTraceRecorder {
     }
   }
 
+  /**
+   * Stores the events that {@code events} records in one transaction, all of them or none.
+   *
+   * <p>For events that follow each other directly: no call to an institution belongs in here, since
+   * the transaction would stay open for as long as the institution takes.
+   */
+  @Transactional(propagation = Propagation.REQUIRED)
+  public void recordTogether(Runnable events) {
+    events.run();
+  }
+
   @Transactional(propagation = Propagation.REQUIRED)
   public void recordStage(String transferId, String stage, Instant at) {
     recordStage(transferId, stage, at, businessTime.get());

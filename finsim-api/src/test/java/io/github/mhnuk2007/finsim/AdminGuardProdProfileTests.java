@@ -10,6 +10,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -19,10 +23,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
  * Issue #177: under the {@code prod} profile, mutating administrative routes are guarded and only a
@@ -46,6 +52,10 @@ class AdminGuardProdProfileTests {
   int port;
 
   @Autowired FaultService faultService;
+
+  @Autowired
+  @Qualifier("requestMappingHandlerMapping")
+  RequestMappingHandlerMapping mapping;
 
   private final HttpClient http = HttpClient.newHttpClient();
 
@@ -186,6 +196,51 @@ class AdminGuardProdProfileTests {
         }) {
       assertThat(send("GET", path, null, null).statusCode()).as(path).isEqualTo(200);
     }
+  }
+
+  @Test
+  @DisplayName("Issue #567: the documents give each route the control it has under prod")
+  void documentedControlsMatchTheRoutes() throws Exception {
+    var controls =
+        SecurityControls.observe(mapping, (method, path, body) -> send(method, path, body, null));
+    Path root = Path.of("..");
+    List<String> drift = new ArrayList<>();
+    drift.addAll(
+        SecurityControls.drift(
+            SecurityControls.SECURITY,
+            SecurityControls.inSecurityPolicy(
+                Files.readString(root.resolve(SecurityControls.SECURITY)), "prod default"),
+            SecurityControls.withoutOpenReads(SecurityControls.toggles(controls))));
+    drift.addAll(
+        SecurityControls.drift(
+            SecurityControls.CONTRACT,
+            SecurityControls.inContract(Files.readString(root.resolve(SecurityControls.CONTRACT))),
+            SecurityControls.codes(controls)));
+    drift.addAll(
+        SecurityControls.drift(
+            SecurityControls.CATALOGUE,
+            SecurityControls.inCatalogue(
+                Files.readString(root.resolve(SecurityControls.CATALOGUE))),
+            SecurityControls.codes(controls)));
+
+    assertThat(drift).as(String.join("\n", drift)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Issue #567: the operator token opens the admin routes and no simulation control")
+  void tokenOpensOnlyAdminRoutes() throws Exception {
+    var expected =
+        SecurityControls.codes(
+            SecurityControls.observe(
+                mapping, (method, path, body) -> send(method, path, body, null)));
+    expected.replaceAll(
+        (route, code) -> code.equals(SecurityControls.ADMIN) ? SecurityControls.OPEN : code);
+
+    var withToken =
+        SecurityControls.observe(
+            mapping, (method, path, body) -> send(method, path, body, "Bearer " + TOKEN));
+
+    assertThat(SecurityControls.codes(withToken)).isEqualTo(expected);
   }
 
   private static void assertAdminDisabled(HttpResponse<String> response) {

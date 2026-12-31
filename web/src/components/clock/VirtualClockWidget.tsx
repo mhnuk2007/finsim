@@ -4,8 +4,13 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiClientError } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import type { AdvanceClockRequest, ConnectionMode } from "@/api/types";
+import type { SimulationRun } from "@/api/useSimulationRun";
 import { useToast } from "@/components/shared/Toast";
+import { keepControlDenial } from "@/lib/clockControl";
 import { cn } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
+import { SimulationControls } from "./SimulationControls";
+import { type RequestScope, useSimulationControls } from "./useSimulationControls";
 import {
   buildValidatedAdvanceRequest,
   formatOffsetFromBaseline,
@@ -18,12 +23,30 @@ const QUICK_JUMPS: { label: string; advanceBy: string }[] = [
   { label: "+24h", advanceBy: "PT24H" },
 ];
 
+const CONTROL_DISABLED =
+  "Simulation control is disabled in this environment (finsim.simulation.control-enabled=false).";
+
 interface VirtualClockWidgetProps {
   mode: ConnectionMode;
   apiBaseUrl: string;
+  operatorToken?: string;
+  /** Whether the mode, the server and its run are still those of the render that gave it. */
+  isCurrentScope?: () => boolean;
+  /** The active run of a Live simulation. */
+  run?: SimulationRun;
+  onResetDemo?: () => void;
+  onDemoRestored?: () => void;
 }
 
-export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: VirtualClockWidgetProps) {
+export function VirtualClockWidget({
+  mode: propMode,
+  apiBaseUrl: propBaseUrl,
+  operatorToken,
+  isCurrentScope = () => true,
+  run,
+  onResetDemo,
+  onDemoRestored,
+}: VirtualClockWidgetProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode, propBaseUrl);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -32,22 +55,24 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
   const [inputKind, setInputKind] = useState<"advanceBy" | "advanceTo">("advanceBy");
   const [customValue, setCustomValue] = useState("PT1H");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [guardLockedOverride, setGuardLockedOverride] = useState(false);
+  // A refusal that the clock says nothing about, such as one of the operator guard.
+  const [isAccessDenied, setIsAccessDenied] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  const clockKey = ["clock", mode, apiBaseUrl];
   const clockQuery = useQuery({
-    queryKey: ["clock", mode, apiBaseUrl],
+    queryKey: clockKey,
     queryFn: () => api.getClock(),
     refetchInterval: mode === "live" ? 15_000 : false,
     retry: false,
   });
 
   useEffect(() => {
-    setGuardLockedOverride(false);
+    setIsAccessDenied(false);
     setErrorMsg(null);
-  }, [mode, apiBaseUrl]);
+  }, [mode, apiBaseUrl, operatorToken]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -73,11 +98,34 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
     };
   }, [isOpen]);
 
+  const reportFailure = async (err: unknown, message: string, sentIn: RequestScope | undefined) => {
+    const isControlDenial =
+      sentIn !== undefined && (await keepControlDenial(queryClient, sentIn.clockKey, err));
+    if (!sentIn?.isCurrentScope()) return;
+    if (isControlDenial) {
+      setErrorMsg(CONTROL_DISABLED);
+      return;
+    }
+    if (err instanceof ApiClientError && err.status === 403) setIsAccessDenied(true);
+    setErrorMsg(message);
+  };
+
+  const simulation = useSimulationControls({
+    isCurrentScope,
+    clockKey,
+    onDemoRestored,
+    onStart: () => setErrorMsg(null),
+    onFailure: reportFailure,
+  });
+
   const advanceMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
+    onMutate: () => ({ isCurrentScope, clockKey }),
     mutationFn: (req: AdvanceClockRequest) => api.advanceClock(req),
-    onSuccess: (res) => {
-      setErrorMsg(null);
+    onSuccess: (res, _req, context) => {
       queryClient.invalidateQueries();
+      if (!context?.isCurrentScope()) return;
+      setErrorMsg(null);
       const suffix =
         res.drainedEvents > 0
           ? ` (${res.drainedEvents} scheduled event${res.drainedEvents === 1 ? "" : "s"} drained)`
@@ -87,28 +135,22 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
         "info",
       );
     },
-    onError: (err) => {
-      if (err instanceof ApiClientError) {
-        if (err.status === 403 || err.code === "SIMULATION_CONTROL_DISABLED") {
-          setGuardLockedOverride(true);
-          setErrorMsg(
-            "Virtual clock mutation is disabled in this environment (finsim.simulation.control-enabled=false).",
-          );
-          queryClient.invalidateQueries({ queryKey: ["clock"] });
-          return;
-        }
-        setErrorMsg(err.message);
-        return;
-      }
-      setErrorMsg(err instanceof Error ? err.message : "Failed to advance virtual clock.");
-    },
+    onError: (err, _req, context) =>
+      reportFailure(err, err instanceof Error ? err.message : "Failed to advance virtual clock.", context),
   });
 
   const clock = clockQuery.data;
-  const isReadOnlyProd =
-    mode === "live" && (guardLockedOverride || (clock !== undefined && !clock.controlEnabled));
+  const isControlDisabled = mode === "live" && clock?.controlEnabled === false;
+  const isReadOnlyProd = isControlDisabled || (mode === "live" && isAccessDenied);
   const isOffline = mode === "live" && clockQuery.isError;
-  const canMutate = Boolean(clock) && !isReadOnlyProd && !isOffline && !advanceMutation.isPending;
+  const canMutate =
+    Boolean(clock) &&
+    !isReadOnlyProd &&
+    !isOffline &&
+    !advanceMutation.isPending &&
+    !simulation.isPending;
+  const isRunActive = mode === "demo" || run?.id !== undefined;
+  const canAdvance = canMutate && !(run?.id === undefined && run?.isBlocked);
 
   const offsetLabel = clock ? formatOffsetFromBaseline(clock.virtualNow, clock.baseline) : null;
 
@@ -133,7 +175,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
   };
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="lg:relative" ref={containerRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -164,7 +206,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
               : "Syncing..."}
         </span>
         {offsetLabel && (
-          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
             {offsetLabel}
           </span>
         )}
@@ -186,7 +228,8 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
         <div
           role="dialog"
           aria-label="Virtual Clock Controls"
-          className="absolute right-0 top-full z-50 mt-1.5 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+          // Below lg the panel is placed in the page header, which spans the viewport; the trigger may not.
+          className="absolute inset-x-4 top-full z-50 ml-auto mt-1.5 max-w-96 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900 lg:left-0 lg:right-auto lg:w-96"
         >
           <div className="mb-2.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5">
@@ -230,7 +273,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-600 dark:text-slate-400">controls</span>
               {isReadOnlyProd ? (
-                <span className="inline-flex items-center gap-1 font-sans text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                <span className="inline-flex items-center gap-1 font-sans text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                   <Lock className="h-3 w-3" />
                   Read-Only (Prod Guard)
                 </span>
@@ -242,9 +285,9 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
             </div>
           </div>
 
-          {isReadOnlyProd && (
+          {isControlDisabled && (
             <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
-              Time advance is locked because{" "}
+              Time advance, snapshots and reset are locked because{" "}
               <code className="font-mono">finsim.simulation.control-enabled=false</code>. Read-only
               clock inspection remains active.
             </div>
@@ -259,7 +302,7 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
                 <button
                   key={jump.advanceBy}
                   type="button"
-                  disabled={!canMutate}
+                  disabled={!canAdvance}
                   onClick={() => handleQuickJump(jump.advanceBy)}
                   className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
@@ -320,31 +363,48 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
                     : "ISO-8601 timestamp (advanceTo)"
                 }
                 placeholder={
-                  inputKind === "advanceBy" ? "e.g. PT30M or P1D" : "e.g. 2026-01-02T00:00:00Z"
+                  inputKind === "advanceBy" ? "e.g. PT30M, P1D or P2W" : "e.g. 2026-01-02T00:00:00Z"
                 }
                 value={customValue}
                 onChange={(e) => setCustomValue(e.target.value)}
-                disabled={!canMutate}
+                disabled={!canAdvance}
                 className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
               />
               <button
                 type="submit"
-                disabled={!canMutate}
-                className="rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-signal-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+                disabled={!canAdvance}
+                className="rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-signal-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
               >
                 {advanceMutation.isPending ? "Advancing..." : "Advance"}
               </button>
             </div>
-
-            {errorMsg && (
-              <p
-                role="alert"
-                className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
-              >
-                {errorMsg}
-              </p>
-            )}
           </form>
+
+          {errorMsg && (errorMsg !== CONTROL_DISABLED || isControlDisabled) && (
+            <p
+              role="alert"
+              className="mt-2 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
+            >
+              {errorMsg}
+            </p>
+          )}
+
+          <SimulationControls
+            mode={mode}
+            server={apiBaseUrl || "the Live API of this site"}
+            snapshots={simulation.snapshots}
+            bootId={run?.id === undefined ? undefined : run.bootId}
+            name={simulation.name}
+            onNameChange={simulation.setName}
+            pastedId={simulation.pastedId}
+            onPastedIdChange={simulation.setPastedId}
+            problem={mode === "live" && run && run.id === undefined ? run.unconfirmed : undefined}
+            canUseSnapshots={canMutate && isRunActive}
+            canReset={canMutate && (isRunActive || (run?.id === undefined && run?.canReset === true))}
+            onSave={simulation.save}
+            onRestore={simulation.restore}
+            onReset={() => (mode === "demo" ? onResetDemo?.() : simulation.reset())}
+          />
         </div>
       )}
     </div>

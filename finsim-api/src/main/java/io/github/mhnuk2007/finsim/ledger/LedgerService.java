@@ -83,6 +83,7 @@ public class LedgerService {
   private final Clock wallClock;
   private final TransactionOperations transactionOperations;
   private final JdbcTemplate jdbcTemplate;
+  private final PendingDebits pendingDebits;
 
   @Autowired
   public LedgerService(
@@ -92,7 +93,8 @@ public class LedgerService {
       VirtualClock virtualClock,
       Clock wallClock,
       PlatformTransactionManager transactionManager,
-      JdbcTemplate jdbcTemplate) {
+      JdbcTemplate jdbcTemplate,
+      PendingDebits pendingDebits) {
     this.accountRepository = accountRepository;
     this.journalEntryRepository = journalEntryRepository;
     this.journalPostingRepository = journalPostingRepository;
@@ -103,6 +105,7 @@ public class LedgerService {
             ? new TransactionTemplate(transactionManager)
             : TransactionOperations.withoutTransaction();
     this.jdbcTemplate = jdbcTemplate;
+    this.pendingDebits = pendingDebits;
   }
 
   public LedgerService(
@@ -119,7 +122,8 @@ public class LedgerService {
         virtualClock,
         wallClock,
         transactionManager,
-        null);
+        null,
+        (runId, account, currency) -> BigDecimal.ZERO);
   }
 
   private record AccountKey(String institutionId, String accountReference, String currency)
@@ -292,7 +296,10 @@ public class LedgerService {
             invertedLines));
   }
 
-  /** Places an authorization hold, increasing {@code reservedBalance} without changing settled. */
+  /**
+   * Places an authorization hold, increasing {@code reservedBalance} without changing settled.
+   * {@link PendingDebits} of the account count as spent.
+   */
   @Transactional
   public AccountBalanceView placeHold(String simulationRunId, AccountRef account, Money amount) {
     Objects.requireNonNull(account, "account must not be null");
@@ -312,12 +319,8 @@ public class LedgerService {
                     new InsufficientAvailableBalanceException(
                         account, amount.currency(), LedgerInvariants.ZERO, amount.amount()));
 
-    BigDecimal available = entity.availableBalance();
     BigDecimal requested = LedgerInvariants.normalize(amount.amount());
-    if (available.compareTo(requested) < 0) {
-      throw new InsufficientAvailableBalanceException(
-          account, amount.currency(), available, requested);
-    }
+    requireAvailable(runId, entity, account, requested);
 
     entity.reserve(requested, now);
     AccountEntity saved = accountRepository.save(entity);
@@ -326,30 +329,41 @@ public class LedgerService {
   }
 
   /**
-   * Verifies that an account with an active authorization hold has enough available balance ({@code
-   * settled - reserved >= amount}) to cover a customer debit before external dispatch. Accounts
-   * without active holds, unseeded accounts, and system/clearing accounts are left untouched.
+   * Admits a customer debit before its external dispatch. {@code record} stores the evidence that
+   * {@link PendingDebits} reads, in the transaction and under the account lock of the check, so a
+   * later {@link #placeHold} cannot take the same funds. An account without an active hold is not
+   * checked: its participant decides.
    */
   @Transactional
-  public void assertHoldSafeForDebit(String simulationRunId, AccountRef account, Money amount) {
+  public void admitDebit(
+      String simulationRunId, AccountRef account, Money amount, Runnable record) {
     Objects.requireNonNull(account, "account must not be null");
     Objects.requireNonNull(amount, "amount must not be null");
-    if (isSystemAccount(account) || amount.amount().signum() <= 0) {
-      return;
+    if (!isSystemAccount(account) && amount.amount().signum() > 0) {
+      String runId = normalizeRunId(simulationRunId);
+      AccountEntity entity = lockOrCreateAccount(runId, account, amount.currency());
+      if (entity.getReservedBalance().signum() > 0) {
+        requireAvailable(runId, entity, account, LedgerInvariants.normalize(amount.amount()));
+      }
     }
-    String runId = normalizeRunId(simulationRunId);
-    Optional<AccountEntity> opt =
-        accountRepository.findForUpdate(
-            runId, account.institutionId(), account.accountReference(), amount.currency());
-    if (opt.isEmpty()) {
-      return;
-    }
-    AccountEntity entity = opt.get();
-    BigDecimal requested = LedgerInvariants.normalize(amount.amount());
-    if (entity.getReservedBalance().signum() > 0
-        && entity.availableBalance().compareTo(requested) < 0) {
+    record.run();
+  }
+
+  private AccountEntity lockOrCreateAccount(String runId, AccountRef account, String currency) {
+    AccountKey key = new AccountKey(account.institutionId(), account.accountReference(), currency);
+    return accountRepository
+        .findForUpdate(runId, key.institutionId(), key.accountReference(), key.currency())
+        .orElseGet(
+            () -> ensureAndLockAccounts(runId, Set.of(key), Instant.now(wallClock)).get(key));
+  }
+
+  private void requireAvailable(
+      String runId, AccountEntity entity, AccountRef account, BigDecimal requested) {
+    BigDecimal pending = pendingDebits.total(runId, account, entity.getCurrency());
+    BigDecimal available = LedgerInvariants.normalize(entity.availableBalance().subtract(pending));
+    if (available.compareTo(requested) < 0) {
       throw new InsufficientAvailableBalanceException(
-          account, amount.currency(), entity.availableBalance(), requested);
+          account, entity.getCurrency(), available, requested);
     }
   }
 
@@ -614,8 +628,9 @@ public class LedgerService {
       String runId, Set<AccountKey> sortedKeys, Instant now) {
     if (jdbcTemplate != null && sortedKeys.size() > 1) {
       batchInsertAccountsIfAbsent(runId, sortedKeys, now);
+      List<String> lockedIds = lockRequestedAccountIds(runId, sortedKeys);
       Map<AccountKey, AccountEntity> existingByKey = new LinkedHashMap<>();
-      for (AccountEntity entity : accountRepository.findAllForUpdateBySimulationRunId(runId)) {
+      for (AccountEntity entity : accountRepository.findAllById(lockedIds)) {
         existingByKey.put(
             new AccountKey(
                 entity.getInstitutionId(), entity.getAccountReference(), entity.getCurrency()),
@@ -654,6 +669,39 @@ public class LedgerService {
       locked.put(key, entity);
     }
     return locked;
+  }
+
+  private List<String> lockRequestedAccountIds(String runId, Set<AccountKey> sortedKeys) {
+    int count = sortedKeys.size();
+    String[] insts = new String[count];
+    String[] refs = new String[count];
+    String[] curs = new String[count];
+    int idx = 0;
+    for (AccountKey key : sortedKeys) {
+      insts[idx] = key.institutionId();
+      refs[idx] = key.accountReference();
+      curs[idx] = key.currency();
+      idx++;
+    }
+    return jdbcTemplate.query(
+        con -> {
+          PreparedStatement ps =
+              con.prepareStatement(
+                  "SELECT a.id FROM accounts a"
+                      + " JOIN unnest(?::text[], ?::text[], ?::text[]) AS k(inst, ref, cur)"
+                      + "   ON a.simulation_run_id = ?"
+                      + "  AND a.institution_id = k.inst"
+                      + "  AND a.account_reference = k.ref"
+                      + "  AND a.currency = k.cur"
+                      + " ORDER BY a.institution_id ASC, a.account_reference ASC, a.currency ASC"
+                      + " FOR UPDATE OF a");
+          ps.setArray(1, con.createArrayOf("text", insts));
+          ps.setArray(2, con.createArrayOf("text", refs));
+          ps.setArray(3, con.createArrayOf("text", curs));
+          ps.setString(4, runId);
+          return ps;
+        },
+        (rs, rowNum) -> rs.getString(1));
   }
 
   private void batchInsertAccountsIfAbsent(String runId, Set<AccountKey> sortedKeys, Instant now) {

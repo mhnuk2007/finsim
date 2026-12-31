@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
@@ -30,7 +30,11 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       <div>
         {nodes.map((node) => {
           const NodeComponent = nodeTypes[node.type ?? ""];
-          return NodeComponent ? <NodeComponent key={node.id} data={node.data} /> : null;
+          return NodeComponent ? (
+            <div key={node.id} data-testid="node" data-id={node.id}>
+              <NodeComponent data={node.data} />
+            </div>
+          ) : null;
         })}
         {edges.map((edge) => (
           <span
@@ -72,6 +76,9 @@ const participants: Institution[] = [
 
 const selfTransfer: TransferResponse = {
   transactionId: "tx-self",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "COMPLETED",
   currentStage: "COMPLETED",
   reasonCode: null,
@@ -111,11 +118,11 @@ function expectBankBToBankAPayment(directory: Institution[]) {
   );
 
   const debitEdge = screen.getByTestId("e-bank-b-hub");
-  expect(debitEdge).toHaveAttribute("data-source", "bank-b");
-  expect(debitEdge).toHaveAttribute("data-target", "finsim-hub");
+  expect(debitEdge).toHaveAttribute("data-source", "bank:bank-b");
+  expect(debitEdge).toHaveAttribute("data-target", "hub");
   const creditEdge = screen.getByTestId("e-bank-a-hub");
-  expect(creditEdge).toHaveAttribute("data-source", "finsim-hub");
-  expect(creditEdge).toHaveAttribute("data-target", "bank-a");
+  expect(creditEdge).toHaveAttribute("data-source", "hub");
+  expect(creditEdge).toHaveAttribute("data-target", "bank:bank-a");
   expect(creditEdge).toHaveTextContent("CREDIT");
 }
 
@@ -126,6 +133,37 @@ describe("TopologyCanvas", () => {
 
   it("orients payment legs after the directory is reordered", () => {
     expectBankBToBankAPayment([...participants].reverse());
+  });
+
+  it("keeps all IDs and edge roles of 250 banks", () => {
+    const directory = Array.from({ length: 250 }, (_, index) => ({
+      ...participants[0],
+      id: `bank-${index}`,
+    }));
+    renderWithProviders(
+      <TopologyCanvas
+        participants={directory}
+        faults={[]}
+        activeTransfer={{
+          ...selfTransfer,
+          from: { institutionId: "bank-200", accountReference: "ACC-1" },
+          to: { institutionId: "bank-7", accountReference: "ACC-2" },
+        }}
+        onQuickToggleTimeout={vi.fn()}
+      />,
+    );
+
+    const nodes = screen.getAllByTestId("node").map((node) => node.dataset.id);
+    expect(nodes).toEqual(["hub", ...directory.map(({ id }) => `bank:${id}`)]);
+    const edges = screen
+      .getAllByTestId(/^e-/)
+      .map(({ dataset, textContent }) => [dataset.source, dataset.target, textContent]);
+    expect(edges).toEqual(
+      directory.map(({ id }) => {
+        if (id === "bank-7") return ["hub", "bank:bank-7", "CREDIT"];
+        return [`bank:${id}`, "hub", id === "bank-200" ? "DEBIT" : ""];
+      }),
+    );
   });
 
   it("shows both DEBIT and CREDIT badges for a same institution transfer", () => {
@@ -157,13 +195,68 @@ describe("TopologyCanvas", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT" }));
-    await user.click(screen.getByRole("button", { name: "+ Inject TIMEOUT" }));
+    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT for bank-a" }));
+    await user.click(screen.getByRole("button", { name: "+ Inject TIMEOUT for bank-b" }));
     expect(onQuickToggleTimeout.mock.calls).toEqual([["bank-a"], ["bank-b"]]);
+  });
+
+  it("marks a suspended institution, and no other", () => {
+    renderWithProviders(
+      <TopologyCanvas
+        participants={[participants[0], { ...participants[1], status: "SUSPENDED" }]}
+        faults={[]}
+        activeTransfer={null}
+        onQuickToggleTimeout={vi.fn()}
+      />,
+    );
+
+    const marked = screen
+      .getAllByTestId("node")
+      .filter((node) => node.textContent?.includes("SUSPENDED"))
+      .map((node) => node.dataset.id);
+    expect(marked).toEqual(["bank:bank-b"]);
+  });
+
+  it("keeps an institution named like the hub apart from it", async () => {
+    const user = userEvent.setup();
+    const onQuickToggleTimeout = vi.fn();
+    const namesake: Institution = { ...participants[0], id: "finsim-hub", name: "Hub Bank" };
+    const canvas = (directory: Institution[]) => (
+      <TopologyCanvas
+        participants={directory}
+        faults={[{ faultId: "timeout-hub", target: "finsim-hub", type: "TIMEOUT" }]}
+        activeTransfer={null}
+        onQuickToggleTimeout={onQuickToggleTimeout}
+      />
+    );
+    const expectDistinctNodes = () => {
+      const ids = screen.getAllByTestId("node").map((node) => node.dataset.id);
+      expect(new Set(ids).size).toBe(4);
+      const ends = screen
+        .getAllByTestId(/^e-/)
+        .map((edge) => [edge.dataset.source, edge.dataset.target]);
+      expect(ends).toHaveLength(3);
+      for (const [source, target] of ends) {
+        expect(ids).toContain(source);
+        expect(ids).toContain(target);
+        expect(source).not.toBe(target);
+      }
+    };
+
+    const { rerender } = render(canvas([...participants, namesake]));
+    expectDistinctNodes();
+    // The directory comes back sorted another way, then once more as it was.
+    rerender(canvas([namesake, ...participants]));
+    expectDistinctNodes();
+    rerender(canvas([...participants, { ...namesake }]));
+    expectDistinctNodes();
+
+    await user.click(screen.getByRole("button", { name: "Clear TIMEOUT for finsim-hub" }));
+    expect(onQuickToggleTimeout.mock.calls).toEqual([["finsim-hub"]]);
   });
 });
 
-it("keeps labels visible and fits without animation when reduced motion is enabled", () => {
+it("keeps labels visible and fits without animation when reduced motion is enabled", async () => {
   let onChange = () => {};
   const media = {
     matches: true,
@@ -190,7 +283,7 @@ it("keeps labels visible and fits without animation when reduced motion is enabl
   expect(screen.getByText("CREDIT TIMEOUT")).toBeInTheDocument();
   expect(screen.getByTestId("e-bank-a-hub")).toHaveAttribute("data-animated", "false");
   expect(screen.getByTestId("e-bank-b-hub")).toHaveAttribute("data-animated", "false");
-  expect(fitView).toHaveBeenCalledWith({ padding: 0.18, duration: 0 });
+  await waitFor(() => expect(fitView).toHaveBeenCalledWith({ padding: 0.18, duration: 0 }));
 
   act(() => {
     media.matches = false;

@@ -311,13 +311,16 @@ public class TransferService {
           return entity.toDomain(latestStages);
         }
         if (traceRecorder != null) {
-          traceRecorder.recordStage(transactionId, "stale_recovery", currentTime);
-          traceRecorder.recordStateChange(
-              transactionId,
-              "stale_recovery",
-              TransferState.IN_PROGRESS,
-              TransferState.UNKNOWN,
-              currentTime);
+          traceRecorder.recordTogether(
+              () -> {
+                traceRecorder.recordStage(transactionId, "stale_recovery", currentTime);
+                traceRecorder.recordStateChange(
+                    transactionId,
+                    "stale_recovery",
+                    TransferState.IN_PROGRESS,
+                    TransferState.UNKNOWN,
+                    currentTime);
+              });
         }
         List<TransferStageEntity> claimedStages =
             stageRepository.findByTransferIdOrderByIdAsc(transactionId);

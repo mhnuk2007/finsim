@@ -55,6 +55,70 @@ jobs:
       - name: Verify missing Cockpit bundles are not immutable SPA fallback
         run: python3 scripts/check-edge-cockpit-assets.py
 
+  java-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if the Java image builds changed
+        id: image-changes
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run_docker=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | grep -qE '^((finsim-api|samples/(bank|atm)-java)/Dockerfile|\.dockerignore|scripts/check-java-image-sources\.py|\.github/workflows/ci\.yml)$'; then
+            echo "run_docker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_docker=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify the Java images ignore JARs left in the checkout
+        if: steps.image-changes.outputs.run_docker == 'true'
+        run: python3 scripts/check-java-image-sources.py
+
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_COCKPIT_URL: /cockpit/
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if anything on the local Quickstart path changed
+        id: quickstart-changes
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run_quickstart=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | grep -qE '^(site/|finsim-(api|cli|core|registry|sim)/|samples/(bank|atm)-java/|docs/scenarios/|gradle|(build|settings)\.gradle\.kts$|\.dockerignore$|docker-compose\.yml$|scripts/check-quickstart\.py$|\.github/workflows/ci\.yml$)'; then
+            echo "run_quickstart=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_quickstart=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v6
+        if: steps.quickstart-changes.outputs.run_quickstart == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/setup-node@v7
+        if: steps.quickstart-changes.outputs.run_quickstart == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Follow the local Quickstart from the clone to the reset
+        if: steps.quickstart-changes.outputs.run_quickstart == 'true'
+        run: |
+          npm --prefix site ci
+          npm --prefix site run build
+          python3 scripts/check-quickstart.py
+
   lint-contract:
     runs-on: ubuntu-latest
     steps:
@@ -200,6 +264,45 @@ jobs:
         if: failure()
         with:
           name: docs-browser-failure
+          path: docs-failure.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  site-cockpit:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_COCKPIT_URL: /cockpit/
+      NEXT_TELEMETRY_DISABLED: '1'
+      # As docker-compose.prod.yml builds it.
+      VITE_BASE_PATH: /cockpit/
+      VITE_DEFAULT_MODE: live
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            site/package-lock.json
+            web/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build the site and the Cockpit
+        run: |
+          npm --prefix site ci
+          npm --prefix site run build
+          npm --prefix web ci
+          npm --prefix web run build
+      - name: Go from Quickstart into Demo Mode in Chromium
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python scripts/check-docs-browser.py --cockpit web/dist
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: site-cockpit-failure
           path: docs-failure.png
           if-no-files-found: ignore
           retention-days: 7

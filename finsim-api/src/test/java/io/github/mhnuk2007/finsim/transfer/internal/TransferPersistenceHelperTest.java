@@ -9,7 +9,6 @@ import static org.mockito.Mockito.when;
 
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Money;
-import io.github.mhnuk2007.finsim.core.StageOutcome;
 import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.registry.Registry;
 import java.lang.reflect.Method;
@@ -76,7 +75,7 @@ class TransferPersistenceHelperTest {
     transfer.startProcessing("debit_source", now);
 
     when(transferRepository.findById("tx-12345")).thenReturn(Optional.empty());
-    when(stageRepository.findByTransferIdOrderByIdAsc("tx-12345")).thenReturn(List.of());
+    when(stageRepository.countByTransferId("tx-12345")).thenReturn(0L);
 
     persistenceHelper.persistTransfer(transfer);
 
@@ -105,12 +104,7 @@ class TransferPersistenceHelperTest {
     TransferEntity existingEntity = TransferEntity.from(transfer);
     when(transferRepository.findById("tx-12345")).thenReturn(Optional.of(existingEntity));
 
-    TransferStageEntity stage1 =
-        TransferStageEntity.of("tx-12345", "created", StageOutcome.PASSED.name(), "details", now);
-    TransferStageEntity stage2 =
-        TransferStageEntity.of("tx-12345", "accepted", StageOutcome.PASSED.name(), "details", now);
-    when(stageRepository.findByTransferIdOrderByIdAsc("tx-12345"))
-        .thenReturn(List.of(stage1, stage2));
+    when(stageRepository.countByTransferId("tx-12345")).thenReturn(2L);
 
     persistenceHelper.persistTransfer(transfer);
 
@@ -213,7 +207,7 @@ class TransferPersistenceHelperTest {
     TransferEntity dbEntity = org.mockito.Mockito.spy(TransferEntity.from(transfer));
     when(dbEntity.getVersion()).thenReturn(0L);
     when(transferRepository.findById("tx-ver-1")).thenReturn(Optional.of(dbEntity));
-    when(stageRepository.findByTransferIdOrderByIdAsc("tx-ver-1")).thenReturn(List.of());
+    when(stageRepository.countByTransferId("tx-ver-1")).thenReturn(0L);
 
     transfer.markUnknown(
         "credit_destination",

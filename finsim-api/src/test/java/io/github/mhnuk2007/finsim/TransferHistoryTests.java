@@ -52,6 +52,23 @@ class TransferHistoryTests {
         HttpResponse.BodyHandlers.ofString());
   }
 
+  private void insert(String id, String simulationRunId, String networkId) {
+    jdbc.update(
+        "INSERT INTO transfers (id, simulation_run_id, network_id, idempotency_key, state,"
+            + " from_institution, from_account, to_institution, to_account, amount, currency,"
+            + " provenance, created_at, updated_at) VALUES (?, ?, ?, ?, 'COMPLETED',"
+            + " 'bank-a', 'a', 'bank-b', 'b', 1, 'USD', 'SYNTHETIC',"
+            + " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        id,
+        simulationRunId,
+        networkId,
+        id);
+  }
+
+  private List<String> ids(String query) throws Exception {
+    return JsonPath.read(list(query).body(), "$.items[*].transactionId");
+  }
+
   @TestConfiguration
   static class SqlCaptureConfiguration {
     @Bean
@@ -82,15 +99,7 @@ class TransferHistoryTests {
     String active = SimulationRunContext.resolveRunId(runContext);
     for (int i = 0; i < 3; i++) {
       String id = prefix + "-" + i;
-      jdbc.update(
-          "INSERT INTO transfers (id, simulation_run_id, network_id, idempotency_key, state,"
-              + " from_institution, from_account, to_institution, to_account, amount, currency,"
-              + " provenance, created_at, updated_at) VALUES (?, ?, 'history-test', ?, 'COMPLETED',"
-              + " 'bank-a', 'a', 'bank-b', 'b', 1, 'USD', 'SYNTHETIC',"
-              + " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-          id,
-          i == 2 ? historical : active,
-          id);
+      insert(id, i == 2 ? historical : active, "history-test");
     }
     try {
       sqlCapture.statements.clear();
@@ -153,6 +162,36 @@ class TransferHistoryTests {
               JsonPath.<Integer>read(
                   list("?networkId=history-test&simulationRunId=" + resetRun).body(), "$.total"))
           .isEqualTo(1);
+    } finally {
+      jdbc.update("DELETE FROM transfers WHERE id LIKE ?", prefix + "-%");
+    }
+  }
+
+  @Test
+  void theRowBeforeAPageTellsWhetherTheListMovedSinceThePageBefore() throws Exception {
+    String prefix = UUID.randomUUID().toString();
+    String network = "paging-" + prefix;
+    String run = SimulationRunContext.resolveRunId(runContext);
+    // All have the same creation time, so only the identifier orders them.
+    for (int i = 1; i <= 5; i++) {
+      insert(prefix + "-" + i, run, network);
+    }
+    String firstPage = "?networkId=" + network + "&limit=2&offset=0";
+    String secondPageWithRowBefore = "?networkId=" + network + "&limit=3&offset=1";
+    try {
+      assertThat(ids(firstPage)).containsExactly(prefix + "-5", prefix + "-4");
+      assertThat(ids(secondPageWithRowBefore))
+          .containsExactly(prefix + "-4", prefix + "-3", prefix + "-2");
+
+      insert(prefix + "-6", run, network);
+      assertThat(ids(secondPageWithRowBefore))
+          .as("an insert repeats the last transfer of the first page")
+          .containsExactly(prefix + "-5", prefix + "-4", prefix + "-3");
+
+      jdbc.update("DELETE FROM transfers WHERE id IN (?, ?)", prefix + "-6", prefix + "-5");
+      assertThat(ids(secondPageWithRowBefore))
+          .as("a deletion hides the third transfer from both pages")
+          .containsExactly(prefix + "-3", prefix + "-2", prefix + "-1");
     } finally {
       jdbc.update("DELETE FROM transfers WHERE id LIKE ?", prefix + "-%");
     }

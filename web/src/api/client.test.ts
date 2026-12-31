@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Bodies the Spring application sent, kept by ResponseContractTests in finsim-api.
+import responses from "../../../contract/fixtures/api-responses.json";
 import { formatTimeAdvancedLabel } from "../features/traces/TraceWaterfall";
 import {
   ApiClientError,
@@ -433,5 +435,272 @@ describe("operator bearer token & Read-Only guard integration (#214)", () => {
         hasToken: true,
       },
     ]);
+  });
+
+  it("preserves HTTP 201 creation vs 200 replay status in createTransferWithMeta", async () => {
+    const payload = {
+      transactionId: "tx-meta-1",
+      networkId: "sandbox",
+      state: "COMPLETED",
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "25.00", currency: "USD" },
+      reference: "META-1",
+      stageHistory: [],
+      provenance: "SYNTHETIC",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(payload), {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+    );
+
+    const api = createFinSimApi("live", "https://finsim.example.com");
+    const req = {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "25.00", currency: "USD" },
+      reference: "META-1",
+    };
+
+    const created = await api.createTransferWithMeta("sandbox", "meta-key-01", req);
+    expect(created.status).toBe(201);
+    expect(created.replayed).toBe(false);
+    expect(created.transfer.transactionId).toBe("tx-meta-1");
+
+    const replayed = await api.createTransferWithMeta("sandbox", "meta-key-01", req);
+    expect(replayed.status).toBe(200);
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.transfer.transactionId).toBe("tx-meta-1");
+  });
+});
+
+const account = { institutionId: "bank-a", accountReference: "ACC-1" };
+const payment = {
+  from: account,
+  to: { institutionId: "bank-b", accountReference: "ACC-2" },
+  money: { amount: "10.00", currency: "USD" },
+  reference: "SHAPE",
+};
+const institution = {
+  id: "bank-a",
+  name: "Bank A",
+  type: "BANK" as const,
+  baseUrl: "http://bank-a:9001",
+  capabilities: ["ACCOUNT_DEBIT" as const],
+};
+const activeInstitution = { ...institution, status: "ACTIVE", provenance: "SYNTHETIC" };
+const network = { id: "sandbox", name: "Sandbox", currencies: ["USD"], memberIds: ["bank-a"] };
+const directory = {
+  networkId: "sandbox",
+  name: "Sandbox",
+  currencies: ["USD"],
+  participants: [activeInstitution],
+};
+const fault = { target: "bank-b", type: "TIMEOUT" as const };
+const storedFault = { ...fault, faultId: "flt-1" };
+const summary = { ...payment, transactionId: "tx-1", networkId: "sandbox", state: "COMPLETED" };
+const transfer = {
+  ...summary,
+  stageHistory: [{ stage: "debit", outcome: "SUCCESS", at: "2026-01-01T00:00:00Z", details: null }],
+};
+const clock = {
+  virtualNow: "2026-01-01T00:00:00Z",
+  baseline: "2026-01-01T00:00:00Z",
+  pendingEvents: 0,
+  controlEnabled: true,
+};
+const advanced = { previousVirtualTime: clock.virtualNow, virtualNow: clock.virtualNow, drainedEvents: 0 };
+
+type Api = ReturnType<typeof createFinSimApi>;
+const operations: {
+  name: string;
+  call: (api: Api) => Promise<unknown>;
+  valid: unknown;
+  wrong: unknown;
+}[] = [
+  { name: "listInstitutions", call: (api) => api.listInstitutions(), valid: [activeInstitution], wrong: [{ id: "bank-a" }] },
+  { name: "registerInstitution", call: (api) => api.registerInstitution(institution), valid: activeInstitution, wrong: [activeInstitution] },
+  { name: "updateInstitutionStatus", call: (api) => api.updateInstitutionStatus("bank-a", "SUSPENDED"), valid: { ...activeInstitution, status: "SUSPENDED" }, wrong: { ...activeInstitution, status: undefined } },
+  { name: "createNetwork", call: (api) => api.createNetwork({ id: "sandbox", name: "Sandbox", currencies: ["USD"] }), valid: network, wrong: { ...network, memberIds: null } },
+  { name: "listNetworks", call: (api) => api.listNetworks(), valid: [network], wrong: { items: [network] } },
+  { name: "getNetworkDirectory", call: (api) => api.getNetworkDirectory("sandbox"), valid: directory, wrong: { ...directory, participants: null } },
+  { name: "addNetworkMember", call: (api) => api.addNetworkMember("sandbox", "bank-a"), valid: network, wrong: { ...network, memberIds: "bank-a" } },
+  { name: "listFaults", call: (api) => api.listFaults(), valid: [storedFault], wrong: [fault] },
+  { name: "addFault", call: (api) => api.addFault(fault), valid: storedFault, wrong: fault },
+  { name: "createTransferWithMeta", call: (api) => api.createTransferWithMeta("sandbox", "key-1", payment).then((result) => result.transfer), valid: transfer, wrong: { ...transfer, state: undefined } },
+  { name: "createTransfer", call: (api) => api.createTransfer("sandbox", "key-1", payment), valid: transfer, wrong: { status: "UP" } },
+  { name: "listTransfers", call: (api) => api.listTransfers(), valid: { items: [summary], total: 1, limit: 20, offset: 0 }, wrong: [summary] },
+  { name: "getTransfer", call: (api) => api.getTransfer("tx-1"), valid: transfer, wrong: summary },
+  { name: "getTrace", call: (api) => api.getTrace("tx-1"), valid: { transactionId: "tx-1", events: [{ at: "2026-01-01T00:00:00Z", kind: "STAGE", stage: "created" }] }, wrong: { transactionId: "tx-1" } },
+  { name: "resolveTransfer", call: (api) => api.resolveTransfer("tx-1"), valid: transfer, wrong: { ...transfer, money: { amount: 10, currency: "USD" } } },
+  { name: "getClock", call: (api) => api.getClock(), valid: clock, wrong: { ...clock, pendingEvents: "0" } },
+  { name: "advanceClock", call: (api) => api.advanceClock({ advanceBy: "PT1H" }), valid: advanced, wrong: null },
+];
+
+const HTML = "<!doctype html><html><body>FinSim Cockpit</body></html>";
+
+describe("successful Live API answers (#355)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function answerWith(body: string | null, status = 200) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => Promise.resolve(new Response(body, { status }))),
+    );
+    return createFinSimApi("live", "https://finsim.example.com");
+  }
+
+  it.each(operations)("$name returns the document it asked for", async ({ call, valid }) => {
+    await expect(call(answerWith(JSON.stringify(valid)))).resolves.toEqual(valid);
+  });
+
+  it.each(operations)("$name refuses every other body", async ({ call, wrong }) => {
+    const answers: [string | null, number][] = [
+      [HTML, 200],
+      ["", 200],
+      ['{"transactionId":', 200],
+      ["null", 200],
+      [JSON.stringify(wrong), 200],
+      [null, 204],
+    ];
+    for (const [body, status] of answers) {
+      await expect(call(answerWith(body, status)), `${status} ${body}`).rejects.toMatchObject({
+        status,
+        code: "INVALID_RESPONSE",
+      });
+    }
+  });
+
+  // The Cockpit switches to the network that a transfer names (#548).
+  it.each([
+    ["no networkId", undefined],
+    ["a blank networkId", " "],
+    ["a networkId that is no text", 7],
+  ])("refuses a transfer with %s in every answer that holds one", async (_name, networkId) => {
+    const holders = operations.filter(({ name }) => /Transfer/.test(name));
+    expect(holders).toHaveLength(5);
+    for (const { name, call } of holders) {
+      const body =
+        name === "listTransfers"
+          ? { items: [summary, { ...summary, networkId }], total: 2, limit: 20, offset: 0 }
+          : { ...transfer, networkId };
+      await expect(call(answerWith(JSON.stringify(body))), name).rejects.toMatchObject({
+        code: "INVALID_RESPONSE",
+      });
+    }
+  });
+
+  it("takes every document the API sent", async () => {
+    const sent = responses.filter(({ status }) => status < 400);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const { operation, body } of sent) {
+      const call = operations.find(({ name }) => name === operation)?.call;
+      expect(call, operation).toBeDefined();
+      await expect(call?.(answerWith(JSON.stringify(body))), operation).resolves.toEqual(body);
+    }
+  });
+
+  it.each([
+    { name: "deleteFault", call: (api: Api) => api.deleteFault("flt-1") },
+    { name: "clearFaults", call: (api: Api) => api.clearFaults() },
+    { name: "removeNetworkMember", call: (api: Api) => api.removeNetworkMember("sandbox", "bank-a") },
+  ])("$name accepts a 204 and nothing else", async ({ call }) => {
+    await expect(call(answerWith(null, 204))).resolves.toBeUndefined();
+    await expect(call(answerWith(HTML))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    await expect(call(answerWith(""))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it.each<{ call: (api: Api) => Promise<unknown>; method: string; path: string; body: unknown }>([
+    {
+      call: (api) => api.createNetwork({ id: "custom", name: "Custom", currencies: ["EUR"] }),
+      method: "POST",
+      path: "/api/v1/networks",
+      body: { id: "custom", name: "Custom", currencies: ["EUR"] },
+    },
+    {
+      call: (api) => api.updateInstitutionStatus("bank a", "SUSPENDED"),
+      method: "PATCH",
+      path: "/api/v1/institutions/bank%20a",
+      body: { status: "SUSPENDED" },
+    },
+    {
+      call: (api) => api.removeNetworkMember("net/1", "bank a"),
+      method: "DELETE",
+      path: "/api/v1/networks/net%2F1/members/bank%20a",
+      body: undefined,
+    },
+  ])("sends $method $path", async ({ call, method, path, body }) => {
+    await call(answerWith(null, 204)).catch(() => undefined);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe(`https://finsim.example.com${path}`);
+    expect(init?.method).toBe(method);
+    expect(init?.body && JSON.parse(String(init.body))).toEqual(body);
+  });
+
+  it("refuses a Resolve answer for another transfer", async () => {
+    const other = JSON.stringify({ ...transfer, transactionId: "tx-2" });
+    await expect(answerWith(other).resolveTransfer("tx-1")).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+  });
+
+  it("does not take a refused write for an unlocked API", async () => {
+    const events: ApiAuthEvent[] = [];
+    const unsubscribe = subscribeApiAuthEvents((event) => events.push(event));
+    await expect(answerWith(HTML).addFault(fault)).rejects.toThrow(/may have been applied/);
+    unsubscribe();
+    expect(events).toEqual([]);
+  });
+
+  it("takes only a health document with the status UP for a healthy API", async () => {
+    await expect(answerWith('{"status":"UP","groups":["liveness"]}').checkHealth()).resolves.toBe(true);
+    await expect(answerWith(HTML).checkHealth()).rejects.toThrow(/not as a FinSim API/);
+    await expect(answerWith("").checkHealth()).rejects.toThrow(/not as a FinSim API/);
+    await expect(answerWith("UP").checkHealth()).rejects.toThrow(/not as a FinSim API/);
+    await expect(answerWith("null").checkHealth()).rejects.toThrow(/not as a FinSim API/);
+    await expect(answerWith(null, 204).checkHealth()).rejects.toThrow(/not as a FinSim API/);
+    await expect(answerWith('{"status":"DOWN"}', 503).checkHealth()).rejects.toThrow(/DOWN/);
+    await expect(answerWith("", 502).checkHealth()).rejects.toThrow(/HTTP 502/);
+    await expect(
+      answerWith('{"code":"LIVE_API_NOT_CONFIGURED","message":"Set the upstream"}', 502).checkHealth(),
+    ).rejects.toThrow("Set the upstream");
+  });
+
+  it("says when the API gives no answer to the health check", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(
+      createFinSimApi("live", "https://finsim.example.com").checkHealth(),
+    ).rejects.toThrow(/No answer from https:\/\/finsim\.example\.com/);
+  });
+
+  it("ends a health check that gets no answer at all", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const hangs = (_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")));
+      });
+    vi.stubGlobal("fetch", vi.fn(hangs));
+    const check = createFinSimApi("live", "https://finsim.example.com").checkHealth();
+    limit.abort();
+    await expect(check).rejects.toThrow(/No answer from/);
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    timeout.mockRestore();
   });
 });

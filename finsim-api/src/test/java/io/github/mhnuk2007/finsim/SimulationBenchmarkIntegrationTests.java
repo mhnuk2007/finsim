@@ -1,14 +1,17 @@
 package io.github.mhnuk2007.finsim;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleState;
 import io.github.mhnuk2007.finsim.sim.SnapshotParticipant;
 import io.github.mhnuk2007.finsim.sim.VirtualClock;
 import io.github.mhnuk2007.finsim.simulation.SimulationControlGuard;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationSnapshotSummary;
+import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationStatusResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationTransitionResponse;
 import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
 import io.github.mhnuk2007.finsim.simulation.SimulationProperties;
@@ -24,6 +27,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -55,6 +60,13 @@ class SimulationBenchmarkIntegrationTests {
   @Autowired List<SimulationSnapshotExtension> snapshotExtensions;
   @Autowired PlatformTransactionManager transactionManager;
   @Autowired JdbcTemplate jdbcTemplate;
+  @Autowired SimulationLifecycleService lifecycle;
+
+  /** Other classes share the application context and may leave their own balances in it. */
+  @BeforeAll
+  static void startFromStandardSandbox(@Autowired SimulationLifecycleService lifecycle) {
+    lifecycle.resetToBaseline();
+  }
 
   private static List<BaselineBalanceProperty> fixtureAccounts(int count) {
     List<BaselineBalanceProperty> list = new ArrayList<>(count);
@@ -64,6 +76,55 @@ class SimulationBenchmarkIntegrationTests {
       list.add(new BaselineBalanceProperty(inst, acc, "100.00000000", "USD"));
     }
     return list;
+  }
+
+  private SimulationLifecycleService benchmarkService(int accounts) {
+    SimulationProperties props =
+        new SimulationProperties(
+            true, Instant.EPOCH, Duration.ofSeconds(5), fixtureAccounts(accounts));
+    return new SimulationLifecycleService(
+        coordinator,
+        props,
+        new SimulationControlGuard(props),
+        virtualClock,
+        ledgerService,
+        faultService,
+        stateRepository,
+        snapshotRepository,
+        advisoryLock,
+        wallClock,
+        transactionManager,
+        snapshotExtensions);
+  }
+
+  private interface Cleanup extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  /** A failure of the cleanup is added to one of the benchmark as suppressed. */
+  private static void runThenCleanUp(Runnable benchmark, Cleanup cleanup) {
+    try (cleanup) {
+      benchmark.run();
+    }
+  }
+
+  private void assertStandardSandbox() {
+    SimulationStatusResponse status = lifecycle.status();
+    assertThat(status.lifecycleStatus()).isEqualTo(SimulationLifecycleState.ACTIVE);
+    assertThat(ledgerService.listAccountBalances(status.activeRunId()))
+        .extracting(
+            view ->
+                "%s:%s %s %s"
+                    .formatted(
+                        view.account().institutionId(),
+                        view.account().accountReference(),
+                        view.settledBalance().toPlainString(),
+                        view.currency()))
+        .containsExactlyInAnyOrder(
+            "bank-a:ACC-1 1000.00000000 USD",
+            "bank-b:ACC-2 250.00000000 USD",
+            "FIXTURE_EQUITY:OPENING_BALANCE -1250.00000000 USD");
   }
 
   private static double percentileMs(List<Double> sortedMs, double percentile) {
@@ -76,6 +137,65 @@ class SimulationBenchmarkIntegrationTests {
   @DisplayName(
       "Issue #32 PR4: Measure snapshot capture, restore, and baseline reset latency at 100, 500, and 1,000 accounts")
   void benchmarkCaptureRestoreResetAcrossAccountScales() {
+    runThenCleanUp(this::measureAccountScales, lifecycle::resetToBaseline);
+
+    assertStandardSandbox();
+  }
+
+  @Test
+  @DisplayName("A benchmark that stops early leaves the standard sandbox and keeps its runs")
+  void earlyFailureRestoresTheStandardSandbox() {
+    AssertionError stop = new AssertionError("stopped early");
+    AtomicReference<String> benchmarkRun = new AtomicReference<>();
+
+    assertThatThrownBy(
+            () ->
+                runThenCleanUp(
+                    () -> {
+                      benchmarkRun.set(benchmarkService(4).resetToBaseline().simulationRunId());
+                      assertThat(lifecycle.status().activeRunId()).isEqualTo(benchmarkRun.get());
+                      throw stop;
+                    },
+                    lifecycle::resetToBaseline))
+        .isSameAs(stop)
+        .hasNoSuppressedExceptions();
+
+    assertStandardSandbox();
+    assertThat(ledgerService.listAccountBalances(benchmarkRun.get()))
+        .filteredOn(view -> view.account().accountReference().startsWith("BENCH-"))
+        .hasSize(4);
+  }
+
+  @Test
+  @DisplayName("A cleanup that fails too does not hide why the benchmark stopped")
+  void cleanupFailureKeepsTheFirstFailure() {
+    AssertionError stop = new AssertionError("stopped early");
+    IllegalStateException cleanup = new IllegalStateException("cleanup failed");
+
+    assertThatThrownBy(
+            () ->
+                runThenCleanUp(
+                    () -> {
+                      throw stop;
+                    },
+                    () -> {
+                      throw cleanup;
+                    }))
+        .isSameAs(stop)
+        .hasSuppressedException(cleanup);
+  }
+
+  @Test
+  @DisplayName("A test of the standard sandbox passes before and after a benchmark")
+  void otherTestsFindTheStandardSandbox() {
+    assertStandardSandbox();
+
+    runThenCleanUp(() -> benchmarkService(4).resetToBaseline(), lifecycle::resetToBaseline);
+
+    assertStandardSandbox();
+  }
+
+  private void measureAccountScales() {
     String pgVersion = jdbcTemplate.queryForObject("SELECT version()", String.class);
     String sharedBuffers = jdbcTemplate.queryForObject("SHOW shared_buffers", String.class);
     String syncCommit = jdbcTemplate.queryForObject("SHOW synchronous_commit", String.class);
@@ -110,23 +230,7 @@ class SimulationBenchmarkIntegrationTests {
     System.out.println("|---:|---:|---:|---:|---:|---:|---:|");
 
     for (int scale : new int[] {2, 100, 500, 1000}) {
-      SimulationProperties props =
-          new SimulationProperties(
-              true, Instant.EPOCH, Duration.ofSeconds(5), fixtureAccounts(scale));
-      SimulationLifecycleService benchService =
-          new SimulationLifecycleService(
-              coordinator,
-              props,
-              new SimulationControlGuard(props),
-              virtualClock,
-              ledgerService,
-              faultService,
-              stateRepository,
-              snapshotRepository,
-              advisoryLock,
-              wallClock,
-              transactionManager,
-              snapshotExtensions);
+      SimulationLifecycleService benchService = benchmarkService(scale);
 
       benchService.resetToBaseline();
       SimulationSnapshotSummary baselineSnap =
@@ -194,8 +298,5 @@ class SimulationBenchmarkIntegrationTests {
       assertThat(ledgerService.auditRunBalances(lastRunId).balancedAcrossAllAccounts()).isTrue();
       assertThat(ledgerService.listAccountBalances(lastRunId)).hasSize(scale + 1);
     }
-
-    // Restore standard sandbox baseline after benchmark
-    assertThat(coordinator.status()).isNotNull();
   }
 }

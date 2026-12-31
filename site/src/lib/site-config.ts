@@ -54,17 +54,20 @@ export const DOCS_NAV = [
 ] as const;
 
 /** Keep custom deployment paths and unrelated query parameters. Never inherit a Live transfer. */
-function demoLink(base: string): string {
+function demoLink(base: string, lesson?: string): string {
   const url = new URL(base, SITE_URL);
   url.searchParams.delete("transactionId");
   url.searchParams.delete("tx");
   url.searchParams.set("tab", "workbench");
   url.searchParams.set("mode", "demo");
   url.searchParams.set("network", "sandbox");
+  if (lesson) url.searchParams.set("lesson", lesson);
   return url.origin === new URL(SITE_URL).origin && base.startsWith("/")
     ? url.pathname + url.search + url.hash
     : url.href;
 }
 
 export const DEMO_HREF = demoLink(COCKPIT_URL);
+/** Opens the Workbench with the lesson about a lost reply. Following it sends nothing. */
+export const LESSON_HREF = demoLink(COCKPIT_URL, "lost-reply");
 export const COCKPIT_HREF = IS_EXTERNAL_COCKPIT ? DEMO_HREF : "/quickstart/";

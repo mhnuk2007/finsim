@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FinSimApiProvider } from "@/api/FinSimApiContext";
-import type { TransferResponse } from "@/api/types";
+import type { TraceEventDto, TraceResponse, TransferResponse } from "@/api/types";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { TracesView } from "./TracesView";
 
@@ -24,6 +24,9 @@ vi.mock("@/api/client", () => ({
 
 const tx: TransferResponse = {
   transactionId: "tx-trace-test",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "COMPLETED",
   currentStage: "COMPLETED",
   reasonCode: null,
@@ -61,7 +64,99 @@ describe("TracesView", () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(tx));
     expect(api.listTransfers).toHaveBeenCalledWith({ networkId: "sandbox", limit: 25, offset: 0 });
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(api.listTransfers).toHaveBeenCalledWith({ networkId: "sandbox", limit: 25, offset: 25 }));
+    await waitFor(() => expect(api.listTransfers).toHaveBeenCalledWith({ networkId: "sandbox", limit: 26, offset: 24 }));
+  });
+
+  describe("paging through a list that changes", () => {
+    const CHANGED = /The list changed while you were paging/;
+    let ledger: Record<string, string[]>;
+
+    beforeEach(() => {
+      // Newest first. All have one creation time, so only their IDs order them.
+      const ids = (prefix: string) => Array.from({ length: 60 }, (_, index) => `${prefix}-${String(99 - index)}`);
+      ledger = { sandbox: ids("tx"), other: ids("other") };
+      api.listTransfers.mockImplementation(
+        async ({ networkId, limit, offset }: { networkId: string; limit: number; offset: number }) => ({
+          items: ledger[networkId].slice(offset, offset + limit).map((transactionId) => ({ ...tx, transactionId, networkId })),
+          total: ledger[networkId].length,
+          limit,
+          offset,
+        }),
+      );
+    });
+
+    const shown = () =>
+      screen.queryAllByRole("button", { name: /^(tx|other)-\d/ }).map((row) => /^\w+-\d+/.exec(row.textContent!)![0]);
+    const go = async (name: string, first: string) => {
+      await userEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() => expect(shown()[0]).toBe(first));
+    };
+
+    async function openHistory() {
+      function Harness() {
+        const [networkId, setNetworkId] = useState("sandbox");
+        return (
+          <>
+            <button type="button" onClick={() => setNetworkId("other")}>Other network</button>
+            <TracesView mode="live" networkId={networkId} selected={null} onSelect={vi.fn()} onUpdate={vi.fn()} />
+          </>
+        );
+      }
+      renderWithProviders(<Harness />);
+      await waitFor(() => expect(shown()[0]).toBe("tx-99"));
+    }
+
+    it("shows every transfer once when nothing changes", async () => {
+      await openHistory();
+      const seen = shown();
+      await go("Next", "tx-74");
+      seen.push(...shown());
+      await go("Next", "tx-49");
+      seen.push(...shown());
+      expect(seen).toEqual(ledger.sandbox);
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+      await go("Previous", "tx-74");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    });
+
+    it("says that a new transfer moved the rows, and starts again from it", async () => {
+      await openHistory();
+      ledger.sandbox.unshift("tx-990");
+      await go("Next", "tx-75");
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+      // The two pages after the change fit, but the walk still repeats a transfer.
+      await go("Next", "tx-50");
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+
+      await go("Start again from the newest", "tx-990");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Refresh transfers" })).toHaveFocus();
+      await go("Next", "tx-75");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    });
+
+    it("says that a removed transfer moved the rows, also when the page is refreshed or empty", async () => {
+      await openHistory();
+      await go("Next", "tx-74");
+      ledger.sandbox.shift();
+      await go("Refresh transfers", "tx-73");
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+
+      ledger.sandbox.length = 0;
+      await userEvent.click(screen.getByRole("button", { name: "Refresh transfers" }));
+      expect(await screen.findByText("No transfers on this page.")).toBeInTheDocument();
+      expect(screen.getByText(CHANGED)).toBeInTheDocument();
+    });
+
+    it("starts a new walk in another network", async () => {
+      await openHistory();
+      ledger.sandbox.unshift("tx-990");
+      await go("Next", "tx-75");
+      await go("Other network", "other-99");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+      await go("Next", "other-74");
+      expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    });
   });
 
   it("shows a trace fetch error and lookup not-found error", async () => {
@@ -275,6 +370,22 @@ describe("TracesView", () => {
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(tx));
   });
 
+  it.each([
+    [{ state: "COMPLETED" as const }, "resolved (COMPLETED)"],
+    [{ state: "UNKNOWN" as const }, "is still UNKNOWN"],
+    [{ state: "REJECTED" as const, reasonCode: "AC04" }, "was rejected (AC04)"],
+  ])("announces the outcome of a resolve (%o)", async (result, outcome) => {
+    const user = userEvent.setup();
+    const pending = { ...tx, state: "UNKNOWN" as const };
+    api.resolveTransfer.mockResolvedValueOnce({ ...tx, ...result });
+    renderWithProviders(
+      <TracesView mode="live" networkId="sandbox" selected={pending} onSelect={vi.fn()} onUpdate={vi.fn()} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
+    const toast = await screen.findByText(new RegExp(`^Transfer ${tx.transactionId} ${outcome.replace(/[()]/g, "\\$&")}`));
+    expect(toast.closest("[aria-live]")).not.toBeNull();
+  });
+
   it("ignores a resolve error from an earlier network even when the transfer ID matches", async () => {
     const user = userEvent.setup();
     const pending = { ...tx, state: "UNKNOWN" as const };
@@ -298,5 +409,106 @@ describe("TracesView", () => {
     await act(async () => failResolve(new Error("Old resolve failed")));
     await waitFor(() => expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe("error"));
     expect(screen.queryByText(/Old resolve failed/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the trace of the selected transfer", () => {
+  const event = (stage: string): TraceEventDto => ({ at: "2026-01-01T00:00:00Z", kind: "STAGE", stage });
+  const other = { ...tx, transactionId: "tx-other" };
+  type Answer = { resolve: (trace: TraceResponse) => void; reject: (reason: Error) => void };
+
+  /** Each request for a trace waits for `answers[n]`. */
+  function renderTraces(first: TransferResponse, next: TransferResponse) {
+    const answers: Answer[] = [];
+    api.getTrace.mockImplementation(
+      () => new Promise<TraceResponse>((resolve, reject) => answers.push({ resolve, reject })),
+    );
+    function Harness() {
+      const [selected, setSelected] = useState(first);
+      return (
+        <>
+          <button type="button" onClick={() => setSelected(next)}>
+            select next
+          </button>
+          <TracesView mode="live" networkId="sandbox" selected={selected} onSelect={vi.fn()} onUpdate={vi.fn()} />
+        </>
+      );
+    }
+    renderWithProviders(<Harness />);
+    return answers;
+  }
+  const answerWith = (answer: Answer, id: string, ...stages: string[]) =>
+    act(async () => answer.resolve({ transactionId: id, events: stages.map(event) }));
+
+  it("is loading until the answer, which may be empty", async () => {
+    const answers = renderTraces(tx, other);
+    expect(await screen.findByText("Loading trace…")).toBeInTheDocument();
+    expect(screen.queryByText(/events\)/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No trace events recorded yet.")).not.toBeInTheDocument();
+
+    await answerWith(answers[0], tx.transactionId);
+    expect(await screen.findByText("Execution Trace (0 events)")).toBeInTheDocument();
+    expect(screen.getByText("No trace events recorded yet.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading trace…")).not.toBeInTheDocument();
+  });
+
+  it("can be asked for again after an error", async () => {
+    const user = userEvent.setup();
+    const answers = renderTraces(tx, other);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => answers[0].reject(new Error("trace service unavailable")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("trace service unavailable");
+    expect(screen.queryByText("No trace events recorded yet.")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Could not fetch the trace yet, retrying…")).toBeInTheDocument();
+    await answerWith(answers[1], tx.transactionId, "FIRST");
+    expect(await screen.findByText("Execution Trace (1 events)")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("stays visible while it is refreshed, and says when that failed", async () => {
+    const user = userEvent.setup();
+    const answers = renderTraces(tx, other);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerWith(answers[0], tx.transactionId, "FIRST");
+    await screen.findByText("FIRST");
+    await user.click(screen.getByRole("button", { name: "Refresh transfers" }));
+    expect(await screen.findByText("Refreshing…")).toBeInTheDocument();
+    expect(screen.getByText("FIRST")).toBeInTheDocument();
+
+    await act(async () => answers[1].reject(new Error("trace service unavailable")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The events below may be out of date.");
+    expect(screen.getByText("FIRST")).toBeInTheDocument();
+    expect(screen.queryByText("Refreshing…")).not.toBeInTheDocument();
+  });
+
+  it("keeps its events when its state changes", async () => {
+    const user = userEvent.setup();
+    const answers = renderTraces({ ...tx, state: "UNKNOWN" }, tx);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerWith(answers[0], tx.transactionId, "FIRST");
+    await screen.findByText("FIRST");
+
+    await user.click(screen.getByRole("button", { name: "select next" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(screen.getByText("Execution Trace (1 events)")).toBeInTheDocument();
+    expect(screen.getByText("Refreshing…")).toBeInTheDocument();
+    await answerWith(answers[1], tx.transactionId, "FIRST", "SECOND");
+    expect(await screen.findByText("Execution Trace (2 events)")).toBeInTheDocument();
+  });
+
+  it("never shows the events of another transfer", async () => {
+    const user = userEvent.setup();
+    const answers = renderTraces(tx, other);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerWith(answers[0], tx.transactionId, "FIRST");
+    await screen.findByText("FIRST");
+
+    await user.click(screen.getByRole("button", { name: "select next" }));
+    expect(await screen.findByText("Loading trace…")).toBeInTheDocument();
+    expect(screen.queryByText("FIRST")).not.toBeInTheDocument();
+    await answerWith(answers[1], other.transactionId, "SECOND");
+    expect(await screen.findByText("SECOND")).toBeInTheDocument();
   });
 });
