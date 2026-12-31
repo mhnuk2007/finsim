@@ -139,6 +139,12 @@ const AVAILABLE_M2 = [
     refText: "#323 / #350 / #361–#362 / #376–#377 / #379 / #512–#515 / #519 / #534 / #539",
     extra: { label: "lifecycle-load.md", href: `${REPO_BLOB}/docs/architecture/lifecycle-load.md` },
   },
+  {
+    label: "Production-path site-to-Cockpit CI, homepage keyboard tabs and outcome-aware Cockpit accessibility, network-aware transfer deep links, and transfer history page-boundary detection",
+    href: `${REPO_PULLS}/544`,
+    refText: "#320 / #352 / #364 / #542 / #544–#545 / #547",
+    extra: { label: "api-catalogue.md", href: `${REPO_BLOB}/docs/api-catalogue.md` },
+  },
 ];
 
 const INTERFACES = [
@@ -162,12 +168,17 @@ const ACCEPTED_DESIGNS = [
     refText: "#172",
     extra: { label: "ADR 0006 accepted (#260)", href: `${REPO_BLOB}/docs/adr/0006-ledger-read-api.md` },
   },
+  {
+    label: "Optional ACCOUNT_INQUIRY participant capability and balance inquiry API",
+    href: `${REPO_ISSUES}/171`,
+    refText: "#171",
+    extra: { label: "ADR 0009 accepted (#341)", href: `${REPO_BLOB}/docs/adr/0009-optional-account-inquiry-capability.md` },
+  },
 ];
 
 const PLANNED_M2 = [
   { label: "Cockpit scenario import and replay comparison", href: `${REPO_ISSUES}/201`, refText: "#201" },
   { label: "Cockpit header snapshot & reset controls (clock widget landed in #264; unblocked by #32)", href: `${REPO_ISSUES}/210`, refText: "#210" },
-  { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
   { label: "Interactive Cockpit ledger & balance inspector (core ledger shipped in #258; Live view depends on #171 and #172)", href: `${REPO_ISSUES}/211`, refText: "#211" },
   { label: "Cockpit NetworkView controls for network creation, status, and member removal (unblocked by #271)", href: `${REPO_ISSUES}/212`, refText: "#212" },
@@ -345,7 +356,7 @@ export default function RoadmapPage() {
               >
                 Milestone 2 Master Tracker #300
               </a>{" "}
-              (<strong>22/38 — 57.9%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
+              (<strong>23/38 — 60.5%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
               <a
                 href={`${REPO_ISSUES}/450`}
                 target="_blank"
