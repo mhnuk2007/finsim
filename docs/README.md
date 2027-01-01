@@ -50,6 +50,7 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 
 | Document | Status | Purpose |
 |---|---|---|
+| [project-charter.md](project-charter.md) | Proposed charter v1.0 | Purpose, scope, financial principles, stewardship and measures of success |
 | [good-first-issues.md](good-first-issues.md) | Active | Onboarding guide to starter and `help wanted` issues |
 | [maintainer-program.md](maintainer-program.md) | Under consultation ([`#427`](https://github.com/mhnuk2007/finsim/issues/427), through **2027-01-03**) | Volunteer maintainer roles, eligibility, and 60-day associate trial |
 | [milestone-1-issues.md](milestone-1-issues.md) | Historical | Completed Milestone 1 issue list |

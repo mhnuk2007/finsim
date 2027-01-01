@@ -4,6 +4,8 @@
 
 ## 1. How to read this
 
+The [project charter](project-charter.md) explains the project's purpose and financial principles. This roadmap records milestone commitments and the locked rules.
+
 Check the [API catalogue](api-catalogue.md) for implemented endpoints, [availability by interface](https://finsim.mhnuk2007.tech/roadmap/#availability) for Cockpit and CLI support, and [known limitations](known-limitations.md) before interpreting a run. An accepted ADR describes the agreed design. The corresponding implementation can still be open.
 
 - **Committed** milestones (M1 to M3) are what the maintainers are building now, in order.

@@ -23,6 +23,8 @@ You write the institution, in any language. FinSim connects it, tests it, and sh
 
 **Everything in FinSim is synthetic.** It never holds real money, never talks to real payment networks, and labels every simulated entity `SYNTHETIC`.
 
+Read the [project charter](docs/project-charter.md) for FinSim’s purpose, financial principles and scope.
+
 ## Why?
 
 Timeouts, duplicate requests, and uncertain outcomes are the hardest parts of payment engineering, and the parts most sandboxes hide. FinSim makes them reproducible:
