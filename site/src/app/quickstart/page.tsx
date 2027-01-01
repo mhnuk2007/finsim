@@ -100,7 +100,7 @@ export default function QuickstartPage() {
           <CopyCode code={balanceCommands} />
           <p>The rule expires after one match. If the result stays UNKNOWN, inspect the <Link href="/docs/unknown-reconciliation" className={link}>decision table</Link> before retrying.</p>
           <h3 className="font-semibold">Send the same payment again</h3>
-          <p>Repeat the transfer command with its key. FinSim finds the first payment and returns the same transactionId, now COMPLETED. The banks are not called. The balances stay at $950 and $150. A transfer that is still UNKNOWN refuses its key with <code>409 RECONCILIATION_REQUIRED</code>.</p>
+          <p>After COMPLETED, repeat the unchanged transfer command with its original key in the same simulation run. FinSim finds the first payment and returns the same transactionId, now COMPLETED. The banks are not called. The balances stay at $950 and $150. After a reset or restore, the same key can start a new payment. A transfer that is still UNKNOWN refuses its key with <code>409 RECONCILIATION_REQUIRED</code>.</p>
           <CopyCode code={`${transferCommand}\n${balanceCommands}`} />
           <h3 className="font-semibold">Reset for another run</h3>
           <p>The key belongs to the first payment, so start another run from an empty stack. This deletes the local FinSim database and every payment in it. The sample banks hold balances in memory and return to $1,000 and $100.</p>

@@ -163,6 +163,18 @@ const AVAILABLE_M2 = [
     refText: "#213 / #314 / #561 / #564 / #568 / #570–#573",
     extra: { label: "authorizations.md", href: `${REPO_BLOB}/docs/architecture/authorizations.md` },
   },
+  {
+    label: "Cockpit follows Live run changes, saves and restores snapshots, reports rejected presets and keeps separate retry keys for card requests",
+    href: `${REPO_PULLS}/579`,
+    refText: "#575 / #578–#581",
+    extra: { label: "Cockpit guide", href: `${REPO_BLOB}/web/README.md` },
+  },
+  {
+    label: "Guidance for uncertain payment outcomes and V21 checks on the fault rule instance when reserving or returning a count",
+    href: `${REPO_PULLS}/584`,
+    refText: "#583 / #584",
+    extra: { label: "Retry guidance", href: "/docs/unknown-reconciliation" },
+  },
 ];
 
 const INTERFACES = [
@@ -187,7 +199,7 @@ const ACCEPTED_DESIGNS = [
     extra: { label: "ADR 0006 accepted (#260)", href: `${REPO_BLOB}/docs/adr/0006-ledger-read-api.md` },
   },
   {
-    label: "Optional ACCOUNT_INQUIRY participant capability and balance inquiry API",
+    label: "Sample-bank, verifier and scenario support for ACCOUNT_INQUIRY (contract and registry shipped in #552 and #553)",
     href: `${REPO_ISSUES}/171`,
     refText: "#171",
     extra: { label: "ADR 0009 accepted (#341)", href: `${REPO_BLOB}/docs/adr/0009-optional-account-inquiry-capability.md` },
@@ -195,6 +207,10 @@ const ACCEPTED_DESIGNS = [
 ];
 
 const PLANNED_M2 = [
+  { label: "Record both duplicate deliveries in the trace", href: `${REPO_ISSUES}/115`, refText: "#115" },
+  { label: "Export a reproducible scenario for sharing across sessions", href: `${REPO_ISSUES}/317`, refText: "#317" },
+  { label: "Verify keyboard and screen reader access to walkthroughs, mode controls and payment feedback", href: `${REPO_ISSUES}/318`, refText: "#318" },
+  { label: "Bound snapshot and sample-bank state while preserving replay evidence", href: `${REPO_ISSUES}/328`, refText: "#328" },
   { label: "Cockpit scenario import and replay comparison", href: `${REPO_ISSUES}/201`, refText: "#201" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
   { label: "Interactive Cockpit ledger & balance inspector (core ledger shipped in #258; Live view depends on #171 and #172)", href: `${REPO_ISSUES}/211`, refText: "#211" },
@@ -253,6 +269,12 @@ export default function RoadmapPage() {
               <code className="font-mono text-[var(--ink)]">FINSIM_ADMIN_TOKEN</code> (#388). See the{" "}
               <a href={`${REPO_BLOB}/docs/known-limitations.md`} className="underline">known limitations</a>.</p>
             <p>Milestone 1 is complete. Milestone 2 is active. Milestone 3 remains planned.</p>
+            <p>
+              A separate release risk is tracked in{" "}
+              <a className="underline" href={`${REPO_ISSUES}/585`}>#585</a>.
+              A payment worker can resume after recovery has taken over and duplicate a financial effect.
+              This issue is outside the 38 tracker items.
+            </p>
           </section>
           <div>
             <h2 className="type-heading text-[var(--emerald)]">
@@ -303,7 +325,7 @@ export default function RoadmapPage() {
 
           <div>
             <h2 className="type-heading text-[var(--amber)]">
-              Accepted design awaiting implementation
+              Accepted designs with implementation work remaining
             </h2>
             <ul className="mt-5 border-t border-[var(--border-strong)] divide-y divide-[var(--border)]">
               {ACCEPTED_DESIGNS.map((item) => (
@@ -371,7 +393,7 @@ export default function RoadmapPage() {
               >
                 Milestone 2 Master Tracker #300
               </a>{" "}
-              (<strong>27/38 — 71.1%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
+              (<strong>28/38 — 73.7%</strong> complete as of 1 January 2027). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
               <a
                 href={`${REPO_ISSUES}/450`}
                 target="_blank"

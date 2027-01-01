@@ -80,6 +80,19 @@ export default function UnknownReconciliationPage() {
 
       <section className="space-y-3">
         <h2 className="type-heading">Read the trace before acting</h2>
+        <p>
+          A <code>409 CONCURRENT_MODIFICATION</code> leaves the outcome uncertain. Check the original transfer.
+          If you retry a keyed payment, keep the payload, key and simulation run unchanged.
+          After a reset or restore the same key can start a new payment.
+        </p>
+        <p>
+          For a stale <code>IN_PROGRESS</code> transfer, first confirm the original worker has stopped.
+          If it can still act, pause recovery and preserve the trace and journal evidence.
+          See the{" "}
+          <a className="underline" href={`${REPO_BLOB}/docs/known-limitations.md#stale-payment-recovery`}>
+            concurrent recovery risk (#585)
+          </a>.
+        </p>
         <p>Save the transaction ID. For an uncertain debit, check the sender first. For a confirmed debit with a missing credit reply, check the recipient. Resolve uses the existing transfer. A new key can start a separate payment.</p>
         <p>Try the <a className="underline" href="/quickstart#demo">lost credit exercise</a>. Expect UNKNOWN, then a successful status lookup and COMPLETED. The recipient balance stays at $550 after resolution in a fresh Demo tab.</p>
         <p>

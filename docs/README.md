@@ -1,6 +1,6 @@
 # FinSim Documentation Index
 
-Central guide to FinSim documentation organized by **status** and **audience**.
+As of 1 January 2027, [Milestone 2 tracker #300](https://github.com/mhnuk2007/finsim/issues/300) has **28 of 38 items complete (73.7%)**. The [roadmap](roadmap.md) lists the ten remaining items. Before testing concurrent recovery, read the [stale payment warning](known-limitations.md#stale-payment-recovery) ([#585](https://github.com/mhnuk2007/finsim/issues/585)).
 
 > **Status key:**
 > - **Implemented** — Describes behavior running on `main` today.

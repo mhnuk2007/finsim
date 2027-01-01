@@ -394,7 +394,7 @@ Expect a timeout, a status lookup confirming the existing credit and `COMPLETED`
 
 If the transfer remains `UNKNOWN`, check bank health and [the decision table](adr/0001-resolving-unknown-transfers.md). A CLI transfer without `--idempotency-key` generates a new key. Use the original ID to reconcile. The one-use rule expires after matching. If you cancel beforehand, use `finsim fault remove` with the unused rule ID from `finsim fault list`.
 
-Send the same payment again, with its key.
+Once the transfer is `COMPLETED`, repeat the identical command in the **same simulation run**. After a reset or restore, the same key can start a new payment. If you receive `409 CONCURRENT_MODIFICATION`, retrieve the original transfer and check the [recovery warning](known-limitations.md#stale-payment-recovery) before acting.
 
 ```bash
 finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 50.00 --currency USD --reference LOST-ACK --idempotency-key LOST-ACK-0001 --json

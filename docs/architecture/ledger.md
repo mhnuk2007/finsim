@@ -37,6 +37,8 @@ The ledger records platform effects by simulation run. Participant account balan
 - **Hold Lifecycle (`placeHold`, `releaseHold`, `captureHold`):** Placing or releasing an authorization hold updates `reserved_balance` without touching `settled_balance`. Capturing a hold atomically releases the held amount (plus any unused `releaseRemainder`) and writes a balanced `HOLD_CAPTURE` journal entry.
 - **Debits on their way (`admitDebit`, `PendingDebits`):** A participant applies a debit before the ledger posts it. `admitDebit` stores the transfer in the transaction that checks the account, under the account's row lock, and commits before the call. Until the debit is posted or rejected, `placeHold` and the check of another debit beside a hold subtract it from `available_balance`. A debit counts while its transfer is neither `COMPLETED` nor `REJECTED` and has no `:debit` or `:settle` entry, so it also counts after a lost answer or a restart: while it is `UNKNOWN`, a hold that needs its funds gets `422 INSUFFICIENT_AVAILABLE_BALANCE`. `reserved_balance` holds authorizations only. A capture is not counted, since it uses its own hold, and an account without a hold leaves the decision to its participant.
 
+**Balanced entries can still represent a duplicate payment.** The original request can post `:settle` after recovery posts `:debit` and `:credit`. Those keys are distinct. Compare postings and account changes for the same run and transaction when checking [stale payment recovery](../known-limitations.md#stale-payment-recovery).
+
 ## 4. Run-Scoped Lineage (`simulation_run_id`) & `FIXTURE_EQUITY`
 
 Per **ADR 0005** (`#32`) coordination:

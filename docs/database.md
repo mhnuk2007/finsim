@@ -28,7 +28,7 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-registry/src/main/resources/db/migration/V18__add_account_inquiry_capability.sql` expands `chk_registry_institution_capabilities_capability` to allow the optional `ACCOUNT_INQUIRY` capability without modifying existing registrations ([ADR 0009](adr/0009-optional-account-inquiry-capability.md), `#171` Phase 2).
   - `finsim-api/src/main/resources/db/migration/V19__seal_restored_journal_entries.sql` replaces the function of `trg_journal_postings_entry_unsealed`, so that journal entries stay sealed after `pg_restore` into a fresh cluster ([#563](https://github.com/mhnuk2007/finsim/issues/563)).
   - `finsim-api/src/main/resources/db/migration/V20__transfer_pending_debit_index.sql` adds `idx_transfers_pending_debits`, a partial index on the unresolved transfers of each source account ([#564](https://github.com/mhnuk2007/finsim/issues/564)).
-  - `finsim-api/src/main/resources/db/migration/V21__fault_rule_instance_id.sql` adds `fault_rules.instance_id`, a random value for each row, since a restored rule has the ID of the one it replaces. An unsaved `times` count goes back only to the row it came from ([#99](https://github.com/mhnuk2007/finsim/issues/99)).
+  - `finsim-api/src/main/resources/db/migration/V21__fault_rule_instance_id.sql` adds `fault_rules.instance_id`, a random value for each row, since a restored rule has the ID of the one it replaces. Reservation and compensation both match `(id, instance_id)`. If the selected row was replaced before reservation, evaluation retries against the current rules ([#99](https://github.com/mhnuk2007/finsim/issues/99)).
   - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, `V14`, `V15`, `V16`, `V17`, `V18`, `V19`, `V20`, `V21`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -115,6 +115,7 @@ Simulation rules injected dynamically to simulate real-world network anomalies.
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | `VARCHAR(64)` | `PRIMARY KEY` | Unique rule identifier |
+| `instance_id` | `UUID` | `NOT NULL DEFAULT gen_random_uuid()` | V21 identity for this row. Each restore creates a fresh value even when the rule ID and registration order are identical. |
 | `registration_order` | `BIGINT` | `NOT NULL` | Ascending evaluation order, with `id` as final tie-breaker |
 | `target_institution` | `VARCHAR(64)` | `NOT NULL` | Target institution slug to intercept |
 | `fault_type` | `VARCHAR(32)` | `NOT NULL` | `DELAY`, `TIMEOUT`, or `DUPLICATE_DELIVERY` |
