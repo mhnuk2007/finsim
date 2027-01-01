@@ -27,7 +27,7 @@ You write the institution, in any language. FinSim connects it, tests it, and sh
 
 Timeouts, duplicate requests, and uncertain outcomes are the hardest parts of payment engineering, and the parts most sandboxes hide. FinSim makes them reproducible:
 
-- **`UNKNOWN` is a real outcome.** A timeout leaves the result uncertain. Resolve the original transfer before retrying. When the sender confirms a debit and the recipient reports a missing credit, FinSim sends that credit with the original leg key.
+- **`UNKNOWN` is a real outcome.** A timeout leaves the result uncertain. Resolve the original transfer before retrying. After a confirmed debit, FinSim retries a missing credit with the original leg key only if the [store ID rules](docs/contract-v1.md#store-id) allow it. If the recipient has replaced its store, a missing record can leave the transfer `UNKNOWN` for manual review.
 - **Idempotency.** Repeat the original key and payload within a run to check for duplicate effects. A new key starts a separate request.
 - **Fault injection.** Delays, timeouts, and duplicate deliveries on demand.
 - **Trace.** Inspect stage changes, participant calls and injected faults. See [trace limitations](docs/known-limitations.md#what-to-check-in-the-cockpit).

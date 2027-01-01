@@ -106,20 +106,20 @@ CREATED → ACCEPTED → IN_PROGRESS → COMPLETED   (terminal)
 4. The transfer becomes `UNKNOWN` with `pendingAction: RETRY_CREDIT`. Retrying returns `409 RECONCILIATION_REQUIRED`.
 5. `POST /api/v1/transfers/{transactionId}/resolve` queries `bank-a` for the debit. Once the debit is confirmed, it queries `bank-b` for the credit.
    - If it already applied the credit, the transfer becomes `COMPLETED`.
-   - If it reports `404 LEG_NOT_FOUND` with a nonblank error message, FinSim re-sends the same `CREDIT` with the same `Idempotency-Key` once, then re-evaluates.
+   - If it returns `404 LEG_NOT_FOUND` with a nonblank message, FinSim applies the [store ID rules](#store-id). If the record is reliably absent, FinSim retries the same `CREDIT` once with the original `Idempotency-Key`. If FinSim saved a store ID and the reply omits it or returns an invalid or different ID, the transfer stays `UNKNOWN` with `needsManualReview: true` and FinSim sends nothing.
    - If it definitively rejected the credit, FinSim reverses the debit with a new `CREDIT` leg to `bank-a` (`transactionId` `<id>-rev`, `reversalOf` set). The transfer becomes `REJECTED` once the reversal completes.
    - If `bank-b` cannot be reached, the transfer stays `UNKNOWN`; call `resolve` again later.
 
 FinSim checks the transaction ID, direction and `SYNTHETIC` provenance on payment results from both POST and GET. An empty or malformed reply, a mismatched leg, or a 404 without the expected error body leaves the transfer `UNKNOWN`. Resolution stops without sending another debit, credit or reversal.
 
-For a lost debit reply, use the same order. If the source reports `404 LEG_NOT_FOUND`, stop before making a credit. If it confirms the debit and the destination reports a missing credit, send the credit with `<transactionId>-credit`. Compare the [four recovery cases](quickstart.md#recovery-cases) with [ADR 0001](adr/0001-resolving-unknown-transfers.md).
+For a lost debit reply, check the source first. A missing debit stops the credit. Apply the [same store ID rules](#store-id) before rejecting the transfer or retrying a missing credit. If the debit is confirmed and a credit retry is allowed, use `<transactionId>-credit`. Compare the [four recovery cases](quickstart.md#recovery-cases) with [ADR 0001](adr/0001-resolving-unknown-transfers.md).
 
 ### Pending reversals
 
 When `pendingAction` is `REVERSE_DEBIT`, resolution queries the **source** at `GET /finsim/v1/payments/{transactionId}-rev?leg=CREDIT`. It does not resume the destination credit. The reversal references the original transfer through `reversalOf`.
 
 - `COMPLETED` confirms the refund. The original transfer becomes `REJECTED` without another refund.
-- `404 LEG_NOT_FOUND` permits retrying the reversal with its original `<transactionId>-rev` key, unless it comes from [another store](#store-id).
+- Retry a missing reversal with its original `<transactionId>-rev` key only when `404 LEG_NOT_FOUND` passes the [store ID checks](#store-id).
 - `ACCEPTED` or an unavailable status leaves the transfer `UNKNOWN`.
 - `REJECTED` leaves the transfer `UNKNOWN` with `needsManualReview: true`. Retain the rejection so later status queries return the same result. A rejected reversal is distinct from a missing one.
 
@@ -147,7 +147,7 @@ Some limits remain:
 - If a bank gets a new store between its last reply and the debit, FinSim saved the old ID. A debit that never arrived then needs a manual review too.
 - If a bank gets a new store after the lookup and before FinSim sends the leg again, the new store applies a credit once. It refuses a refund whose debit it does not know.
 - Transfers from before `V22`, and those of a bank that sent its first ID later, have no saved ID.
-- The same ID shows that the store is the same. It does not show that a delayed original request cannot arrive after the lookup. The stable idempotency keys cover that case: the bank applies the leg once.
+- A matching ID identifies the store that answered. An original request may still be in transit. Reusing the same key lets that store deduplicate two deliveries of the same leg. If recovery has already reversed or refunded the payment, the key cannot prevent a [late first delivery](known-limitations.md#stale-payment-recovery).
 
 All four sample banks send the header, each with a new ID on every start. `finsim verify` fails a participant that sends an invalid ID, changes it between two replies or leaves it out of some, and passes one that never sends an ID. The ATM flow does not use it yet, neither for the dispense nor for its payment legs.
 

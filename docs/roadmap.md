@@ -74,13 +74,15 @@ Issue list: [milestone-1-issues.md](milestone-1-issues.md) (`0` open `milestone-
 
 #### Related work outside the 38 tracker items
 
-The [replacement-host drill](restore-drill.md) verified database contents and journal totals. [#563](https://github.com/mhnuk2007/finsim/issues/563) tracks financial continuity after restore. The [recovery benchmark](https://github.com/mhnuk2007/finsim/issues/506) starts with lost credit requests and lost credit replies. [Posting attribution across replay](known-limitations.md#check-posting-identity-across-replay) is a later check.
+The [replacement-host drill](restore-drill.md) verified database contents and journal totals. [#563](https://github.com/mhnuk2007/finsim/issues/563) tracks financial continuity after restore. With migration `V22`, FinSim records the banks’ [store IDs](contract-v1.md#store-id) before the debit ([#588](https://github.com/mhnuk2007/finsim/pull/588)). When a replacement bank reports a missing leg under a different ID, the transfer stays `UNKNOWN` for manual review. All four sample banks now identify their stores, and `finsim verify` checks header consistency when a participant supplies an ID ([#589](https://github.com/mhnuk2007/finsim/pull/589)).
+
+The [recovery benchmark](https://github.com/mhnuk2007/finsim/issues/506) starts with lost credit requests and lost credit replies. [Posting attribution across replay](known-limitations.md#check-posting-identity-across-replay) is a later check.
 
 [Depleted fault rules](architecture/fault-load.md#used-up-rules-left-out-of-the-query) no longer load for an outbound call ([#566](https://github.com/mhnuk2007/finsim/issues/566)).
 
 The build compares documented controls with Spring MVC routes ([#576](https://github.com/mhnuk2007/finsim/pull/576)). Fault evaluation now checks the same rule instance when reserving and returning a count ([#584](https://github.com/mhnuk2007/finsim/pull/584), V21). Recovery after process termination remains open in [#99](https://github.com/mhnuk2007/finsim/issues/99).
 
-**Concurrent recovery** — [#583](https://github.com/mhnuk2007/finsim/pull/583) closed [#582](https://github.com/mhnuk2007/finsim/issues/582) by distinguishing an uncertain outcome (`409 CONCURRENT_MODIFICATION`) from a conflicting request body. [#585](https://github.com/mhnuk2007/finsim/issues/585) lets a request move money or cash only while it owns the transfer, so an overtaken request no longer posts a second settlement or dispenses after a compensation. [Two cases of a late call](known-limitations.md#stale-payment-recovery) remain. Both issues are outside the 38 items.
+**Concurrent recovery** — [#583](https://github.com/mhnuk2007/finsim/pull/583) closed [#582](https://github.com/mhnuk2007/finsim/issues/582) by distinguishing an uncertain outcome (`409 CONCURRENT_MODIFICATION`) from a conflicting request body. [#587](https://github.com/mhnuk2007/finsim/pull/587) addressed [#585](https://github.com/mhnuk2007/finsim/issues/585) by checking ownership before dispatch and posting. A request that loses ownership cannot initiate another settlement or dispense. [Two cases of a late call](known-limitations.md#stale-payment-recovery) remain. Both issues are outside the 38 items.
 
 ### M3: Disputes, reconciliation, replay
 - **Disputes and chargebacks** as a sibling aggregate that never mutates the original payment. Scheme-specific reason codes, deadlines on the virtual clock, representment, arbitration. Scheme rules are synthetic.

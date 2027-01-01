@@ -73,7 +73,8 @@ paths:
       summary: Apply one leg (debit or credit) of a payment at this institution.
       description: |
         FinSim sends a DEBIT to the source institution and a CREDIT to the destination institution.
-        The same `Idempotency-Key` with the same body returns the original response.
+        Replaying a successful leg with the same `Idempotency-Key` and body returns 200
+        with the original result. Replaying a business rejection returns the same 422 error.
         The same key with a different body returns 409.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -84,7 +85,7 @@ paths:
             schema: { $ref: "#/components/schemas/PaymentLegRequest" }
       responses:
         "200":
-          description: Replay of an earlier identical request; original result returned.
+          description: Successful payment leg replayed with the same key and body.
           headers:
             FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
@@ -102,7 +103,7 @@ paths:
         "409":
           $ref: "#/components/responses/IdempotencyConflict"
         "422":
-          description: Business rejection (for example account closed). Body carries a reason code.
+          description: Business rejection (for example, account closed). The error body carries `code` and `message`.
           headers:
             FinSim-Store-Id: { $ref: "#/components/headers/StoreId" }
           content:
@@ -481,9 +482,10 @@ paths:
       description: >-
         Returns a page of transfer summaries ordered by creation time and identifier descending. Defaults to the
         active simulation run. Pages are cut by offset, so a transfer added or removed above a page between two
-        requests moves its rows, and a client that reads several pages can see a transfer twice or miss one. To
-        notice that, start each later page on the last row of the page before (advance `offset` by `limit - 1`)
-        and check that its first transfer is still that one. If it is not, start again from `offset=0`.
+        requests moves its rows, and a client that reads several pages can see a transfer twice or miss one.
+        For `limit > 1`, advance `offset` by `limit - 1` and compare the first transfer ID with the previous
+        page's last ID. Restart from `offset=0` on a mismatch. For `limit=1`, advance by one without overlap.
+        A matching boundary does not guarantee a consistent snapshot across requests.
       parameters:
         - { name: networkId, in: query, schema: { type: string }, description: Filter by network. }
         - { name: state, in: query, schema: { $ref: "#/components/schemas/TransferState" }, description: Filter by state. }

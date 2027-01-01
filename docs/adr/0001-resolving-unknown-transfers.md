@@ -23,7 +23,7 @@ Constraints from the locked rules:
 
 `resolve` uses **forward recovery first, backward recovery only on a definitive rejection.** It never guesses.
 
-For each `resolve` call, FinSim queries the status of each leg with `GET /finsim/v1/payments/{transactionId}?leg=...` and applies this table:
+For each `resolve` call, FinSim queries leg status with `GET /finsim/v1/payments/{transactionId}?leg=...`. Apply the [store ID rules](#replaced-stores) before acting on any `404 LEG_NOT_FOUND`. If those rules require manual review, skip the rejection and retry rows below.
 
 | Debit leg at source | Credit leg at destination | Action | Result |
 |---|---|---|---|
@@ -33,7 +33,7 @@ For each `resolve` call, FinSim queries the status of each leg with `GET /finsim
 | `COMPLETED` | not found (`404`) | The credit never arrived. Re-send the same `CREDIT` once with the **same** `Idempotency-Key`. | Re-evaluate from the response: `COMPLETED`, `REJECTED` (see next row), or still `UNKNOWN` |
 | `COMPLETED` | `REJECTED` | Destination definitively refused. Reverse the debit (see below). | `REJECTED` with the destination's reason code, emitted by `DESTINATION`, after the reversal completes |
 | `COMPLETED` | `ACCEPTED` (not yet `COMPLETED`) | Destination is still processing. | stays `UNKNOWN` |
-| any leg not found (`404`), and the store is not proven to be the one from before the debit (see [below](#replaced-stores)) | | The store that could tell may be gone. Nothing is sent. | stays `UNKNOWN` with its `pendingAction`, flagged `needsManualReview` |
+| any missing leg that requires [manual review](#replaced-stores) | | The store that could tell may be gone. Nothing is sent. | stays `UNKNOWN` with its `pendingAction`, flagged `needsManualReview` |
 | any leg query times out or errors | | Cannot decide. | stays `UNKNOWN`; `resolve` can be called again |
 
 ### The reversal
@@ -50,16 +50,22 @@ A bank that lost its store answers `404` for a leg that it had applied. Taken as
 - A missing leg counts as never received only if the reply carries the saved ID. Another ID, none, or an invalid one leads to a manual review.
 - Without a saved ID, a missing leg counts as never received only if the bank has never sent an ID. This covers banks without store IDs. Once a bank has sent one, a later reply without it does not bring the old rule back, also after a restart of the API, and transfers from before its first ID need a manual review.
 - A leg that is found counts in any store, since it is the bank's own record. The trace shows the ID of each reply.
-- FinSim asks a bank for its ID only when it has heard nothing from it since the API started, outside any database transaction. A late reply of an earlier store does not replace the ID from a later call.
+- FinSim asks a bank for its ID only when it has heard nothing from it since the API started, outside any database transaction. A delayed response from an earlier call cannot overwrite a newer observation.
+
+#### Retrying the same leg
+
+Suppose the destination reports a missing credit and `resolve` retries it. Both attempts use the original credit key. If the bank accepts the first arrival, it applies one credit and recognizes the other attempt as a replay.
 
 A matching ID proves that the store is the same, not that a delayed original request can no longer arrive ([discussion 397](https://github.com/mhnuk2007/finsim/discussions/397)). Stable keys and the bank's idempotency cover that case, as before. The ATM flow of [ADR 0002](0002-atm-participant-and-partial-dispense.md) does not use store IDs yet. [Store ID](../contract-v1.md#store-id) lists the other limits.
+
+**Late first delivery.** If recovery [reverses or refunds a payment](../known-limitations.md#stale-payment-recovery) before the original operation reaches the participant, the participant may apply both. Each operation has its own key.
 
 ### Properties that always hold
 
 1. **Conservation:** across source and destination, total balance never changes except by completed transfers. After `resolve` reaches a terminal state, either both legs are applied (`COMPLETED`) or the net effect is zero (`REJECTED`).
 2. **`resolve` is idempotent:** calling it repeatedly, or concurrently, never applies a leg twice.
 3. **No terminal state without evidence:** `COMPLETED` and `REJECTED` after a timeout are reached only from a participant's reported status, never from FinSim's assumption.
-4. **Every step is traced:** each status query, re-send, and reversal appears as an event in the transfer's trace.
+4. **Trace evidence.** Each status query, re-send and reversal should appear in the trace. For simulated duplicate delivery, the first outbound call can still be missing ([#115](https://github.com/mhnuk2007/finsim/issues/115)).
 5. **One owner:** only the request that owns a transfer moves its money. See below.
 
 ### Who may move the money of a transfer
