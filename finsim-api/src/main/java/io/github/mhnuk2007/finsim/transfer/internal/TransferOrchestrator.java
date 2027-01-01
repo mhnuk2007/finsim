@@ -1082,9 +1082,31 @@ public class TransferOrchestrator {
               Thread.currentThread().interrupt();
             }
           }
-        } else if (decision.faultType() == FaultType.DUPLICATE_DELIVERY) {
-          participantClient.applyLeg(baseUrl, idempotencyKey, payload);
-        }
+          } else if (decision.faultType() == FaultType.DUPLICATE_DELIVERY) {
+  long firstStart = System.currentTimeMillis();
+  Instant firstCallAt = clock.instant();
+
+  PaymentCallOutcome firstOutcome =
+      participantClient.applyLeg(baseUrl, idempotencyKey, payload);
+
+  long firstDurationMs = System.currentTimeMillis() - firstStart;
+
+  if (traceRecorder != null) {
+    traceRecorder.recordOutboundCall(
+        transactionId,
+        stage,
+        targetInstitutionId,
+        payload,
+        firstOutcome,
+        firstDurationMs,
+        firstCallAt);
+  }
+          start = System.currentTimeMillis();
+          callAt = clock.instant();
+          
+          
+}
+        
       }
     }
 
