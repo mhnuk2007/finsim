@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionMode } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { BUILTIN_SCENARIOS, DEFAULT_BUILTIN_SCENARIO_ID } from "./builtinScenarios";
+import { runScenarioIsolated, type ScenarioExecutionResult } from "./scenarioExecutor";
 import { parseScenario } from "./scenarioParser";
 import {
   evaluateScenarioCapabilities,
@@ -69,6 +70,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     parseScenario(initialBuiltin.content, { format: "auto", activeNetworkId: networkId }),
   );
   const [validatedNetworkId, setValidatedNetworkId] = useState<string>(networkId);
+  const [executionResult, setExecutionResult] = useState<ScenarioExecutionResult | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
 
@@ -82,6 +84,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     });
     setLastValidation(result);
     setValidatedNetworkId(networkId);
+    setExecutionResult(null);
     setIsDirty(false);
     setStatusMessage(formatValidationAnnouncement(result, label));
   };
@@ -148,7 +151,19 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
   const warningIssues = (lastValidation?.issues ?? []).filter((i) => i.severity === "warning");
   const validatedScenario = !isDirty && lastValidation?.valid ? lastValidation.scenario : null;
   const capabilities = evaluateScenarioCapabilities(mode, validatedScenario);
-  const canExecuteNow = false; // Phase 2 enables isolated Demo execution; Live awaits backend orchestration.
+  const canExecuteNow = mode === "demo" && validatedScenario !== null;
+
+  const handleRunIsolated = () => {
+    if (!canExecuteNow || !validatedScenario) return;
+    const result = runScenarioIsolated(validatedScenario);
+    setExecutionResult(result);
+    const failedAssertions = result.assertions.filter((a) => !a.passed).length;
+    setStatusMessage(
+      result.passed
+        ? `Isolated Demo run passed for ${result.scenarioName}: ${result.steps.length} step${result.steps.length === 1 ? "" : "s"}, ${result.assertions.length} assertion${result.assertions.length === 1 ? "" : "s"} passed. Active Demo session unchanged.`
+        : `Isolated Demo run failed for ${result.scenarioName}: ${failedAssertions} assertion${failedAssertions === 1 ? "" : "s"} failed. Active Demo session unchanged.`,
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -170,23 +185,25 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 finsim/scenario/v1
               </span>
               <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 dark:text-sky-300">
-                Phase 1: Load &amp; Validate
+                Phase 2: Isolated Demo Execution
               </span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Load a built-in fixture or paste custom YAML/JSON to validate structure, decimal money
-              strings, fault rules, steps, and assertions. Loading or validating never executes a
-              transfer or modifies your active {mode === "demo" ? "Demo" : "Live"} session.
+              Load a built-in fixture or paste custom YAML/JSON to validate and run steps
+              sequentially inside a fresh isolated in-memory environment. Running here never
+              modifies your active {mode === "demo" ? "Demo" : "Live"} session, balances,
+              transfers, or fault rules.
             </p>
           </div>
           <button
             type="button"
             disabled={!canExecuteNow}
+            onClick={handleRunIsolated}
             aria-describedby="scenario-run-disabled-note"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white opacity-60 dark:bg-signal-500 dark:text-slate-950"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition motion-reduce:transition-none hover:bg-signal-500 focus:outline-none focus:ring-2 focus:ring-signal-500 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            Run Scenario (Phase 2)
+            Run in Isolated Demo
           </button>
         </div>
         <p
@@ -196,8 +213,10 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
           <span>
             {mode === "live"
-              ? "Execution is disabled: Live API scenario orchestration is not yet available. Run this scenario locally with the FinSim CLI (`finsim scenario run`)."
-              : "Execution is disabled in Phase 1: isolated Demo execution and replay diffing arrive in Phases 2 and 3. Explicit user confirmation will be required before any scenario runs."}
+              ? "Execution is disabled: Live API scenario orchestration is not yet available. Switch to Demo Mode to run an isolated preview, or use `finsim scenario run` in the CLI."
+              : !validatedScenario
+                ? "Validate a scenario definition to enable isolated Demo execution. No scenario runs automatically on load, edit, or upload."
+                : "Runs sequentially from a fresh isolated in-memory state. Your active Demo session, balances, transfers, and fault rules remain untouched. Normalized replay comparison arrives in Phase 3."}
           </span>
         </p>
       </section>
@@ -238,6 +257,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                     inputGenerationRef.current += 1;
                     setSelectedBuiltinId("custom");
                     setSourceLabel("Custom input");
+                    setExecutionResult(null);
                     setIsDirty(true);
                     setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
                     return;
@@ -265,6 +285,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                   const nextFormat = e.target.value as ScenarioInputFormat;
                   inputGenerationRef.current += 1;
                   setFormat(nextFormat);
+                  setExecutionResult(null);
                   setIsDirty(true);
                   setStatusMessage(
                     "Input format changed. Select Validate Scenario to re-validate.",
@@ -341,6 +362,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 setRawContent(e.target.value);
                 setSelectedBuiltinId("custom");
                 setSourceLabel("Custom input");
+                setExecutionResult(null);
                 setIsDirty(true);
                 setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
               }}
@@ -627,6 +649,185 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
           </section>
         </div>
       </div>
+
+      {executionResult && (
+        <section
+          aria-labelledby="execution-result-heading"
+          className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3
+                id="execution-result-heading"
+                className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
+              >
+                Isolated Demo Run Result — {executionResult.scenarioName}
+              </h3>
+              <p className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                Seed {executionResult.seed} · Virtual clock: {executionResult.startedVirtualTime} →{" "}
+                {executionResult.finalVirtualTime} · Active Demo session unchanged
+              </p>
+            </div>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold",
+                executionResult.passed
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+                  : "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
+              )}
+            >
+              {executionResult.passed ? (
+                <>
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  PASS
+                </>
+              ) : (
+                <>
+                  <XCircle className="h-3 w-3" aria-hidden="true" />
+                  FAIL ({executionResult.failures.length})
+                </>
+              )}
+            </span>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Step Outcomes ({executionResult.steps.length})
+              </h4>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-[11px]">
+                  <thead className="border-b border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400">
+                    <tr>
+                      <th className="py-1.5 pr-2">Step</th>
+                      <th className="py-1.5 pr-2">Action</th>
+                      <th className="py-1.5 pr-2">Expected</th>
+                      <th className="py-1.5 pr-2">Actual</th>
+                      <th className="py-1.5 text-right">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {executionResult.steps.map((s) => (
+                      <tr key={s.step}>
+                        <td className="py-1.5 pr-2">{s.step}</td>
+                        <td className="py-1.5 pr-2 font-semibold">{s.action}</td>
+                        <td className="py-1.5 pr-2 text-slate-600 dark:text-slate-400">
+                          {s.expectedState ?? "—"}
+                          {s.expectedPendingAction ? ` (${s.expectedPendingAction})` : ""}
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          {s.state}
+                          {s.pendingAction !== "NONE" ? ` (${s.pendingAction})` : ""}
+                          {s.reasonCode ? ` [${s.reasonCode}]` : ""}
+                        </td>
+                        <td className="py-1.5 text-right font-semibold">
+                          <span
+                            className={
+                              s.passed
+                                ? "text-emerald-800 dark:text-emerald-300"
+                                : "text-rose-800 dark:text-rose-300"
+                            }
+                          >
+                            {s.passed ? "PASS" : "FAIL"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Final Balances ({executionResult.balances.length})
+              </h4>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-[11px]">
+                  <thead className="border-b border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400">
+                    <tr>
+                      <th className="py-1.5 pr-2">Account</th>
+                      <th className="py-1.5 pr-2">Initial</th>
+                      <th className="py-1.5 pr-2">Expected</th>
+                      <th className="py-1.5 pr-2">Actual</th>
+                      <th className="py-1.5 text-right">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {executionResult.balances.map((b) => (
+                      <tr key={b.account}>
+                        <td className="py-1.5 pr-2 font-semibold">{b.account}</td>
+                        <td className="tabular-nums py-1.5 pr-2 text-slate-600 dark:text-slate-400">
+                          {b.currency} {b.initialBalance}
+                        </td>
+                        <td className="tabular-nums py-1.5 pr-2 text-slate-600 dark:text-slate-400">
+                          {b.expectedBalance ? `${b.currency} ${b.expectedBalance}` : "—"}
+                        </td>
+                        <td className="tabular-nums py-1.5 pr-2">
+                          {b.currency} {b.actualBalance}
+                        </td>
+                        <td className="py-1.5 text-right font-semibold">
+                          <span
+                            className={
+                              b.passed
+                                ? "text-emerald-800 dark:text-emerald-300"
+                                : "text-rose-800 dark:text-rose-300"
+                            }
+                          >
+                            {b.expectedBalance ? (b.passed ? "PASS" : "FAIL") : "INFO"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {executionResult.assertions.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Assertions ({executionResult.assertions.filter((a) => a.passed).length}/
+                {executionResult.assertions.length} passed)
+              </h4>
+              <ul className="space-y-1">
+                {executionResult.assertions.map((a, idx) => (
+                  <li
+                    key={`${a.kind}-${a.label}-${idx}`}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1.5 font-mono text-[11px]",
+                      a.passed
+                        ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-900 dark:text-emerald-200"
+                        : "border-rose-500/30 bg-rose-500/10 text-rose-900 dark:text-rose-200",
+                    )}
+                  >
+                    <strong>[{a.passed ? "PASS" : "FAIL"}]</strong> {a.label} — expected:{" "}
+                    {a.expected}, actual: {a.actual}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <details className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
+            <summary className="cursor-pointer font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-signal-500 dark:text-slate-200">
+              Recorded Trace Events ({executionResult.trace.length})
+            </summary>
+            <ol className="mt-2 space-y-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+              {executionResult.trace.map((evt) => (
+                <li key={evt.sequence}>
+                  #{evt.sequence} [{evt.kind}] {evt.stage}
+                  {evt.target ? ` → ${evt.target}` : ""}
+                  {evt.faultId ? ` (fault=${evt.faultId})` : ""}
+                  {evt.toState ? ` ${evt.fromState ?? "∅"}→${evt.toState}` : ""}
+                  <span className="text-slate-500 dark:text-slate-400"> @ {evt.virtualAt}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        </section>
+      )}
     </div>
   );
 }

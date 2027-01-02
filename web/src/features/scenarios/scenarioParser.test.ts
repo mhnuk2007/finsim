@@ -342,7 +342,7 @@ describe("scenarioParser (finsim/scenario/v1)", () => {
 
     const demoCaps = evaluateScenarioCapabilities("demo", parsed.scenario);
     expect(demoCaps.find((c) => c.id === "schema-validation")?.status).toBe("supported");
-    expect(demoCaps.find((c) => c.id === "demo-execution")?.status).toBe("planned");
+    expect(demoCaps.find((c) => c.id === "demo-execution")?.status).toBe("supported");
     expect(demoCaps.find((c) => c.id === "replay-comparison")?.status).toBe("planned");
     expect(demoCaps.find((c) => c.id === "virtual-clock-steps")?.status).toBe("planned");
 

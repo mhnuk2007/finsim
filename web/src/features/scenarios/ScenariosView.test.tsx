@@ -48,7 +48,8 @@ function makeScenarioJson(name: string, extra: Record<string, unknown> = {}) {
 }
 
 describe("ScenariosView (Phase 1)", () => {
-  it("loads the built-in lost-credit fixture and keeps execution explicitly disabled", () => {
+  it("loads the built-in lost-credit fixture and enables isolated Demo execution", async () => {
+    const user = userEvent.setup();
     render(<ScenariosView mode="demo" networkId="sandbox" />);
 
     expect(screen.getByRole("heading", { name: "Scenario Runner" })).toBeInTheDocument();
@@ -57,9 +58,28 @@ describe("ScenariosView (Phase 1)", () => {
     expect(within(validationRegion).getByText("lost-credit-timeout-and-recovery")).toBeInTheDocument();
     expect(within(validationRegion).getByText("fault-timeout-bank-b-credit")).toBeInTheDocument();
 
-    const runButton = screen.getByRole("button", { name: "Run Scenario (Phase 2)" });
-    expect(runButton).toBeDisabled();
-    expect(runButton).toHaveAccessibleDescription(/Execution is disabled in Phase 1/);
+    const runButton = screen.getByRole("button", { name: "Run in Isolated Demo" });
+    expect(runButton).toBeEnabled();
+    expect(runButton).toHaveAccessibleDescription(/fresh isolated in-memory state/);
+
+    await user.click(runButton);
+
+    const runRegion = await screen.findByRole("region", {
+      name: /Isolated Demo Run Result — lost-credit-timeout-and-recovery/,
+    });
+    expect(within(runRegion).getAllByText("PASS").length).toBeGreaterThanOrEqual(5);
+    expect(within(runRegion).getAllByText("USD 450.00").length).toBe(2);
+    expect(within(runRegion).getAllByText("USD 150.00").length).toBe(2);
+    expect(within(runRegion).getByText("Assertions (8/8 passed)")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Active Demo session unchanged");
+
+    // Editing clears the stale execution result immediately.
+    fireEvent.change(screen.getByLabelText(/Scenario YAML or JSON/), {
+      target: { value: makeScenarioJson("edited-after-run") },
+    });
+    expect(
+      screen.queryByRole("region", { name: /Isolated Demo Run Result/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("marks edits as unvalidated and announces validation errors on explicit click", async () => {
@@ -137,6 +157,7 @@ describe("ScenariosView (Phase 1)", () => {
 
     render(<ScenariosView mode="live" networkId="sandbox" />);
     expect(screen.getByText("UNSUPPORTED")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run in Isolated Demo" })).toBeDisabled();
     expect(
       screen.getByText(/Live API does not yet expose a scenario orchestration endpoint/),
     ).toBeInTheDocument();

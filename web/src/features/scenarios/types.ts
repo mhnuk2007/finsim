@@ -169,8 +169,11 @@ export function evaluateScenarioCapabilities(
     {
       id: "demo-execution",
       label: "Isolated Demo execution",
-      status: "planned",
-      detail: "Planned for Phase 2: runs supported steps sequentially from a fresh isolated state without altering your active Demo session.",
+      status: mode === "demo" ? "supported" : "planned",
+      detail:
+        mode === "demo"
+          ? "Runs supported steps sequentially from a fresh isolated in-memory state without altering your active Demo session, balances, transfers, or fault rules."
+          : "Available in Demo Mode. Switch to Demo Mode to run an isolated preview without touching Live API state.",
     },
     {
       id: "replay-comparison",
