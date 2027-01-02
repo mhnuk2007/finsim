@@ -51,6 +51,7 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | Document | Status | Purpose |
 |---|---|---|
 | [good-first-issues.md](good-first-issues.md) | Active | Onboarding guide to starter and `help wanted` issues |
+| [frontend-review-checklist.md](frontend-review-checklist.md) | Proposed ([#500](https://github.com/mhnuk2007/finsim/discussions/500)) | Reusable frontend review checklist for `web/`, contract integration, and affected site changes (complements [#508](https://github.com/mhnuk2007/finsim/issues/508)) |
 | [maintainer-program.md](maintainer-program.md) | Under consultation ([`#427`](https://github.com/mhnuk2007/finsim/issues/427), through **2027-01-03**) | Volunteer maintainer roles, eligibility, and 60-day associate trial |
 | [milestone-1-issues.md](milestone-1-issues.md) | Historical | Completed Milestone 1 issue list |
 
