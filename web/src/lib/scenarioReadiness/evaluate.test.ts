@@ -6,10 +6,19 @@ describe("portable readiness fixtures", () => {
   it.each(fixtures)("$id", ({ input, expected }) => {
     const result = evaluateReadiness(input);
     expect(result).toMatchObject({ status: expected.status, canExecute: expected.canExecute, verification: expected.verification, advisory: true });
-    expect(result.reasons.map(({ code, purpose, requirementId }) => ({ code, purpose, requirementId }))).toEqual(expected.reasons);
+    expect(result.reasons).toEqual(expected.reasons);
     if ("validationCode" in expected) {
       expect(result.status).toBe("INVALID_INPUT");
-      if (result.status === "INVALID_INPUT") expect(result.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: expected.validationCode })]));
+      if (result.status === "INVALID_INPUT") {
+        expect(result.issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              code: expected.validationCode,
+              ...("validationPath" in expected ? { path: expected.validationPath } : {}),
+            }),
+          ]),
+        );
+      }
     }
   });
 });

@@ -23,6 +23,7 @@ export function validateReadinessInput(raw: unknown): ValidationResult {
   const version = (v: unknown, expected: string, path: string) => { if (v !== expected) issue(path, "VERSION_UNSUPPORTED"); };
   function scope(v: unknown, path: string): v is Scope {
     if (!object(v) || (v.kind !== "platform" && v.kind !== "participant")) { issue(path); return false; }
+    if (v.kind === "platform" && Object.hasOwn(v, "participantId")) { issue(path + ".participantId"); return false; }
     if (v.kind === "participant" && !text(v.participantId)) { issue(path + ".participantId"); return false; }
     return true;
   }

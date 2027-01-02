@@ -1,8 +1,8 @@
 # FinSim Scenario Readiness Evaluator (experimental v0.1)
 
-**Discussion:** [#499 — Website and Cockpit](https://github.com/mhnuk2007/finsim/discussions/499)  
-**Related:** [#201 Scenario Runner](https://github.com/mhnuk2007/finsim/issues/201), [#494 proposed frontend roadmap](https://github.com/mhnuk2007/finsim/pull/494)  
-**Reference baseline:** main `579c81e94453c6bb37b691fea0ee82ac8ac62a57`, checked 2 January 2027.
+- **Discussion:** [#499 — Website and Cockpit](https://github.com/mhnuk2007/finsim/discussions/499)
+- **Related:** [#201 Scenario Runner](https://github.com/mhnuk2007/finsim/issues/201), [#494 proposed frontend roadmap](https://github.com/mhnuk2007/finsim/pull/494)
+- **Reference baseline:** main `579c81e94453c6bb37b691fea0ee82ac8ac62a57`, checked 2 January 2027.
 
 A small pure TypeScript preflight evaluator. It answers whether a scenario appears executable in a given environment, and whether required verification observations appear obtainable. It never executes a payment, authorizes dispatch, determines a financial outcome, or modifies the scenario runner. No runtime dependencies.
 
@@ -44,8 +44,8 @@ A context binds mode, opaque endpoint ID (no credentials), network, run identity
 ## API
 
 ```ts
-import { evaluateReadiness, validateReadinessInput } from "./src/index.js";
-import type { ReadinessInput, ReadinessResult } from "./src/index.js";
+import { evaluateReadiness, validateReadinessInput } from "./index.js";
+import type { ReadinessInput, ReadinessResult } from "./index.js";
 
 function preview(input: ReadinessInput): ReadinessResult {
   return evaluateReadiness(input);
@@ -92,7 +92,7 @@ If Bank B advertises ACCOUNT_CREDIT and supports its required recovery queries b
 
 ## Fixtures and tests
 
-- `fixtures/readiness-cases.json`: 21 complete JSON input/expected-output cases, portable across TypeScript/Java/CLI implementations after agreement on schema semantics; no runtime fixture generator needed.
+- `fixtures/readiness-cases.json`: 25 complete JSON input/expected-output cases, portable across TypeScript/Java/CLI implementations after agreement on schema semantics; no runtime fixture generator needed.
 - `fixtures/lost-credit-requirements.json`: illustrative manifest for discussion review.
 - `evaluate.test.ts`: table-driven cases and additional adversarial/invariant tests.
 

@@ -470,8 +470,12 @@
       "reasons": [
         {
           "code": "PLATFORM_CAPABILITY_MISSING",
+          "purpose": "execution",
           "requirementId": "resolve",
-          "purpose": "execution"
+          "scope": {
+            "kind": "platform"
+          },
+          "capability": "RESOLVE"
         }
       ]
     }
@@ -711,8 +715,13 @@
       "reasons": [
         {
           "code": "PARTICIPANT_CAPABILITY_MISSING",
+          "purpose": "execution",
           "requirementId": "destination-credit",
-          "purpose": "execution"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_CREDIT"
         }
       ]
     }
@@ -953,8 +962,13 @@
       "reasons": [
         {
           "code": "CAPABILITY_UNAVAILABLE",
+          "purpose": "execution",
           "requirementId": "destination-credit",
-          "purpose": "execution"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_CREDIT"
         }
       ]
     }
@@ -1194,8 +1208,13 @@
       "reasons": [
         {
           "code": "PARTICIPANT_CAPABILITY_MISSING",
+          "purpose": "verification",
           "requirementId": "destination-balance",
-          "purpose": "verification"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_INQUIRY"
         }
       ]
     }
@@ -1436,8 +1455,12 @@
       "reasons": [
         {
           "code": "CAPABILITY_UNAVAILABLE",
+          "purpose": "verification",
           "requirementId": "trace",
-          "purpose": "verification"
+          "scope": {
+            "kind": "platform"
+          },
+          "capability": "TRACE_READ"
         }
       ]
     }
@@ -1678,8 +1701,8 @@
       "reasons": [
         {
           "code": "CONTEXT_CHANGED",
-          "requirementId": null,
-          "purpose": "execution"
+          "purpose": "execution",
+          "requirementId": null
         }
       ]
     }
@@ -1920,8 +1943,8 @@
       "reasons": [
         {
           "code": "CONTEXT_CHANGED",
-          "requirementId": null,
-          "purpose": "execution"
+          "purpose": "execution",
+          "requirementId": null
         }
       ]
     }
@@ -2162,8 +2185,8 @@
       "reasons": [
         {
           "code": "DISCOVERY_NOT_CURRENT",
-          "requirementId": null,
-          "purpose": "execution"
+          "purpose": "execution",
+          "requirementId": null
         }
       ]
     }
@@ -2404,8 +2427,8 @@
       "reasons": [
         {
           "code": "DISCOVERY_NOT_CURRENT",
-          "requirementId": null,
-          "purpose": "execution"
+          "purpose": "execution",
+          "requirementId": null
         }
       ]
     }
@@ -2638,8 +2661,13 @@
       "reasons": [
         {
           "code": "OBSERVATION_MISSING",
+          "purpose": "execution",
           "requirementId": "destination-credit",
-          "purpose": "execution"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_CREDIT"
         }
       ]
     }
@@ -2880,8 +2908,12 @@
       "reasons": [
         {
           "code": "PERMISSION_DENIED",
+          "purpose": "execution",
           "requirementId": "transfer",
-          "purpose": "execution"
+          "scope": {
+            "kind": "platform"
+          },
+          "capability": "TRANSFER"
         }
       ]
     }
@@ -3122,8 +3154,12 @@
       "reasons": [
         {
           "code": "CAPABILITY_UNKNOWN",
+          "purpose": "execution",
           "requirementId": "resolve",
-          "purpose": "execution"
+          "scope": {
+            "kind": "platform"
+          },
+          "capability": "RESOLVE"
         }
       ]
     }
@@ -3361,8 +3397,8 @@
       "reasons": [
         {
           "code": "MODE_UNSUPPORTED",
-          "requirementId": null,
-          "purpose": "execution"
+          "purpose": "execution",
+          "requirementId": null
         }
       ]
     }
@@ -3603,8 +3639,8 @@
       "reasons": [
         {
           "code": "SCENARIO_NETWORK_MISMATCH",
-          "requirementId": null,
-          "purpose": "execution"
+          "purpose": "execution",
+          "requirementId": null
         }
       ]
     }
@@ -3843,7 +3879,8 @@
       "canExecute": false,
       "verification": "NOT_ASSESSED",
       "reasons": [],
-      "validationCode": "VERSION_UNSUPPORTED"
+      "validationCode": "VERSION_UNSUPPORTED",
+      "validationPath": "manifest.version"
     }
   },
   {
@@ -4088,7 +4125,8 @@
       "canExecute": false,
       "verification": "NOT_ASSESSED",
       "reasons": [],
-      "validationCode": "DUPLICATE_ID"
+      "validationCode": "DUPLICATE_ID",
+      "validationPath": "manifest.requirements[10].id"
     }
   },
   {
@@ -4332,7 +4370,8 @@
       "canExecute": false,
       "verification": "NOT_ASSESSED",
       "reasons": [],
-      "validationCode": "DUPLICATE_CAPABILITY"
+      "validationCode": "DUPLICATE_CAPABILITY",
+      "validationPath": "observations.capabilities[10]"
     }
   },
   {
@@ -4509,7 +4548,8 @@
       "canExecute": false,
       "verification": "NOT_ASSESSED",
       "reasons": [],
-      "validationCode": "NO_EXECUTION_REQUIREMENT"
+      "validationCode": "NO_EXECUTION_REQUIREMENT",
+      "validationPath": "manifest.requirements"
     }
   },
   {
@@ -4748,18 +4788,33 @@
       "reasons": [
         {
           "code": "PARTICIPANT_NOT_ACTIVE",
+          "purpose": "execution",
           "requirementId": "destination-credit",
-          "purpose": "execution"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_CREDIT"
         },
         {
           "code": "PARTICIPANT_NOT_ACTIVE",
+          "purpose": "execution",
           "requirementId": "destination-status",
-          "purpose": "execution"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "STATUS_QUERY"
         },
         {
           "code": "PARTICIPANT_NOT_ACTIVE",
+          "purpose": "verification",
           "requirementId": "destination-balance",
-          "purpose": "verification"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_INQUIRY"
         }
       ]
     }
@@ -4998,20 +5053,993 @@
       "reasons": [
         {
           "code": "PLATFORM_CAPABILITY_MISSING",
+          "purpose": "execution",
           "requirementId": "resolve",
-          "purpose": "execution"
+          "scope": {
+            "kind": "platform"
+          },
+          "capability": "RESOLVE"
         },
         {
           "code": "CAPABILITY_UNKNOWN",
+          "purpose": "execution",
           "requirementId": "destination-credit",
-          "purpose": "execution"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_CREDIT"
         },
         {
           "code": "PARTICIPANT_CAPABILITY_MISSING",
+          "purpose": "verification",
           "requirementId": "destination-balance",
-          "purpose": "verification"
+          "scope": {
+            "kind": "participant",
+            "participantId": "bank-b"
+          },
+          "capability": "ACCOUNT_INQUIRY"
         }
       ]
+    }
+  },
+  {
+    "id": "stale-context-and-failed-discovery",
+    "input": {
+      "manifest": {
+        "version": "finsim/readiness-requirements/v1",
+        "scenarioVersion": "finsim/scenario/v1",
+        "scenarioId": "lost-credit-timeout-and-recovery",
+        "networkId": "sandbox",
+        "supportedModes": [
+          "demo",
+          "live",
+          "cli",
+          "ci"
+        ],
+        "requirements": [
+          {
+            "id": "transfer",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRANSFER",
+            "purpose": "execution"
+          },
+          {
+            "id": "fault",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "purpose": "execution"
+          },
+          {
+            "id": "resolve",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-debit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-credit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "trace",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "purpose": "verification"
+          },
+          {
+            "id": "source-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          },
+          {
+            "id": "destination-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          }
+        ]
+      },
+      "environment": {
+        "version": "finsim/readiness-environment/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "platformCapabilities": [
+          "TRANSFER",
+          "FAULT_INJECTION",
+          "RESOLVE",
+          "TRACE_READ"
+        ],
+        "participants": [
+          {
+            "id": "bank-a",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_DEBIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          },
+          {
+            "id": "bank-b",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_CREDIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          }
+        ]
+      },
+      "observations": {
+        "version": "finsim/readiness-observations/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-other",
+          "directoryRevision": "dir-1"
+        },
+        "discoveryStatus": "ERROR",
+        "capabilities": [
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRANSFER",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "status": "STALE_CONTEXT",
+      "canExecute": false,
+      "verification": "NOT_ASSESSED",
+      "reasons": [
+        {
+          "code": "CONTEXT_CHANGED",
+          "purpose": "execution",
+          "requirementId": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "unsupported-mode-and-unavailable-discovery",
+    "input": {
+      "manifest": {
+        "version": "finsim/readiness-requirements/v1",
+        "scenarioVersion": "finsim/scenario/v1",
+        "scenarioId": "lost-credit-timeout-and-recovery",
+        "networkId": "sandbox",
+        "supportedModes": [
+          "demo"
+        ],
+        "requirements": [
+          {
+            "id": "transfer",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRANSFER",
+            "purpose": "execution"
+          },
+          {
+            "id": "fault",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "purpose": "execution"
+          },
+          {
+            "id": "resolve",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-debit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-credit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "trace",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "purpose": "verification"
+          },
+          {
+            "id": "source-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          },
+          {
+            "id": "destination-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          }
+        ]
+      },
+      "environment": {
+        "version": "finsim/readiness-environment/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "platformCapabilities": [
+          "TRANSFER",
+          "FAULT_INJECTION",
+          "RESOLVE",
+          "TRACE_READ"
+        ],
+        "participants": [
+          {
+            "id": "bank-a",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_DEBIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          },
+          {
+            "id": "bank-b",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_CREDIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          }
+        ]
+      },
+      "observations": {
+        "version": "finsim/readiness-observations/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "discoveryStatus": "ERROR",
+        "capabilities": [
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRANSFER",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "status": "UNSUPPORTED",
+      "canExecute": false,
+      "verification": "NOT_ASSESSED",
+      "reasons": [
+        {
+          "code": "MODE_UNSUPPORTED",
+          "purpose": "execution",
+          "requirementId": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "contradictory-platform-scope-requirement",
+    "input": {
+      "manifest": {
+        "version": "finsim/readiness-requirements/v1",
+        "scenarioVersion": "finsim/scenario/v1",
+        "scenarioId": "lost-credit-timeout-and-recovery",
+        "networkId": "sandbox",
+        "supportedModes": [
+          "demo",
+          "live",
+          "cli",
+          "ci"
+        ],
+        "requirements": [
+          {
+            "id": "transfer",
+            "scope": {
+              "kind": "platform",
+              "participantId": "bank-b"
+            },
+            "capability": "TRANSFER",
+            "purpose": "execution"
+          },
+          {
+            "id": "fault",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "purpose": "execution"
+          },
+          {
+            "id": "resolve",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-debit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-credit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "trace",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "purpose": "verification"
+          },
+          {
+            "id": "source-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          },
+          {
+            "id": "destination-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          }
+        ]
+      },
+      "environment": {
+        "version": "finsim/readiness-environment/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "platformCapabilities": [
+          "TRANSFER",
+          "FAULT_INJECTION",
+          "RESOLVE",
+          "TRACE_READ"
+        ],
+        "participants": [
+          {
+            "id": "bank-a",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_DEBIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          },
+          {
+            "id": "bank-b",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_CREDIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          }
+        ]
+      },
+      "observations": {
+        "version": "finsim/readiness-observations/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "discoveryStatus": "SUCCESS",
+        "capabilities": [
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRANSFER",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "status": "INVALID_INPUT",
+      "canExecute": false,
+      "verification": "NOT_ASSESSED",
+      "reasons": [],
+      "validationCode": "INVALID_SHAPE",
+      "validationPath": "manifest.requirements[0].scope.participantId"
+    }
+  },
+  {
+    "id": "contradictory-platform-scope-observation",
+    "input": {
+      "manifest": {
+        "version": "finsim/readiness-requirements/v1",
+        "scenarioVersion": "finsim/scenario/v1",
+        "scenarioId": "lost-credit-timeout-and-recovery",
+        "networkId": "sandbox",
+        "supportedModes": [
+          "demo",
+          "live",
+          "cli",
+          "ci"
+        ],
+        "requirements": [
+          {
+            "id": "transfer",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRANSFER",
+            "purpose": "execution"
+          },
+          {
+            "id": "fault",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "purpose": "execution"
+          },
+          {
+            "id": "resolve",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-debit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-credit",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "purpose": "execution"
+          },
+          {
+            "id": "source-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "destination-status",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "purpose": "execution"
+          },
+          {
+            "id": "trace",
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "purpose": "verification"
+          },
+          {
+            "id": "source-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          },
+          {
+            "id": "destination-balance",
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "purpose": "verification"
+          }
+        ]
+      },
+      "environment": {
+        "version": "finsim/readiness-environment/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "platformCapabilities": [
+          "TRANSFER",
+          "FAULT_INJECTION",
+          "RESOLVE",
+          "TRACE_READ"
+        ],
+        "participants": [
+          {
+            "id": "bank-a",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_DEBIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          },
+          {
+            "id": "bank-b",
+            "status": "ACTIVE",
+            "capabilities": [
+              "ACCOUNT_CREDIT",
+              "STATUS_QUERY",
+              "ACCOUNT_INQUIRY"
+            ]
+          }
+        ]
+      },
+      "observations": {
+        "version": "finsim/readiness-observations/v1",
+        "context": {
+          "mode": "live",
+          "endpointId": "synthetic-local",
+          "networkId": "sandbox",
+          "runId": "run-1",
+          "directoryRevision": "dir-1"
+        },
+        "discoveryStatus": "SUCCESS",
+        "capabilities": [
+          {
+            "scope": {
+              "kind": "platform",
+              "participantId": "bank-b"
+            },
+            "capability": "TRANSFER",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "FAULT_INJECTION",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "RESOLVE",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_DEBIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_CREDIT",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "STATUS_QUERY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "platform"
+            },
+            "capability": "TRACE_READ",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-a"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          },
+          {
+            "scope": {
+              "kind": "participant",
+              "participantId": "bank-b"
+            },
+            "capability": "ACCOUNT_INQUIRY",
+            "availability": "AVAILABLE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "status": "INVALID_INPUT",
+      "canExecute": false,
+      "verification": "NOT_ASSESSED",
+      "reasons": [],
+      "validationCode": "INVALID_SHAPE",
+      "validationPath": "observations.capabilities[0].scope.participantId"
     }
   }
 ]
