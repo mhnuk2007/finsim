@@ -230,4 +230,81 @@ describe("atmEngine (Phase 1)", () => {
       /exceeds USD precision/,
     );
   });
+
+  it("routes USD 0.01 mechanical-jam through NOT_DISPENSED, full compensation, and REJECTED", () => {
+    const finalState = runToPause(baseConfig({ amount: "0.01", scenarioId: "mechanical-jam" }));
+    const vm = buildAtmViewModel(finalState, false);
+
+    expect(vm.state).toBe("REJECTED");
+    expect(vm.hardwareState).toBe("NOT_DISPENSED");
+    expect(vm.reasonCode).toBe("ATM_HARDWARE_FAULT");
+    expect(vm.reconciliation.requestedAmount).toBe("0.01");
+    expect(vm.reconciliation.dispensedAmount).toBe("0.00");
+    expect(vm.reconciliation.unfulfilledAmount).toBe("0.01");
+    expect(vm.reconciliation.compensatingCreditDisplay).toBe("+$0.01");
+    expect(vm.reconciliation.finalCustomerImpactDisplay).toBe("$0.00");
+    expect(vm.cassettes.every((c) => c.dispensedCount === 0)).toBe(true);
+    expect(vm.compensationAttemptCount).toBe(1);
+  });
+
+  it("queries issuing-bank adjustment leg and verifies store continuity before compensating from UNKNOWN (ADR 0002 §7)", () => {
+    // 1. LEG_NOT_FOUND -> queries {txId}-adj?leg=CREDIT before posting compensation once
+    const gated = runToPause(
+      baseConfig({ scenarioId: "unknown-timeout", queryResolution: "LEG_NOT_FOUND" }),
+    );
+    const settled = resolveAtmWithdrawal(gated, {
+      adjustmentQueryOutcome: "NOT_FOUND_SAME_STORE",
+    });
+    const bankQueryIdx = settled.traceEvents.findIndex(
+      (e) =>
+        e.stage === "COMPENSATE_UNFULFILLED" &&
+        e.target === "bank-a" &&
+        (e.request as { query?: string } | undefined)?.query ===
+          `${gated.transactionId}-adj?leg=CREDIT`,
+    );
+    const compPostIdx = settled.traceEvents.findIndex(
+      (e) => e.stage === "COMPENSATING_CREDIT_POSTED",
+    );
+    expect(bankQueryIdx).toBeGreaterThan(-1);
+    expect(compPostIdx).toBeGreaterThan(bankQueryIdx);
+    expect(settled.compensationAttemptCount).toBe(1);
+    expect(resolveAtmWithdrawal(settled)).toBe(settled);
+
+    // 2. Bank already COMPLETED adjustment -> settles without sending a second credit
+    const partialGated = runToPause(
+      baseConfig({ scenarioId: "unknown-timeout", queryResolution: "PARTIALLY_DISPENSED" }),
+    );
+    const alreadyPaid = resolveAtmWithdrawal(partialGated, { adjustmentQueryOutcome: "COMPLETED" });
+    expect(alreadyPaid.state).toBe("COMPLETED");
+    expect(alreadyPaid.compensatingCreditPosted).toBe(true);
+    expect(alreadyPaid.compensationAttemptCount).toBe(0);
+
+    // 3. Bank store ID changed -> UNKNOWN, needsManualReview, NO credit sent
+    const changedStore = resolveAtmWithdrawal(gated, {
+      adjustmentQueryOutcome: "STORE_ID_CHANGED",
+    });
+    expect(changedStore.state).toBe("UNKNOWN");
+    expect(changedStore.pendingAction).toBe("COMPENSATE_UNFULFILLED");
+    expect(changedStore.needsManualReview).toBe(true);
+    expect(changedStore.compensatingCreditPosted).toBe(false);
+    expect(changedStore.compensationAttemptCount).toBe(0);
+    expect(changedStore.cassettes.every((c) => c.dispensedCount === 0)).toBe(true);
+
+    // 4. Bank query INCONCLUSIVE -> UNKNOWN / COMPENSATE_UNFULFILLED, retryable, NO credit sent
+    const inconclusive = resolveAtmWithdrawal(gated, { adjustmentQueryOutcome: "INCONCLUSIVE" });
+    expect(inconclusive.state).toBe("UNKNOWN");
+    expect(inconclusive.pendingAction).toBe("COMPENSATE_UNFULFILLED");
+    expect(inconclusive.needsManualReview).toBe(false);
+    expect(inconclusive.compensatingCreditPosted).toBe(false);
+    expect(inconclusive.compensationAttemptCount).toBe(0);
+
+    // 5. Bank recorded REJECTED (AC04) -> UNKNOWN, needsManualReview, NO credit sent
+    const rejected = resolveAtmWithdrawal(gated, { adjustmentQueryOutcome: "REJECTED" });
+    expect(rejected.state).toBe("UNKNOWN");
+    expect(rejected.pendingAction).toBe("COMPENSATE_UNFULFILLED");
+    expect(rejected.needsManualReview).toBe(true);
+    expect(rejected.reasonCode).toBe("AC04");
+    expect(rejected.compensatingCreditPosted).toBe(false);
+    expect(rejected.compensationAttemptCount).toBe(0);
+  });
 });

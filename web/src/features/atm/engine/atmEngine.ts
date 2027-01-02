@@ -1,5 +1,6 @@
 import type { ConnectionMode, PendingAction, TransferState } from "@/api/types";
 import type {
+  AtmAdjustmentQueryOutcome,
   AtmCassetteRow,
   AtmCassetteSpec,
   AtmConfig,
@@ -11,6 +12,11 @@ import type {
   AtmTimelineEvent,
   AtmViewModel,
 } from "../types";
+
+export interface AtmResolveOptions {
+  /** Overrides the issuing-bank `{txId}-adj?leg=CREDIT` inquiry outcome per ADR 0002 §7. */
+  adjustmentQueryOutcome?: AtmAdjustmentQueryOutcome;
+}
 import {
   allocateNotes,
   createDefaultCassettes,
@@ -600,6 +606,50 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
         state: "UNKNOWN",
       };
     }
+
+    // A partial dispense requires a positive dispensed amount. When the computed physical
+    // amount rounds to zero (e.g. USD 0.01 under mechanical-jam), route strictly through
+    // NOT_DISPENSED -> full compensation -> REJECTED without touching cassette inventory.
+    if (dispensedMinor === 0n) {
+      const zeroPayload = buildDispensePayload(current, 0n, "NOT_DISPENSED", "ATM_HARDWARE_FAULT");
+      const zeroEvents = appendEvent(
+        current,
+        {
+          stage: "DISPENSE_STATUS_CONFIRMED",
+          label: "DISPENSE_STATUS_CONFIRMED (NOT_DISPENSED)",
+          participant: terminalId,
+          status: "failure",
+          amount: formatCurrencyAmount(0n, currency),
+          localOnly: false,
+          detail:
+            "Mechanical jam before any banknote could be dispensed (ATM_HARDWARE_FAULT). Routed as NOT_DISPENSED — full compensating credit required.",
+        },
+        {
+          kind: "OUTBOUND_CALL",
+          stage: "DISPENSE_STATUS_CONFIRMED",
+          target: terminalId,
+          response: zeroPayload,
+          fromState: "IN_PROGRESS",
+          toState: "IN_PROGRESS",
+        },
+      );
+      return {
+        ...current,
+        ...zeroEvents,
+        dispensedMinor: 0n,
+        unfulfilledMinor: current.requestedMinor,
+        dispenseRecorded: true,
+        jammed: true,
+        hardwareState: "NOT_DISPENSED",
+        reasonCode: "ATM_HARDWARE_FAULT",
+        conservationValid: true,
+        conservationDetail: `${formatMinorUnits(current.requestedMinor, currency)} = ${formatMinorUnits(0n, currency)} + ${formatMinorUnits(current.requestedMinor, currency)}`,
+        currentStage: "DISPENSE_STATUS_CONFIRMED",
+        stepCursor: 4,
+        statusAnnouncement: `Zero cash dispensed before jam (NOT_DISPENSED, ATM_HARDWARE_FAULT). Ready to credit full ${reqDisplay}.`,
+      };
+    }
+
     const applied = applyDispenseOutcomeToCassettes(
       current.cassettes,
       dispensedMinor,
@@ -757,11 +807,13 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
       };
     }
 
-    // Standard partial dispense compensation (mechanical-jam, duplicate-confirmation, conflicting-confirmation)
+    // Standard partial dispense compensation (or NOT_DISPENSED when computed dispense was zero)
+    const finalState: "COMPLETED" | "REJECTED" =
+      current.dispensedMinor === 0n ? "REJECTED" : "COMPLETED";
     const credited = postCompensatingCredit(
       current,
       current.unfulfilledMinor,
-      "COMPLETED",
+      finalState,
       "ATM_HARDWARE_FAULT",
     );
     if (scenarioId === "duplicate-confirmation" || scenarioId === "conflicting-confirmation") {
@@ -858,49 +910,220 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
 }
 
 /**
- * Executes `POST /api/v1/transfers/{id}/resolve` semantics strictly matching ADR 0002 §5.
- * Never re-sends a physical dispense command on ATM 404 and never runs when manual review is required.
+ * Per ADR 0002 §7, before issuing any compensating credit from `UNKNOWN` (even the first one),
+ * FinSim queries `{transactionId}-adj?leg=CREDIT` at the issuing bank and checks store continuity.
  */
-export function resolveAtmWithdrawal(current: AtmEngineState): AtmEngineState {
-  if (current.state !== "UNKNOWN" || current.needsManualReview) {
-    return current;
-  }
+function queryAndCompensateFromUnknown(
+  state: AtmEngineState,
+  unfulfilledMinor: bigint,
+  finalState: "COMPLETED" | "REJECTED",
+  reasonCode: AtmReasonCode | null,
+  outcome: AtmAdjustmentQueryOutcome,
+): AtmEngineState {
+  const { currency, sourceInstitution } = state.config;
+  const compStr = formatCurrencyAmount(unfulfilledMinor, currency);
+  const queryPath = `${state.adjustmentTransactionId}?leg=CREDIT`;
 
-  const { currency, queryResolution, sourceInstitution, terminalId } = current.config;
-
-  // Case A: Resolve pending compensating credit (query {txId}-adj?leg=CREDIT, then retry exact same key)
-  if (current.pendingAction === "COMPENSATE_UNFULFILLED" && current.unfulfilledMinor !== null) {
-    const compStr = formatCurrencyAmount(current.unfulfilledMinor, currency);
-    const queryEv = appendEvent(
-      current,
+  if (outcome === "COMPLETED") {
+    const events = appendEvent(
+      state,
       {
         stage: "COMPENSATING_CREDIT_POSTED",
-        label: `STATUS_QUERY ${current.adjustmentTransactionId}?leg=CREDIT → 404`,
+        label: `STATUS_QUERY ${queryPath} → COMPLETED`,
         participant: sourceInstitution,
-        status: "info",
-        amount: null,
+        status: "success",
+        amount: `+${compStr}`,
         localOnly: false,
-        detail: `Issuing bank had no record of ${current.adjustmentTransactionId}. Retrying with identical key ${current.adjustmentIdempotencyKey}.`,
+        detail: `Issuing bank confirmed ${state.adjustmentTransactionId} was already posted. Finalized without sending a second credit.`,
       },
       {
         kind: "OUTBOUND_CALL",
         stage: "COMPENSATE_UNFULFILLED",
         target: sourceInstitution,
-        request: { query: `${current.adjustmentTransactionId}?leg=CREDIT` },
-        response: { status: 404, code: "LEG_NOT_FOUND" },
+        request: { query: queryPath },
+        response: { status: 200, legStatus: "COMPLETED", provenance: "SYNTHETIC" },
+        fromState: "UNKNOWN",
+        toState: finalState,
       },
     );
-    const afterQuery: AtmEngineState = { ...current, ...queryEv };
-    const settled = postCompensatingCredit(
-      afterQuery,
-      current.unfulfilledMinor,
-      "COMPLETED",
-      current.reasonCode,
+    return {
+      ...state,
+      ...events,
+      compensatingCreditPosted: true,
+      compensatingCreditMinor: unfulfilledMinor,
+      state: finalState,
+      pendingAction: "NONE",
+      reasonCode: finalState === "REJECTED" ? (reasonCode ?? "ATM_HARDWARE_FAULT") : reasonCode,
+      currentStage: "FINALIZED",
+      isComplete: true,
+      statusAnnouncement: `Bank confirmed ${state.adjustmentTransactionId} already COMPLETED. Withdrawal settled as ${finalState} without sending a second credit.`,
+    };
+  }
+
+  if (outcome === "STORE_ID_CHANGED") {
+    const events = appendEvent(
+      state,
+      {
+        stage: "STORE_CONTINUITY_LOST",
+        label: `STATUS_QUERY ${queryPath} → 404 (store ID changed)`,
+        participant: sourceInstitution,
+        status: "failure",
+        amount: null,
+        localOnly: false,
+        detail:
+          "Issuing bank store ID changed since debit (ADR 0002 §7). A 404 cannot prove the compensation is absent; manual review required and no credit was sent.",
+      },
+      {
+        kind: "OUTBOUND_CALL",
+        stage: "COMPENSATE_UNFULFILLED",
+        target: sourceInstitution,
+        request: { query: queryPath },
+        response: { status: 404, code: "STORE_ID_CHANGED" },
+        fromState: "UNKNOWN",
+        toState: "UNKNOWN",
+      },
     );
     return {
-      ...settled,
-      statusAnnouncement: `Resolve verified ${current.adjustmentTransactionId} absent, retried with identical idempotency key, and posted ${compStr} exactly once. Withdrawal COMPLETED.`,
+      ...state,
+      ...events,
+      state: "UNKNOWN",
+      pendingAction: "COMPENSATE_UNFULFILLED",
+      needsManualReview: true,
+      manualReviewReason:
+        "Issuing bank store continuity could not be established (store ID changed). Compensation and Resolve are blocked to prevent double crediting.",
+      currentStage: "STORE_CONTINUITY_LOST",
+      statusAnnouncement:
+        "Manual review required: issuing bank store ID changed. Compensation was NOT sent and Resolve is unavailable.",
     };
+  }
+
+  if (outcome === "REJECTED") {
+    const events = appendEvent(
+      state,
+      {
+        stage: "COMPENSATING_CREDIT_REJECTED",
+        label: `STATUS_QUERY ${queryPath} → REJECTED (AC04)`,
+        participant: sourceInstitution,
+        status: "failure",
+        amount: null,
+        localOnly: false,
+        detail:
+          "Issuing bank confirmed the compensating credit was previously REJECTED (AC04). Manual review required — FinSim never sends a rejected compensation again.",
+      },
+      {
+        kind: "OUTBOUND_CALL",
+        stage: "COMPENSATE_UNFULFILLED",
+        target: sourceInstitution,
+        request: { query: queryPath },
+        response: { status: 200, legStatus: "REJECTED", reasonCode: "AC04", provenance: "SYNTHETIC" },
+        fromState: "UNKNOWN",
+        toState: "UNKNOWN",
+      },
+    );
+    return {
+      ...state,
+      ...events,
+      state: "UNKNOWN",
+      pendingAction: "COMPENSATE_UNFULFILLED",
+      needsManualReview: true,
+      reasonCode: "AC04",
+      manualReviewReason:
+        "Issuing bank recorded the compensating credit as REJECTED (AC04). Resolve is disabled to prevent blind retries.",
+      currentStage: "COMPENSATING_CREDIT_REJECTED",
+      statusAnnouncement:
+        "Manual review required: bank recorded compensating credit as REJECTED (AC04). Resolve is unavailable.",
+    };
+  }
+
+  if (outcome === "INCONCLUSIVE") {
+    const events = appendEvent(
+      state,
+      {
+        stage: "COMPENSATING_CREDIT_UNKNOWN",
+        label: `STATUS_QUERY ${queryPath} → INCONCLUSIVE`,
+        participant: sourceInstitution,
+        status: "warning",
+        amount: null,
+        localOnly: false,
+        detail:
+          "Issuing bank status query timed out or failed inconclusively. Withdrawal stays UNKNOWN (COMPENSATE_UNFULFILLED); no credit was sent.",
+      },
+      {
+        kind: "OUTBOUND_CALL",
+        stage: "COMPENSATE_UNFULFILLED",
+        target: sourceInstitution,
+        request: { query: queryPath },
+        response: { status: 503, code: "INCONCLUSIVE" },
+        fromState: "UNKNOWN",
+        toState: "UNKNOWN",
+      },
+    );
+    return {
+      ...state,
+      ...events,
+      state: "UNKNOWN",
+      pendingAction: "COMPENSATE_UNFULFILLED",
+      currentStage: "COMPENSATING_CREDIT_UNKNOWN",
+      statusAnnouncement:
+        "Bank adjustment inquiry was inconclusive. Withdrawal stays UNKNOWN (COMPENSATE_UNFULFILLED); no credit was sent.",
+    };
+  }
+
+  // NOT_FOUND_SAME_STORE: bank store ID matches and adjustment leg is absent -> safe to send once
+  const queryEv = appendEvent(
+    state,
+    {
+      stage: "COMPENSATING_CREDIT_POSTED",
+      label: `STATUS_QUERY ${queryPath} → 404 (store ID verified)`,
+      participant: sourceInstitution,
+      status: "info",
+      amount: null,
+      localOnly: false,
+      detail: `Issuing bank store continuity verified and no prior record of ${state.adjustmentTransactionId} exists. Dispatching with key ${state.adjustmentIdempotencyKey}.`,
+    },
+    {
+      kind: "OUTBOUND_CALL",
+      stage: "COMPENSATE_UNFULFILLED",
+      target: sourceInstitution,
+      request: { query: queryPath, storeIdContinuityVerified: true },
+      response: { status: 404, code: "LEG_NOT_FOUND" },
+    },
+  );
+  return postCompensatingCredit(
+    { ...state, ...queryEv },
+    unfulfilledMinor,
+    finalState,
+    reasonCode,
+  );
+}
+
+/**
+ * Executes `POST /api/v1/transfers/{id}/resolve` semantics strictly matching ADR 0002 §5 and §7.
+ * Never re-sends a physical dispense command on ATM 404, always queries `{txId}-adj?leg=CREDIT`
+ * before compensating from `UNKNOWN`, and never runs when manual review is required.
+ */
+export function resolveAtmWithdrawal(
+  current: AtmEngineState,
+  options: AtmResolveOptions = {},
+): AtmEngineState {
+  if (current.state !== "UNKNOWN" || current.needsManualReview) {
+    return current;
+  }
+
+  const { currency, queryResolution, terminalId } = current.config;
+  const adjustmentOutcome = options.adjustmentQueryOutcome ?? "NOT_FOUND_SAME_STORE";
+
+  // Case A: Resolve pending compensating credit (query {txId}-adj?leg=CREDIT, verify store continuity)
+  if (current.pendingAction === "COMPENSATE_UNFULFILLED" && current.unfulfilledMinor !== null) {
+    const finalState: "COMPLETED" | "REJECTED" =
+      current.dispensedMinor === 0n ? "REJECTED" : "COMPLETED";
+    return queryAndCompensateFromUnknown(
+      current,
+      current.unfulfilledMinor,
+      finalState,
+      current.reasonCode,
+      adjustmentOutcome,
+    );
   }
 
   // Case B: Resolve pending ATM dispense status (QUERY_DISPENSE) — NEVER re-send physical dispense
@@ -971,10 +1194,17 @@ export function resolveAtmWithdrawal(current: AtmEngineState): AtmEngineState {
         reasonCode: "ATM_HARDWARE_FAULT",
         authoritativeNotFoundNote: isNotFound,
         dispenseRecorded: true,
+        pendingAction: "COMPENSATE_UNFULFILLED",
         conservationValid: conservation.valid,
         conservationDetail: `${formatMinorUnits(current.requestedMinor, currency)} = ${formatMinorUnits(0n, currency)} + ${formatMinorUnits(current.requestedMinor, currency)}`,
       };
-      return postCompensatingCredit(updated, current.requestedMinor, "REJECTED", "ATM_HARDWARE_FAULT");
+      return queryAndCompensateFromUnknown(
+        updated,
+        current.requestedMinor,
+        "REJECTED",
+        "ATM_HARDWARE_FAULT",
+        adjustmentOutcome,
+      );
     }
 
     if (queryResolution === "DISPENSED") {
@@ -1026,12 +1256,52 @@ export function resolveAtmWithdrawal(current: AtmEngineState): AtmEngineState {
       };
     }
 
-    // PARTIALLY_DISPENSED
+    // PARTIALLY_DISPENSED (routes zero-dispense strictly to NOT_DISPENSED -> REJECTED)
     const { dispensedMinor, preferredDenomMinor } = computePartialDispenseMinor(
       current.requestedMinor,
       currency,
     );
     const unfulfilledMinor = current.requestedMinor - dispensedMinor;
+    if (dispensedMinor === 0n) {
+      const zeroEvents = appendEvent(
+        current,
+        {
+          stage: "DISPENSE_STATUS_CONFIRMED",
+          label: "STATUS_QUERY → NOT_DISPENSED",
+          participant: terminalId,
+          status: "warning",
+          amount: formatCurrencyAmount(0n, currency),
+          localOnly: false,
+          detail: "Confirmed zero banknotes dispensed. Querying issuing bank before full compensation.",
+        },
+        {
+          kind: "OUTBOUND_CALL",
+          stage: "QUERY_DISPENSE",
+          target: terminalId,
+          response: buildDispensePayload(current, 0n, "NOT_DISPENSED", "ATM_HARDWARE_FAULT"),
+        },
+      );
+      const updatedZero: AtmEngineState = {
+        ...current,
+        ...zeroEvents,
+        dispensedMinor: 0n,
+        unfulfilledMinor: current.requestedMinor,
+        dispenseRecorded: true,
+        hardwareState: "NOT_DISPENSED",
+        reasonCode: "ATM_HARDWARE_FAULT",
+        pendingAction: "COMPENSATE_UNFULFILLED",
+        conservationValid: true,
+        conservationDetail: `${formatMinorUnits(current.requestedMinor, currency)} = ${formatMinorUnits(0n, currency)} + ${formatMinorUnits(current.requestedMinor, currency)}`,
+      };
+      return queryAndCompensateFromUnknown(
+        updatedZero,
+        current.requestedMinor,
+        "REJECTED",
+        "ATM_HARDWARE_FAULT",
+        adjustmentOutcome,
+      );
+    }
+
     const applied = applyDispenseOutcomeToCassettes(
       current.cassettes,
       dispensedMinor,
@@ -1050,7 +1320,7 @@ export function resolveAtmWithdrawal(current: AtmEngineState): AtmEngineState {
         status: "warning",
         amount: formatCurrencyAmount(dispensedMinor, currency),
         localOnly: false,
-        detail: `ATM confirmed ${formatCurrencyAmount(dispensedMinor, currency)} dispensed before fault. Issuing compensating credit for ${formatCurrencyAmount(unfulfilledMinor, currency)}.`,
+        detail: `ATM confirmed ${formatCurrencyAmount(dispensedMinor, currency)} dispensed before fault. Querying issuing bank before crediting ${formatCurrencyAmount(unfulfilledMinor, currency)}.`,
       },
       {
         kind: "OUTBOUND_CALL",
@@ -1076,10 +1346,17 @@ export function resolveAtmWithdrawal(current: AtmEngineState): AtmEngineState {
       jammed: true,
       hardwareState: "PARTIALLY_DISPENSED",
       reasonCode: "ATM_HARDWARE_FAULT",
+      pendingAction: "COMPENSATE_UNFULFILLED",
       conservationValid: true,
       conservationDetail: `${formatMinorUnits(current.requestedMinor, currency)} = ${formatMinorUnits(dispensedMinor, currency)} + ${formatMinorUnits(unfulfilledMinor, currency)}`,
     };
-    return postCompensatingCredit(updated, unfulfilledMinor, "COMPLETED", "ATM_HARDWARE_FAULT");
+    return queryAndCompensateFromUnknown(
+      updated,
+      unfulfilledMinor,
+      "COMPLETED",
+      "ATM_HARDWARE_FAULT",
+      adjustmentOutcome,
+    );
   }
 
   return current;

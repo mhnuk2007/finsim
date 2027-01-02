@@ -39,6 +39,14 @@ export type AtmQueryResolution =
   | "NOT_DISPENSED"
   | "DIAGNOSTICS_PENDING";
 
+/** Issuing-bank adjustment inquiry outcome (`GET /finsim/v1/payments/{txId}-adj?leg=CREDIT`) per ADR 0002 §7. */
+export type AtmAdjustmentQueryOutcome =
+  | "NOT_FOUND_SAME_STORE"
+  | "COMPLETED"
+  | "REJECTED"
+  | "INCONCLUSIVE"
+  | "STORE_ID_CHANGED";
+
 export type AtmSimulationSpeed = "slow" | "normal" | "fast";
 
 export type AtmStageId =
