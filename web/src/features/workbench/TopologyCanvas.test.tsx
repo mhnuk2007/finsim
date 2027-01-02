@@ -217,6 +217,29 @@ describe("TopologyCanvas", () => {
     expect(marked).toEqual(["bank:bank-b"]);
   });
 
+  it("renders ATM badge only for institutions advertising CASH_DISPENSE and omits toggle when omitted", () => {
+    const atmNode: Institution = {
+      id: "atm-01",
+      name: "ATM Terminal 01",
+      type: "ATM",
+      baseUrl: "http://atm-01:9005",
+      capabilities: ["CASH_DISPENSE", "STATUS_QUERY"],
+      status: "ACTIVE",
+      provenance: "SYNTHETIC",
+    };
+
+    renderWithProviders(
+      <TopologyCanvas participants={[participants[0], atmNode]} faults={[]} activeTransfer={null} />,
+    );
+
+    const atmBoxes = screen
+      .getAllByTestId("node")
+      .filter((node) => node.textContent?.includes("ATM"))
+      .map((node) => node.dataset.id);
+    expect(atmBoxes).toEqual(["bank:atm-01"]);
+    expect(screen.queryByRole("button", { name: /Inject TIMEOUT/i })).not.toBeInTheDocument();
+  });
+
   it("keeps an institution named like the hub apart from it", async () => {
     const user = userEvent.setup();
     const onQuickToggleTimeout = vi.fn();

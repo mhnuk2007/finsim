@@ -48,6 +48,60 @@ export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "ATM" | 
 
 export type InstitutionStatus = "ACTIVE" | "SUSPENDED";
 
+export type AtmDispenseStatus =
+  | "DISPENSED"
+  | "PARTIALLY_DISPENSED"
+  | "NOT_DISPENSED"
+  | "DIAGNOSTICS_PENDING";
+
+export interface AtmDispenseRequest {
+  transactionId: string;
+  terminalId: string;
+  money: MoneyDto;
+  reference: string;
+  provenance: string;
+}
+
+export interface DispenseResult {
+  eventType: "DISPENSE_STATUS_CONFIRMED" | "DISPENSE_DIAGNOSTICS_PENDING";
+  terminalId: string;
+  transactionId: string;
+  currency: string;
+  requestedAmount: string;
+  dispensedAmount: string;
+  unfulfilledAmount: string;
+  status: AtmDispenseStatus;
+  reasonCode?: string;
+  provenance: string;
+}
+
+export interface AtmWithdrawalRequest {
+  from: AccountRefDto;
+  terminalId: string;
+  money: MoneyDto;
+  reference: string;
+}
+
+export interface AtmWithdrawalResponse {
+  transactionId: string;
+  networkId: string;
+  terminalId: string;
+  state: TransferState;
+  pendingAction: PendingAction;
+  needsManualReview: boolean;
+  requestedAmount: string;
+  dispensedAmount?: string | null;
+  unfulfilledAmount?: string | null;
+  currency: string;
+  hardwareState: string;
+  reasonCode?: string | null;
+  adjustmentTransactionId: string;
+  adjustmentIdempotencyKey: string;
+  conflictingEventDetected: boolean;
+  from: AccountRefDto;
+  provenance: string;
+}
+
 export type TraceEventKind =
   | "STAGE"
   | "STATE_CHANGE"

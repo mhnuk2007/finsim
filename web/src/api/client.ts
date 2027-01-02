@@ -1,6 +1,7 @@
 import { bindDemoChange, DemoApiError, demoEngine, getDemoSession } from "@/mocks/demoEngine";
 import { emitApiAuthEvent, isOperatorGuardStatus } from "./readOnlyGuard";
 import {
+  atmWithdrawalOf,
   authorizationShape,
   captureShape,
   clockAdvanceShape,
@@ -22,12 +23,15 @@ import {
 import type {
   AdvanceClockRequest,
   AdvanceClockResponse,
+  AtmWithdrawalRequest,
+  AtmWithdrawalResponse,
   AuthorizationResponse,
   AuthorizeRequest,
   CaptureAuthorizationRequest,
   ConnectionMode,
   CreateNetworkRequest,
   CreateTransferRequest,
+  DispenseResult,
   ErrorResponse,
   FaultRuleDto,
   Institution,
@@ -526,6 +530,79 @@ export function createFinSimApi(
             transferOf(transactionId),
             { method: "POST" },
           );
+    },
+
+    createAtmWithdrawal(
+      networkId: string,
+      idempotencyKey: string,
+      body: AtmWithdrawalRequest,
+      options?: { expectedSimulationRunId?: string },
+    ): Promise<TransferResponse> {
+      if (isDemo) {
+        return Promise.reject(
+          new ApiClientError(
+            501,
+            "NOT_SUPPORTED_IN_DEMO",
+            "Live ATM withdrawals require Live API Mode. Use the interactive ATM Demo engine instead.",
+          ),
+        );
+      }
+      const headers: Record<string, string> = { "Idempotency-Key": idempotencyKey };
+      if (options?.expectedSimulationRunId) {
+        headers["FinSim-Simulation-Run"] = options.expectedSimulationRunId;
+      }
+      return requestJson<TransferResponse>(
+        `/api/v1/networks/${encodeURIComponent(networkId)}/atm/withdrawals`,
+        transferShape,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        },
+      );
+    },
+
+    getAtmWithdrawal(
+      transactionId: string,
+      expected?: { networkId?: string; terminalId?: string },
+    ): Promise<AtmWithdrawalResponse> {
+      if (isDemo) {
+        return Promise.reject(
+          new ApiClientError(
+            501,
+            "NOT_SUPPORTED_IN_DEMO",
+            "Live ATM withdrawal status requires Live API Mode.",
+          ),
+        );
+      }
+      return requestJson<AtmWithdrawalResponse>(
+        `/api/v1/atm/withdrawals/${encodeURIComponent(transactionId)}`,
+        atmWithdrawalOf(transactionId, expected),
+      );
+    },
+
+    confirmAtmDispense(
+      transactionId: string,
+      body: DispenseResult,
+      expected?: { networkId?: string; terminalId?: string },
+    ): Promise<AtmWithdrawalResponse> {
+      if (isDemo) {
+        return Promise.reject(
+          new ApiClientError(
+            501,
+            "NOT_SUPPORTED_IN_DEMO",
+            "Live ATM dispense confirmations require Live API Mode.",
+          ),
+        );
+      }
+      return requestJson<AtmWithdrawalResponse>(
+        `/api/v1/atm/withdrawals/${encodeURIComponent(transactionId)}/confirmations`,
+        atmWithdrawalOf(transactionId, expected),
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
     },
 
     authorize(idempotencyKey: string, body: AuthorizeRequest): Promise<AuthorizationResponse> {

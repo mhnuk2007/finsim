@@ -134,3 +134,37 @@ export const simulationStatusShape = documentWith({
   draining: flag,
   snapshots: (value) => value === undefined || retentionShape(value),
 });
+
+export const atmWithdrawalShape = documentWith({
+  transactionId: filledText,
+  networkId: filledText,
+  terminalId: text,
+  state: text,
+  pendingAction: text,
+  needsManualReview: flag,
+  requestedAmount: text,
+  currency: text,
+  hardwareState: text,
+  adjustmentTransactionId: text,
+  adjustmentIdempotencyKey: text,
+  conflictingEventDetected: flag,
+  from: account,
+  provenance: text,
+});
+
+export interface ExpectedAtmContext {
+  networkId?: string;
+  terminalId?: string;
+}
+
+/** Validates an ATM withdrawal reply matches the requested transaction, network, and terminal. */
+export const atmWithdrawalOf =
+  (transactionId: string, expected?: ExpectedAtmContext): ResponseShape =>
+  (value) => {
+    if (!atmWithdrawalShape(value)) return false;
+    const record = value as { transactionId: string; networkId: string; terminalId: string };
+    if (record.transactionId !== transactionId) return false;
+    if (expected?.networkId && record.networkId !== expected.networkId) return false;
+    if (expected?.terminalId && record.terminalId !== expected.terminalId) return false;
+    return true;
+  };
