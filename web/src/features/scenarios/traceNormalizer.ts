@@ -35,6 +35,14 @@ export interface NormalizedTraceEvent {
   virtualAt: string | null;
 }
 
+const SUPPORTED_TRACE_KINDS: ReadonlySet<string> = new Set([
+  "STAGE",
+  "STATE_CHANGE",
+  "FAULT_INJECTED",
+  "OUTBOUND_CALL",
+  "TIME_ADVANCED",
+]);
+
 /** Strips scheme/host/ephemeral port from full URLs while preserving raw path and query. */
 export function normalizeTracePath(rawPath: string | null): string | null {
   if (rawPath === null || rawPath.trim().length === 0) {
@@ -42,13 +50,14 @@ export function normalizeTracePath(rawPath: string | null): string | null {
   }
   const trimmed = rawPath.trim();
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    let url: URL;
     try {
-      const url = new URL(trimmed);
-      const path = url.pathname && url.pathname.length > 0 ? url.pathname : "/";
-      return url.search ? `${path}${url.search}` : path;
+      url = new URL(trimmed);
     } catch {
-      return trimmed;
+      throw new Error(`Cannot normalize malformed requestPath URL: '${trimmed}'`);
     }
+    const path = url.pathname && url.pathname.length > 0 ? url.pathname : "/";
+    return url.search ? `${path}${url.search}` : path;
   }
   return trimmed;
 }
@@ -83,28 +92,45 @@ function expandScientificNotation(raw: string): string {
   return `${sign}${digits.slice(0, dotPos)}.${digits.slice(dotPos)}`;
 }
 
-function canonicalizeValue(value: unknown): unknown {
+function canonicalizeValue(value: unknown, seen: WeakSet<object>): unknown {
   if (value === null || value === undefined) {
     return null;
   }
   if (typeof value === "number") {
-    return Number.isFinite(value) ? normalizeNumberString(value) : String(value);
+    if (!Number.isFinite(value)) {
+      throw new Error(`Cannot normalize non-finite number in trace payload: ${String(value)}`);
+    }
+    return normalizeNumberString(value);
   }
   if (typeof value === "bigint") {
     return value.toString();
   }
+  if (typeof value === "function" || typeof value === "symbol") {
+    throw new Error(`Cannot normalize unsupported ${typeof value} value in trace payload`);
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => canonicalizeValue(item));
+    if (seen.has(value)) {
+      throw new Error("Cannot normalize circular array reference in trace payload");
+    }
+    seen.add(value);
+    const out = value.map((item) => canonicalizeValue(item, seen));
+    seen.delete(value);
+    return out;
   }
   if (typeof value === "object") {
+    if (seen.has(value)) {
+      throw new Error("Cannot normalize circular object reference in trace payload");
+    }
+    seen.add(value);
     const obj = value as Record<string, unknown>;
     const sorted: Record<string, unknown> = {};
     for (const key of Object.keys(obj).sort()) {
       if (VOLATILE_PAYLOAD_FIELDS.has(key)) {
         continue;
       }
-      sorted[key] = canonicalizeValue(obj[key]);
+      sorted[key] = canonicalizeValue(obj[key], seen);
     }
+    seen.delete(value);
     return sorted;
   }
   return value;
@@ -121,8 +147,9 @@ function parseIfJsonContainer(payload: unknown): unknown {
   ) {
     try {
       return JSON.parse(trimmed);
-    } catch {
-      return payload;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(`Cannot normalize malformed JSON payload: ${reason}`);
     }
   }
   return payload;
@@ -134,7 +161,7 @@ export function hashTracePayload(payload: unknown): string | null {
     return null;
   }
   const tree = parseIfJsonContainer(payload);
-  const canonical = canonicalizeValue(tree);
+  const canonical = canonicalizeValue(tree, new WeakSet<object>());
   if (canonical === null || canonical === undefined) {
     return null;
   }
@@ -148,19 +175,31 @@ export function normalizeTraceEvents(
   if (!events || events.length === 0) {
     return [];
   }
-  return events.map((event, index) => ({
-    sequenceIndex: index,
-    transferId: event.transactionId,
-    kind: event.kind,
-    stage: event.stage,
-    target: event.target,
-    requestMethod: event.httpMethod ? event.httpMethod.toUpperCase() : null,
-    requestPath: normalizeTracePath(event.requestPath),
-    requestPayloadHash: hashTracePayload(event.request),
-    responsePayloadHash: hashTracePayload(event.response),
-    faultId: event.faultId,
-    fromState: event.fromState,
-    toState: event.toState,
-    virtualAt: event.virtualAt ?? null,
-  }));
+  return events.map((event, index) => {
+    if (!SUPPORTED_TRACE_KINDS.has(event.kind)) {
+      throw new Error(
+        `Trace[${index}] cannot be normalized: unsupported event kind '${String(event.kind)}'`,
+      );
+    }
+    try {
+      return {
+        sequenceIndex: index,
+        transferId: event.transactionId,
+        kind: event.kind,
+        stage: event.stage,
+        target: event.target,
+        requestMethod: event.httpMethod ? event.httpMethod.toUpperCase() : null,
+        requestPath: normalizeTracePath(event.requestPath),
+        requestPayloadHash: hashTracePayload(event.request),
+        responsePayloadHash: hashTracePayload(event.response),
+        faultId: event.faultId,
+        fromState: event.fromState,
+        toState: event.toState,
+        virtualAt: event.virtualAt ?? null,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`Trace[${index}] cannot be normalized: ${message}`);
+    }
+  });
 }

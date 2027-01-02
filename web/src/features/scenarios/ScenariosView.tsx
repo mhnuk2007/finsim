@@ -927,7 +927,8 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 Replay Verification Diff
               </h3>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                {replayReport.verification.summary}
+                {replayReport.verification.summary} Compares two isolated Demo preview runs only —
+                not authoritative proof of Live API or real participant behavior.
               </p>
             </div>
             <span

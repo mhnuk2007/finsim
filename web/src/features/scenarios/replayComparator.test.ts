@@ -143,4 +143,30 @@ describe("traceNormalizer and replayComparator (Phase 3)", () => {
       "finsim scenario run path/to/your-scenario.yaml --verify-replay",
     );
   });
+
+  it("fails clearly when an event kind or payload cannot be normalized", () => {
+    const scenario = mustParse(bundledLostCreditYaml, "yaml");
+    const run1 = runScenarioIsolated(scenario);
+    const run2 = structuredClone(run1);
+    run1.trace[0] = { ...run1.trace[0], kind: "UNSUPPORTED_KIND" as typeof run1.trace[0]["kind"] };
+    run2.trace[0] = { ...run2.trace[0], kind: "UNSUPPORTED_KIND" as typeof run2.trace[0]["kind"] };
+    expect(() => compareReplayRuns(run1, run2)).toThrow(/unsupported event kind 'UNSUPPORTED_KIND'/);
+
+    expect(() => normalizeTracePath("http://[::invalid/path")).toThrow(
+      /malformed requestPath URL/,
+    );
+    expect(() => hashTracePayload("{not valid json}")).toThrow(/malformed JSON payload/);
+    expect(() => hashTracePayload({ bad: Number.NaN })).toThrow(/non-finite number/);
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(() => hashTracePayload(circular)).toThrow(/circular object reference/);
+    expect(() => hashTracePayload({ fn: () => 1 })).toThrow(/unsupported function value/);
+
+    const badPathRun = runScenarioIsolated(scenario);
+    badPathRun.trace[0] = { ...badPathRun.trace[0], requestPath: "http://[::invalid/path" };
+    expect(() => normalizeTraceEvents(badPathRun.trace)).toThrow(
+      /Trace\[0\] cannot be normalized: Cannot normalize malformed requestPath URL/,
+    );
+  });
 });
