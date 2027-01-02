@@ -9,8 +9,11 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionMode } from "@/api/types";
+import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { toAtmTraceQuery, toAtmTransferResponse } from "./atmTraceAdapter";
 import { AtmDispenser } from "./components/AtmDispenser";
 import { AtmTimeline } from "./components/AtmTimeline";
+import { AtmTopologyPanel } from "./components/AtmTopologyPanel";
 import { CassettePanel } from "./components/CassettePanel";
 import { ReconciliationDashboard } from "./components/ReconciliationDashboard";
 import { UnknownGate } from "./components/UnknownGate";
@@ -95,6 +98,11 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
     () => buildAtmViewModel(engineState, isPlaying),
     [engineState, isPlaying],
   );
+  const traceTransfer = useMemo(
+    () => toAtmTransferResponse(vm, networkId),
+    [vm, networkId],
+  );
+  const traceQuery = useMemo(() => toAtmTraceQuery(vm), [vm]);
 
   // Clear timer on unmount or pause/completion/gate.
   useEffect(() => {
@@ -202,7 +210,7 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
                 ATM Partial-Dispense &amp; Cassette Simulator
               </h2>
               <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 dark:text-sky-300">
-                Phase 1: Demo Engine
+                Phase 2: Topology &amp; Traces
               </span>
               <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 {vm.state}
@@ -410,6 +418,8 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
 
       <UnknownGate vm={vm} onResolve={handleResolve} />
 
+      <AtmTopologyPanel vm={vm} networkId={networkId} />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-4">
           <AtmDispenser vm={vm} reducedMotion={reducedMotion} />
@@ -420,6 +430,22 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
           <AtmTimeline vm={vm} />
         </div>
       </div>
+
+      {vm.traceEvents.length > 0 && (
+        <section aria-labelledby="atm-trace-waterfall-heading" className="space-y-2">
+          <h3
+            id="atm-trace-waterfall-heading"
+            className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
+          >
+            Withdrawal Trace Waterfall (Synthetic)
+          </h3>
+          <TraceWaterfall
+            mode="demo"
+            transfer={traceTransfer}
+            traceQuery={traceQuery}
+          />
+        </section>
+      )}
     </div>
   );
 }
