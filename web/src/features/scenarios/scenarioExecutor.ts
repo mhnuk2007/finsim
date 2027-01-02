@@ -236,9 +236,31 @@ export interface ScenarioExecutionResult {
   failures: string[];
 }
 
+export interface ScenarioExecutionOptions {
+  /**
+   * Optional internal seam allowing deterministic participant status-query outcomes
+   * (e.g., inconclusive timeouts or rejected reversal status) without extending the public DSL.
+   */
+  queryLegStatus?: (
+    targetInstitution: string,
+    legTxId: string,
+    direction: "DEBIT" | "CREDIT",
+    defaultLookup: () => ScenarioLegStatusRecord | null,
+  ) => { inconclusive: boolean; record: ScenarioLegStatusRecord | null };
+}
+
+export interface ScenarioLegStatusRecord {
+  transactionId: string;
+  direction: "DEBIT" | "CREDIT";
+  status: "COMPLETED" | "REJECTED";
+  reasonCode: string | null;
+  participantReference: string;
+  provenance: "SYNTHETIC";
+}
+
 interface RuntimeFaultRule extends ScenarioFaultRuleSpec {
   remainingCount: number | null;
-  probabilityScaled: bigint;
+  probabilityValue: number;
   effectiveSeed: string;
 }
 
@@ -521,7 +543,8 @@ class IsolatedParticipantLedger {
     });
     return {
       status: "REJECTED",
-      participantReference: ref,
+      // Java `LegDispatchResult.rejected(code, msg)` omits participantReference on payment responses.
+      participantReference: null,
       reasonCode,
       errorMessage,
     };
@@ -536,7 +559,10 @@ class IsolatedParticipantLedger {
  * Runs a validated `finsim/scenario/v1` definition sequentially inside a fresh, completely isolated
  * in-memory environment. Never touches the active Cockpit Demo session or Live API.
  */
-export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecutionResult {
+export function runScenarioIsolated(
+  scenario: ScenarioDefinition,
+  options: ScenarioExecutionOptions = {},
+): ScenarioExecutionResult {
   const startedNanos = scenario.startTime ? (parseIsoInstantNanos(scenario.startTime) ?? 0n) : 0n;
   let virtualTimeNanos = startedNanos;
   const startedVirtualTime = formatIsoInstantNanos(startedNanos);
@@ -550,7 +576,8 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
   const faultRules: RuntimeFaultRule[] = scenario.faultRules.map((rule) => ({
     ...rule,
     remainingCount: rule.times,
-    probabilityScaled: parseFixedDecimal(rule.probability),
+    // Matches Java `FaultRuleSpec.toFaultRule()` using double probability (separate from money bigint math).
+    probabilityValue: Number(rule.probability),
     effectiveSeed: rule.seed ?? scenario.seed,
   }));
   const prngs = new Map<string, () => number>();
@@ -570,12 +597,13 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     });
   };
 
-  const recordStage = (transactionId: string, stage: string, target: string | null = null) => {
+  const recordStage = (transactionId: string, stage: string) => {
     pushTrace({
       transactionId,
       kind: "STAGE",
       stage,
-      target,
+      // Java `TraceEvent.stage(...)` leaves `target` null.
+      target: null,
       httpMethod: null,
       requestPath: null,
       request: null,
@@ -591,13 +619,13 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     stage: string,
     fromState: string | null,
     toState: string,
-    target: string | null = null,
   ) => {
     pushTrace({
       transactionId,
       kind: "STATE_CHANGE",
       stage,
-      target,
+      // Java `TraceEvent.stateChange(...)` leaves `target` null.
+      target: null,
       httpMethod: null,
       requestPath: null,
       request: null,
@@ -613,10 +641,9 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     stage: string,
     fromState: string | null,
     toState: string,
-    target: string | null = null,
   ) => {
-    recordStage(transactionId, stage, target);
-    recordStateChange(transactionId, stage, fromState, toState, target);
+    recordStage(transactionId, stage);
+    recordStateChange(transactionId, stage, fromState, toState);
   };
 
   const evaluateFault = (
@@ -633,9 +660,9 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       if (rule.remainingCount !== null && rule.remainingCount <= 0) continue;
 
       let triggers = false;
-      if (rule.probabilityScaled >= SCALE_FACTOR) {
+      if (rule.probabilityValue >= 1.0) {
         triggers = true;
-      } else if (rule.probabilityScaled <= 0n) {
+      } else if (rule.probabilityValue <= 0.0) {
         triggers = false;
       } else {
         let stream = prngs.get(rule.id);
@@ -643,8 +670,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           stream = createJavaRandomStream(rule.effectiveSeed);
           prngs.set(rule.id, stream);
         }
-        const probFloat = Number(rule.probabilityScaled) / Number(SCALE_FACTOR);
-        triggers = stream() < probFloat;
+        triggers = stream() < rule.probabilityValue;
       }
 
       if (triggers) {
@@ -805,6 +831,21 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     return outcome;
   };
 
+  const statusRecordToTraceMap = (record: ScenarioLegStatusRecord): Record<string, unknown> => {
+    // Matches Java `InMemoryScenarioEnvironment.queryStatus(...)`: omit `reasonCode` when absent/null.
+    const map: Record<string, unknown> = {
+      transactionId: record.transactionId,
+      direction: record.direction,
+      status: record.status,
+      participantReference: record.participantReference,
+      provenance: record.provenance,
+    };
+    if (record.reasonCode !== null) {
+      map.reasonCode = record.reasonCode;
+    }
+    return map;
+  };
+
   const queryLeg = (
     transferId: string,
     stage: string,
@@ -812,7 +853,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     legTxId: string,
     direction: "DEBIT" | "CREDIT",
   ): { inconclusive: boolean; record: LegRecord | null } => {
-    recordStage(transferId, stage, targetInstitution);
+    recordStage(transferId, stage);
     const endpoint = `/finsim/v1/payments/${legTxId}?leg=${direction}`;
     const callVirtualAt = currentVirtualIso();
     const request = { transactionId: legTxId, leg: direction };
@@ -834,22 +875,14 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       });
       return { inconclusive: true, record: null };
     }
-    const fault = evaluateFault(targetInstitution, stage);
-    if (fault && fault.type === "TIMEOUT") {
-      pushTrace({
-        transactionId: transferId,
-        kind: "FAULT_INJECTED",
-        stage,
-        target: targetInstitution,
-        httpMethod: null,
-        requestPath: null,
-        request: null,
-        response: null,
-        faultId: fault.rule.id,
-        fromState: null,
-        toState: null,
-        virtualAt: callVirtualAt,
-      });
+    // Java `BaseScenarioExecutor.queryLeg()` calls `fetchLegStatus()` directly without evaluating
+    // configured payment fault rules.
+    const defaultLookup = () => ledger.queryStatus(legTxId, direction);
+    const result = options.queryLegStatus
+      ? options.queryLegStatus(targetInstitution, legTxId, direction, defaultLookup)
+      : { inconclusive: false, record: defaultLookup() };
+
+    if (result.inconclusive) {
       pushTrace({
         transactionId: transferId,
         kind: "OUTBOUND_CALL",
@@ -858,7 +891,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
         httpMethod: "GET",
         requestPath: endpoint,
         request,
-        response: { error: `Simulated ${fault.behavior} timeout on target ${targetInstitution}` },
+        response: { error: "Status query inconclusive" },
         faultId: null,
         fromState: null,
         toState: null,
@@ -866,7 +899,6 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       });
       return { inconclusive: true, record: null };
     }
-    const record = ledger.queryStatus(legTxId, direction);
     pushTrace({
       transactionId: transferId,
       kind: "OUTBOUND_CALL",
@@ -875,17 +907,17 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       httpMethod: "GET",
       requestPath: endpoint,
       request,
-      response: record ? { ...record } : null,
+      response: result.record ? statusRecordToTraceMap(result.record) : null,
       faultId: null,
       fromState: null,
       toState: null,
       virtualAt: callVirtualAt,
     });
-    return { inconclusive: false, record };
+    return { inconclusive: false, record: result.record };
   };
 
   const executeReversal = (transfer: TransferRecord, failureReason: string | null) => {
-    recordStage(transfer.transactionId, "resolve_reversal", transfer.fromInst);
+    recordStage(transfer.transactionId, "resolve_reversal");
     const destReason = failureReason && failureReason.trim() ? failureReason : "REJECTED";
     const revId = `${transfer.transactionId}-rev`;
     const reversalResult = sendLeg(
@@ -907,7 +939,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       transfer.reasonCode = destReason;
       transfer.pendingAction = "NONE";
       transfer.needsManualReview = false;
-      recordStateChange(transfer.transactionId, "resolve_reversal", "UNKNOWN", "REJECTED", transfer.fromInst);
+      recordStateChange(transfer.transactionId, "resolve_reversal", "UNKNOWN", "REJECTED");
     } else if (reversalResult.status === "REJECTED") {
       transfer.state = "UNKNOWN";
       transfer.pendingAction = "REVERSE_DEBIT";
@@ -951,7 +983,6 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           "resolve_reversal",
           "UNKNOWN",
           "REJECTED",
-          transfer.fromInst,
         );
         return;
       }
@@ -992,7 +1023,6 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
         "resolve",
         "UNKNOWN",
         "REJECTED",
-        transfer.fromInst,
       );
       return;
     }
@@ -1005,7 +1035,6 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
         "resolve",
         "UNKNOWN",
         "REJECTED",
-        transfer.fromInst,
       );
       return;
     }
@@ -1026,7 +1055,6 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
         "resolve",
         "UNKNOWN",
         "COMPLETED",
-        transfer.toInst,
       );
       return;
     }
@@ -1036,7 +1064,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     }
 
     // Confirmed debit + confirmed missing credit => forward retry with original credit leg key (ADR 0001).
-    recordStage(transfer.transactionId, "resolve_credit", transfer.toInst);
+    recordStage(transfer.transactionId, "resolve_credit");
     const retryResult = sendLeg(
       transfer.transactionId,
       "resolve_credit",
@@ -1054,7 +1082,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     if (retryResult.status === "COMPLETED") {
       transfer.state = "COMPLETED";
       transfer.pendingAction = "NONE";
-      recordStateChange(transfer.transactionId, "resolve_credit", "UNKNOWN", "COMPLETED", transfer.toInst);
+      recordStateChange(transfer.transactionId, "resolve_credit", "UNKNOWN", "COMPLETED");
     } else if (retryResult.status === "REJECTED") {
       executeReversal(transfer, retryResult.reasonCode);
     } else {
@@ -1248,7 +1276,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
         transfer.state = "ACCEPTED";
         recordStageAndTransition(txId, "accepted", "CREATED", "ACCEPTED");
         transfer.state = "IN_PROGRESS";
-        recordStageAndTransition(txId, "debit_source", "ACCEPTED", "IN_PROGRESS", transfer.fromInst);
+        recordStageAndTransition(txId, "debit_source", "ACCEPTED", "IN_PROGRESS");
 
         const debitResult = sendLeg(
           txId,
@@ -1268,13 +1296,13 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           transfer.state = "REJECTED";
           transfer.reasonCode = debitResult.reasonCode;
           transfer.pendingAction = "NONE";
-          recordStateChange(txId, "debit_source", "IN_PROGRESS", "REJECTED", transfer.fromInst);
+          recordStateChange(txId, "debit_source", "IN_PROGRESS", "REJECTED");
         } else if (debitResult.status === "TIMED_OUT") {
           transfer.state = "UNKNOWN";
           transfer.pendingAction = "NONE";
-          recordStateChange(txId, "debit_source", "IN_PROGRESS", "UNKNOWN", transfer.fromInst);
+          recordStateChange(txId, "debit_source", "IN_PROGRESS", "UNKNOWN");
         } else {
-          recordStage(txId, "credit_destination", transfer.toInst);
+          recordStage(txId, "credit_destination");
           const creditResult = sendLeg(
             txId,
             "credit_destination",
@@ -1292,16 +1320,16 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           if (creditResult.status === "COMPLETED") {
             transfer.state = "COMPLETED";
             transfer.pendingAction = "NONE";
-            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "COMPLETED", transfer.toInst);
+            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "COMPLETED");
           } else if (creditResult.status === "TIMED_OUT") {
             transfer.state = "UNKNOWN";
             transfer.pendingAction = "RETRY_CREDIT";
-            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "UNKNOWN", transfer.toInst);
+            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "UNKNOWN");
           } else {
             transfer.state = "UNKNOWN";
             transfer.pendingAction = "REVERSE_DEBIT";
             transfer.pendingReversalReason = creditResult.reasonCode;
-            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "UNKNOWN", transfer.toInst);
+            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "UNKNOWN");
             executeReversal(transfer, creditResult.reasonCode);
           }
         }

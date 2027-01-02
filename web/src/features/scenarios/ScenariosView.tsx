@@ -71,6 +71,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
   );
   const [validatedNetworkId, setValidatedNetworkId] = useState<string>(networkId);
   const [executionResult, setExecutionResult] = useState<ScenarioExecutionResult | null>(null);
+  const [executionError, setExecutionError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
 
@@ -85,6 +86,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     setLastValidation(result);
     setValidatedNetworkId(networkId);
     setExecutionResult(null);
+    setExecutionError(null);
     setIsDirty(false);
     setStatusMessage(formatValidationAnnouncement(result, label));
   };
@@ -155,14 +157,22 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
 
   const handleRunIsolated = () => {
     if (!canExecuteNow || !validatedScenario) return;
-    const result = runScenarioIsolated(validatedScenario);
-    setExecutionResult(result);
-    const failedAssertions = result.assertions.filter((a) => !a.passed).length;
-    setStatusMessage(
-      result.passed
-        ? `Isolated Demo run passed for ${result.scenarioName}: ${result.steps.length} step${result.steps.length === 1 ? "" : "s"}, ${result.assertions.length} assertion${result.assertions.length === 1 ? "" : "s"} passed. Active Demo session unchanged.`
-        : `Isolated Demo run failed for ${result.scenarioName}: ${failedAssertions} assertion${failedAssertions === 1 ? "" : "s"} failed. Active Demo session unchanged.`,
-    );
+    try {
+      const result = runScenarioIsolated(validatedScenario);
+      setExecutionError(null);
+      setExecutionResult(result);
+      const failedAssertions = result.assertions.filter((a) => !a.passed).length;
+      setStatusMessage(
+        result.passed
+          ? `Isolated Demo run passed for ${result.scenarioName}: ${result.steps.length} step${result.steps.length === 1 ? "" : "s"}, ${result.assertions.length} assertion${result.assertions.length === 1 ? "" : "s"} passed. Active Demo session unchanged.`
+          : `Isolated Demo run failed for ${result.scenarioName}: ${failedAssertions} assertion${failedAssertions === 1 ? "" : "s"} failed. Active Demo session unchanged.`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setExecutionResult(null);
+      setExecutionError(message);
+      setStatusMessage(`Isolated Demo execution failed: ${message}`);
+    }
   };
 
   return (
@@ -258,6 +268,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                     setSelectedBuiltinId("custom");
                     setSourceLabel("Custom input");
                     setExecutionResult(null);
+                    setExecutionError(null);
                     setIsDirty(true);
                     setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
                     return;
@@ -286,6 +297,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                   inputGenerationRef.current += 1;
                   setFormat(nextFormat);
                   setExecutionResult(null);
+                  setExecutionError(null);
                   setIsDirty(true);
                   setStatusMessage(
                     "Input format changed. Select Validate Scenario to re-validate.",
@@ -363,6 +375,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 setSelectedBuiltinId("custom");
                 setSourceLabel("Custom input");
                 setExecutionResult(null);
+                setExecutionError(null);
                 setIsDirty(true);
                 setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
               }}
@@ -649,6 +662,16 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
           </section>
         </div>
       </div>
+
+      {executionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200"
+        >
+          <p className="font-semibold">Isolated Demo execution error</p>
+          <p className="mt-1 font-mono text-[11px]">{executionError}</p>
+        </div>
+      )}
 
       {executionResult && (
         <section

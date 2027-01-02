@@ -255,7 +255,7 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
     );
     expect(runScenarioIsolated(absentRev).passed).toBe(true);
 
-    // Inconclusive query_reversal timeout keeps UNKNOWN / REVERSE_DEBIT without resending.
+    // Inconclusive query_reversal via internal status-query seam keeps UNKNOWN / REVERSE_DEBIT without resending.
     const inconclusiveRev = mustParse(
       JSON.stringify({
         version: "finsim/scenario/v1",
@@ -268,7 +268,6 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
         ],
         faultRules: [
           { id: "lost-rev", target: "bank-a", stage: "REVERSAL", type: "TIMEOUT", times: 1 },
-          { id: "query-timeout", target: "bank-a", stage: "query_reversal", type: "TIMEOUT", times: 1 },
         ],
         steps: [
           {
@@ -292,9 +291,44 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
         ],
       }),
     );
-    const incRun = runScenarioIsolated(inconclusiveRev);
+    const incRun = runScenarioIsolated(inconclusiveRev, {
+      queryLegStatus: (_inst, legTxId, _dir, defaultLookup) =>
+        legTxId === "tx-rev-inc-rev"
+          ? { inconclusive: true, record: null }
+          : { inconclusive: false, record: defaultLookup() },
+    });
     expect(incRun.passed).toBe(true);
     expect(incRun.steps[1].needsManualReview).toBe(false);
+    expect(
+      incRun.trace.filter(
+        (e) => e.kind === "OUTBOUND_CALL" && e.stage === "resolve_reversal" && e.httpMethod === "POST",
+      ),
+    ).toHaveLength(1);
+
+    // Rejected query_reversal via internal status-query seam retains UNKNOWN / REVERSE_DEBIT with needsManualReview=true.
+    const rejectedQueryRun = runScenarioIsolated(inconclusiveRev, {
+      queryLegStatus: (_inst, legTxId, _dir, defaultLookup) =>
+        legTxId === "tx-rev-inc-rev"
+          ? {
+              inconclusive: false,
+              record: {
+                transactionId: legTxId,
+                direction: "CREDIT",
+                status: "REJECTED",
+                reasonCode: "AC04",
+                participantReference: "sim-bank-a-rej",
+                provenance: "SYNTHETIC",
+              },
+            }
+          : { inconclusive: false, record: defaultLookup() },
+    });
+    expect(rejectedQueryRun.passed).toBe(true);
+    expect(rejectedQueryRun.steps[1].needsManualReview).toBe(true);
+    expect(
+      rejectedQueryRun.trace.filter(
+        (e) => e.kind === "OUTBOUND_CALL" && e.stage === "resolve_reversal" && e.httpMethod === "POST",
+      ),
+    ).toHaveLength(1);
 
     // Normal closed-destination reversal succeeds cleanly without manual review.
     const normalRev = mustParse(
@@ -526,5 +560,121 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
     expect(run.passed).toBe(false);
     expect(run.failures).toHaveLength(2);
     expect(run.steps[0].passed).toBe(false);
+  });
+
+  it("does not evaluate payment fault rules during status queries (wildcard TIMEOUT times: 2)", () => {
+    const scenario = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "wildcard-timeout-query-parity",
+        network: "sandbox",
+        seed: 424242,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "500.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "100.00", currency: "USD" }] },
+        ],
+        faultRules: [
+          {
+            id: "loss",
+            target: "bank-b",
+            type: "TIMEOUT",
+            behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+            times: 2,
+          },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            transactionId: "tx-wc-1",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "50.00",
+            currency: "USD",
+            expectedState: "UNKNOWN",
+            expectedPendingAction: "RETRY_CREDIT",
+          },
+          {
+            step: 2,
+            action: "RESOLVE",
+            transactionId: "tx-wc-1",
+            expectedState: "COMPLETED",
+            expectedPendingAction: "NONE",
+          },
+        ],
+        assertions: {
+          balances: [
+            { account: "bank-a:ACC-1", expectedBalance: "450.00" },
+            { account: "bank-b:ACC-2", expectedBalance: "150.00" },
+          ],
+        },
+      }),
+    );
+
+    const run = runScenarioIsolated(scenario);
+    expect(run.passed).toBe(true);
+    expect(run.trace.filter((e) => e.kind === "FAULT_INJECTED" && e.stage === "query_credit")).toHaveLength(0);
+  });
+
+  it("supports fault probabilities with more than 8 fractional digits and matches Java trace shapes", () => {
+    const scenario = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "prob-precision-and-trace-shape",
+        network: "sandbox",
+        seed: 424242,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD", closed: true }] },
+        ],
+        faultRules: [
+          {
+            id: "fine-prob",
+            target: "bank-b",
+            stage: "CREDIT",
+            type: "TIMEOUT",
+            probability: "0.123456789",
+          },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            transactionId: "tx-shape-1",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "10.00",
+            currency: "USD",
+            expectedState: "REJECTED",
+            expectedReasonCode: "AC04",
+          },
+        ],
+      }),
+    );
+
+    const run = runScenarioIsolated(scenario);
+    expect(run.passed).toBe(true);
+
+    // Java TraceEvent.stage(...) and stateChange(...) leave target null.
+    const lifecycleEvents = run.trace.filter(
+      (e) => e.kind === "STAGE" || e.kind === "STATE_CHANGE",
+    );
+    expect(lifecycleEvents.every((e) => e.target === null)).toBe(true);
+
+    // Java LegDispatchResult.rejected(...) omits participantReference.
+    const rejectedCredit = run.trace.find(
+      (e) => e.kind === "OUTBOUND_CALL" && e.stage === "credit_destination",
+    );
+    expect(rejectedCredit?.response).not.toHaveProperty("participantReference");
+    expect(rejectedCredit?.response).toMatchObject({ status: "REJECTED", reasonCode: "AC04" });
+
+    // Java successful status response omits reasonCode.
+    const lostCredit = mustParse(bundledLostCreditYaml, "yaml");
+    const lostCreditRun = runScenarioIsolated(lostCredit);
+    const creditStatus = lostCreditRun.trace.find(
+      (e) => e.kind === "OUTBOUND_CALL" && e.stage === "query_credit",
+    );
+    expect(creditStatus?.response).toMatchObject({ status: "COMPLETED" });
+    expect(creditStatus?.response).not.toHaveProperty("reasonCode");
   });
 });
