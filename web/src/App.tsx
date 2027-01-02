@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
+  Banknote,
   CreditCard,
   FileCode2,
   GitFork,
@@ -37,6 +38,7 @@ import { VirtualClockWidget } from "@/components/clock/VirtualClockWidget";
 import { LiveApiControl } from "@/components/live/LiveApiControl";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
 import { ToastProvider, useToast } from "@/components/shared/Toast";
+import { AtmView } from "@/features/atm/AtmView";
 import { type CardSession, NO_CARDS } from "@/features/cards/cardSession";
 import { CardsView } from "@/features/cards/CardsView";
 import { FaultsView } from "@/features/faults/FaultsView";
@@ -61,6 +63,7 @@ type TabId = CockpitTabId;
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
   { id: "workbench", label: "Workbench", icon: Workflow },
   { id: "cards", label: "Cards", icon: CreditCard },
+  { id: "atm", label: "ATM", icon: Banknote },
   { id: "scenarios", label: "Scenarios", icon: FileCode2 },
   { id: "traces", label: "Traces", icon: Activity },
   { id: "faults", label: "Fault Rules", icon: ShieldAlert },
@@ -769,6 +772,7 @@ function AppShell({
               onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
+          {tab === "atm" && <AtmView mode={mode} networkId={networkId} />}
           {tab === "scenarios" && (
             <ScenariosView mode={mode} networkId={networkId} />
           )}

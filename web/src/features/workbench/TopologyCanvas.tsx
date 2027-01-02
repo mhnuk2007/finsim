@@ -14,7 +14,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { Building2, ShieldAlert, Workflow } from "lucide-react";
+import { Banknote, Building2, ShieldAlert, Workflow } from "lucide-react";
 import { memo, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
 import type { DemoAccountView } from "@/mocks/demoEngine";
@@ -38,7 +38,7 @@ interface BankNodeData {
   isSource: boolean;
   isDest: boolean;
   hasFault: boolean;
-  onQuickToggleTimeout: (institutionId: string) => void;
+  onQuickToggleTimeout?: (institutionId: string) => void;
   isLeft: boolean;
   isStacked: boolean;
   [key: string]: unknown;
@@ -67,6 +67,7 @@ function BankBox({ data }: NodeProps<Node<BankNodeData>>) {
     isStacked,
   } = data;
   const isSuspended = institution.status === "SUSPENDED";
+  const isAtm = institution.capabilities.includes("CASH_DISPENSE");
   const timeoutAction = faults.some((fault) => fault.type === "TIMEOUT")
     ? "Clear TIMEOUT"
     : "+ Inject TIMEOUT";
@@ -91,10 +92,19 @@ function BankBox({ data }: NodeProps<Node<BankNodeData>>) {
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span className="flex items-center gap-1.5 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-          <Building2 className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
+          {isAtm ? (
+            <Banknote className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+          ) : (
+            <Building2 className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+          )}
           {institution.id}
         </span>
         <div className="flex flex-wrap items-center justify-end gap-1">
+          {isAtm && (
+            <span className="inline-flex items-center rounded border border-sky-500/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800 dark:text-sky-300">
+              ATM
+            </span>
+          )}
           {isSuspended && <InstitutionStatusBadge status={institution.status} />}
           {hasFault &&
             summarizeFaultTypes(faults).map(({ type, count }) => (
@@ -146,23 +156,25 @@ function BankBox({ data }: NodeProps<Node<BankNodeData>>) {
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => onQuickToggleTimeout(institution.id)}
-        // React Flow turns pointer events off for a node that can't be dragged or selected.
-        className={cn(
-          "nopan pointer-events-auto mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200",
-          isStacked && "min-h-10",
-        )}
-        aria-label={`${timeoutAction} for ${institution.id}`}
-        title={
-          faults.some((fault) => fault.type === "TIMEOUT")
-            ? "Click to clear TIMEOUT fault"
-            : "Click to toggle TIMEOUT fault"
-        }
-      >
-        {timeoutAction}
-      </button>
+      {onQuickToggleTimeout && (
+        <button
+          type="button"
+          onClick={() => onQuickToggleTimeout(institution.id)}
+          // React Flow turns pointer events off for a node that can't be dragged or selected.
+          className={cn(
+            "nopan pointer-events-auto mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200",
+            isStacked && "min-h-10",
+          )}
+          aria-label={`${timeoutAction} for ${institution.id}`}
+          title={
+            faults.some((fault) => fault.type === "TIMEOUT")
+              ? "Click to clear TIMEOUT fault"
+              : "Click to toggle TIMEOUT fault"
+          }
+        >
+          {timeoutAction}
+        </button>
+      )}
 
       <SideHandles />
     </div>
@@ -228,7 +240,7 @@ interface TopologyCanvasProps {
   participants: Institution[];
   faults: FaultRuleDto[];
   activeTransfer: TransferResponse | null;
-  onQuickToggleTimeout: (institutionId: string) => void;
+  onQuickToggleTimeout?: (institutionId: string) => void;
   demoAccounts?: Record<string, DemoAccountView>;
 }
 
