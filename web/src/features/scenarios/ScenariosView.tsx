@@ -42,6 +42,18 @@ const CAPABILITY_LABELS: Record<CapabilitySupportStatus, string> = {
   unsupported: "UNSUPPORTED",
 };
 
+function formatValidationAnnouncement(
+  result: ScenarioValidationResult,
+  label: string,
+): string {
+  const errorCount = result.issues.filter((i) => i.severity === "error").length;
+  const warningCount = result.issues.filter((i) => i.severity === "warning").length;
+  if (result.valid) {
+    return `Validated ${label} (${result.format.toUpperCase()}): ${result.scenario.steps.length} step${result.scenario.steps.length === 1 ? "" : "s"}, ${warningCount} warning${warningCount === 1 ? "" : "s"}. No simulation executed.`;
+  }
+  return `Validation failed for ${label}: ${errorCount} error${errorCount === 1 ? "" : "s"}, ${warningCount} warning${warningCount === 1 ? "" : "s"}.`;
+}
+
 export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
   const initialBuiltin =
     BUILTIN_SCENARIOS.find((entry) => entry.id === DEFAULT_BUILTIN_SCENARIO_ID) ??
@@ -71,21 +83,11 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     setLastValidation(result);
     setValidatedNetworkId(networkId);
     setIsDirty(false);
-    const errorCount = result.issues.filter((i) => i.severity === "error").length;
-    const warningCount = result.issues.filter((i) => i.severity === "warning").length;
-    if (result.valid) {
-      setStatusMessage(
-        `Validated ${label} (${result.format.toUpperCase()}): ${result.scenario.steps.length} step${result.scenario.steps.length === 1 ? "" : "s"}, ${warningCount} warning${warningCount === 1 ? "" : "s"}. No simulation executed.`,
-      );
-    } else {
-      setStatusMessage(
-        `Validation failed for ${label}: ${errorCount} error${errorCount === 1 ? "" : "s"}, ${warningCount} warning${warningCount === 1 ? "" : "s"}.`,
-      );
-    }
+    setStatusMessage(formatValidationAnnouncement(result, label));
   };
 
   // Re-evaluate context-dependent warnings (such as NETWORK_MISMATCH) when the active network changes,
-  // while preserving custom scenario content and avoiding stale validation output.
+  // while preserving custom scenario content and keeping the live status announcement synchronized.
   useEffect(() => {
     if (isDirty || lastValidation === null || validatedNetworkId === networkId) {
       return;
@@ -96,7 +98,8 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     });
     setLastValidation(result);
     setValidatedNetworkId(networkId);
-  }, [networkId, validatedNetworkId, isDirty, lastValidation, rawContent, format]);
+    setStatusMessage(formatValidationAnnouncement(result, sourceLabel));
+  }, [networkId, validatedNetworkId, isDirty, lastValidation, rawContent, format, sourceLabel]);
 
   const handleSelectBuiltin = (id: string) => {
     const entry = BUILTIN_SCENARIOS.find((item) => item.id === id);
@@ -236,6 +239,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                     setSelectedBuiltinId("custom");
                     setSourceLabel("Custom input");
                     setIsDirty(true);
+                    setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
                     return;
                   }
                   handleSelectBuiltin(e.target.value);
@@ -259,8 +263,12 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 value={format}
                 onChange={(e) => {
                   const nextFormat = e.target.value as ScenarioInputFormat;
+                  inputGenerationRef.current += 1;
                   setFormat(nextFormat);
                   setIsDirty(true);
+                  setStatusMessage(
+                    "Input format changed. Select Validate Scenario to re-validate.",
+                  );
                 }}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-signal-500 dark:border-slate-700 dark:bg-slate-950"
               >
@@ -334,6 +342,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 setSelectedBuiltinId("custom");
                 setSourceLabel("Custom input");
                 setIsDirty(true);
+                setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
               }}
               spellCheck={false}
               rows={20}

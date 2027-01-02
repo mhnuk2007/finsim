@@ -152,17 +152,20 @@ describe("ScenariosView (Phase 1)", () => {
     await user.click(screen.getByRole("button", { name: "Validate Scenario" }));
 
     expect(screen.queryByText(/NETWORK_MISMATCH/)).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("0 warnings");
 
     rerender(<ScenariosView mode="demo" networkId="fednow" />);
 
     expect(await screen.findByText(/NETWORK_MISMATCH/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 warning");
     expect(editor).toHaveValue(customJson);
 
     rerender(<ScenariosView mode="demo" networkId="sandbox" />);
     expect(screen.queryByText(/NETWORK_MISMATCH/)).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("0 warnings");
   });
 
-  it("clears scenario-specific capability rows when edits become unvalidated", async () => {
+  it("clears scenario-specific capability rows and stale success announcements on unvalidated edits", async () => {
     const user = userEvent.setup();
     render(<ScenariosView mode="demo" networkId="sandbox" />);
 
@@ -177,11 +180,40 @@ describe("ScenariosView (Phase 1)", () => {
     expect(
       screen.getByText("Virtual clock steps (startTime / ADVANCE_TIME)"),
     ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Validated Custom input");
 
     fireEvent.change(editor, { target: { value: makeScenarioJson("no-clock-edit") } });
     expect(
       screen.queryByText("Virtual clock steps (startTime / ADVANCE_TIME)"),
     ).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).not.toHaveTextContent("Validated Custom input");
+    expect(screen.getByRole("status")).toHaveTextContent("Select Validate Scenario");
+  });
+
+  it("ignores a delayed upload after the user explicitly changes the input format", async () => {
+    const user = userEvent.setup();
+    render(<ScenariosView mode="demo" networkId="sandbox" />);
+
+    const input = document.getElementById("scenario-file-upload") as HTMLInputElement;
+    const formatSelect = screen.getByLabelText("Input Format");
+    const deferred = createDeferred<string>();
+    const file = new File(["yaml"], "slow.yaml", { type: "text/yaml" });
+    Object.defineProperty(file, "text", { value: () => deferred.promise });
+
+    await user.upload(input, file);
+    await user.selectOptions(formatSelect, "json");
+
+    expect(formatSelect).toHaveValue("json");
+    expect(screen.getByText("UNVALIDATED EDITS")).toBeInTheDocument();
+
+    await act(async () => {
+      deferred.resolve('version: "finsim/scenario/v1"\nname: "stale-yaml"\n');
+      await deferred.promise;
+    });
+
+    expect(formatSelect).toHaveValue("json");
+    expect(screen.getByText("UNVALIDATED EDITS")).toBeInTheDocument();
+    expect(screen.queryByText("stale-yaml")).not.toBeInTheDocument();
   });
 
   it("ignores delayed file uploads after manual edits, newer uploads, or fixture resets", async () => {
