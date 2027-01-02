@@ -3,6 +3,7 @@ import type { ConnectionMode } from "@/api/types";
 export type CockpitTabId =
   | "workbench"
   | "cards"
+  | "atm"
   | "scenarios"
   | "traces"
   | "faults"
@@ -11,6 +12,7 @@ export type CockpitTabId =
 const VALID_TABS: ReadonlySet<string> = new Set<CockpitTabId>([
   "workbench",
   "cards",
+  "atm",
   "scenarios",
   "traces",
   "faults",
