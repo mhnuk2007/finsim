@@ -1,8 +1,11 @@
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   FileCode2,
+  GitCompareArrows,
   Info,
   Play,
   RotateCcw,
@@ -14,6 +17,11 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionMode } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { BUILTIN_SCENARIOS, DEFAULT_BUILTIN_SCENARIO_ID } from "./builtinScenarios";
+import {
+  formatCliVerifyCommand,
+  runScenarioWithReplay,
+  type ScenarioReplayReport,
+} from "./replayComparator";
 import { runScenarioIsolated, type ScenarioExecutionResult } from "./scenarioExecutor";
 import { parseScenario } from "./scenarioParser";
 import {
@@ -71,6 +79,8 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
   );
   const [validatedNetworkId, setValidatedNetworkId] = useState<string>(networkId);
   const [executionResult, setExecutionResult] = useState<ScenarioExecutionResult | null>(null);
+  const [replayReport, setReplayReport] = useState<ScenarioReplayReport | null>(null);
+  const [cliCopied, setCliCopied] = useState<boolean>(false);
   const [executionError, setExecutionError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
@@ -86,6 +96,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     setLastValidation(result);
     setValidatedNetworkId(networkId);
     setExecutionResult(null);
+    setReplayReport(null);
     setExecutionError(null);
     setIsDirty(false);
     setStatusMessage(formatValidationAnnouncement(result, label));
@@ -160,6 +171,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     try {
       const result = runScenarioIsolated(validatedScenario);
       setExecutionError(null);
+      setReplayReport(null);
       setExecutionResult(result);
       const failedAssertions = result.assertions.filter((a) => !a.passed).length;
       setStatusMessage(
@@ -170,8 +182,42 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setExecutionResult(null);
+      setReplayReport(null);
       setExecutionError(message);
       setStatusMessage(`Isolated Demo execution failed: ${message}`);
+    }
+  };
+
+  const handleRunReplayVerification = () => {
+    if (!canExecuteNow || !validatedScenario) return;
+    try {
+      const report = runScenarioWithReplay(validatedScenario);
+      setExecutionError(null);
+      setExecutionResult(report.initialRun);
+      setReplayReport(report);
+      setStatusMessage(
+        report.passed
+          ? `Replay verification passed for ${report.initialRun.scenarioName}: ${report.verification.normalizedRun1.length} normalized trace events matched identically across two independent runs.`
+          : `Replay verification reported differences for ${report.initialRun.scenarioName}: ${report.verification.diffs.length} divergence${report.verification.diffs.length === 1 ? "" : "s"}.`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setExecutionResult(null);
+      setReplayReport(null);
+      setExecutionError(message);
+      setStatusMessage(`Replay verification failed: ${message}`);
+    }
+  };
+
+  const cliVerifyCommand = formatCliVerifyCommand(sourceLabel);
+
+  const handleCopyCli = async () => {
+    try {
+      await navigator.clipboard.writeText(cliVerifyCommand);
+      setCliCopied(true);
+      setTimeout(() => setCliCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable (e.g. restricted context); command text remains selectable.
     }
   };
 
@@ -195,26 +241,39 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 finsim/scenario/v1
               </span>
               <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 dark:text-sky-300">
-                Phase 2: Isolated Demo Execution
+                Phase 3: Replay Verification
               </span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Load a built-in fixture or paste custom YAML/JSON to validate and run steps
-              sequentially inside a fresh isolated in-memory environment. Running here never
-              modifies your active {mode === "demo" ? "Demo" : "Live"} session, balances,
-              transfers, or fault rules.
+              Load a built-in fixture or paste custom YAML/JSON to validate, run steps
+              sequentially inside a fresh isolated in-memory environment, and compare two
+              independent runs using canonical trace normalization. Running here never modifies
+              your active {mode === "demo" ? "Demo" : "Live"} session, balances, transfers, or
+              fault rules.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={!canExecuteNow}
-            onClick={handleRunIsolated}
-            aria-describedby="scenario-run-disabled-note"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition motion-reduce:transition-none hover:bg-signal-500 focus:outline-none focus:ring-2 focus:ring-signal-500 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
-          >
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            Run in Isolated Demo
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!canExecuteNow}
+              onClick={handleRunIsolated}
+              aria-describedby="scenario-run-disabled-note"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white transition motion-reduce:transition-none hover:bg-signal-500 focus:outline-none focus:ring-2 focus:ring-signal-500 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              Run in Isolated Demo
+            </button>
+            <button
+              type="button"
+              disabled={!canExecuteNow}
+              onClick={handleRunReplayVerification}
+              aria-describedby="scenario-run-disabled-note"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 transition motion-reduce:transition-none hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-signal-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-800"
+            >
+              <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
+              Run &amp; Verify Replay
+            </button>
+          </div>
         </div>
         <p
           id="scenario-run-disabled-note"
@@ -223,10 +282,10 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
           <span>
             {mode === "live"
-              ? "Execution is disabled: Live API scenario orchestration is not yet available. Switch to Demo Mode to run an isolated preview, or use `finsim scenario run` in the CLI."
+              ? "Execution is disabled: Live API scenario orchestration is not yet available. Switch to Demo Mode to run an isolated preview, or run the CLI verify command below."
               : !validatedScenario
-                ? "Validate a scenario definition to enable isolated Demo execution. No scenario runs automatically on load, edit, or upload."
-                : "Runs sequentially from a fresh isolated in-memory state. Your active Demo session, balances, transfers, and fault rules remain untouched. Normalized replay comparison arrives in Phase 3."}
+                ? "Validate a scenario definition to enable isolated Demo execution and replay verification. No scenario runs automatically on load, edit, or upload."
+                : "Runs from fresh isolated in-memory state(s). Your active Demo session, balances, transfers, and fault rules remain untouched."}
           </span>
         </p>
       </section>
@@ -268,6 +327,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                     setSelectedBuiltinId("custom");
                     setSourceLabel("Custom input");
                     setExecutionResult(null);
+                    setReplayReport(null);
                     setExecutionError(null);
                     setIsDirty(true);
                     setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
@@ -297,6 +357,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                   inputGenerationRef.current += 1;
                   setFormat(nextFormat);
                   setExecutionResult(null);
+                  setReplayReport(null);
                   setExecutionError(null);
                   setIsDirty(true);
                   setStatusMessage(
@@ -375,6 +436,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 setSelectedBuiltinId("custom");
                 setSourceLabel("Custom input");
                 setExecutionResult(null);
+                setReplayReport(null);
                 setExecutionError(null);
                 setIsDirty(true);
                 setStatusMessage("Scenario changed. Select Validate Scenario to re-validate.");
@@ -849,6 +911,128 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
               ))}
             </ol>
           </details>
+        </section>
+      )}
+      {replayReport && (
+        <section
+          aria-labelledby="replay-diff-heading"
+          className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3
+                id="replay-diff-heading"
+                className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
+              >
+                Replay Verification Diff
+              </h3>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                {replayReport.verification.summary}
+              </p>
+            </div>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold",
+                replayReport.verification.equivalent
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+                  : "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
+              )}
+            >
+              {replayReport.verification.equivalent ? "EQUIVALENT" : "DIVERGED"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-950">
+            <div className="min-w-0">
+              <span className="mr-2 font-semibold text-slate-700 dark:text-slate-300">
+                Equivalent CLI command:
+              </span>
+              <code className="break-all font-mono text-slate-900 dark:text-slate-100">
+                {cliVerifyCommand}
+              </code>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyCli}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 px-2 py-1 font-medium text-slate-700 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-signal-500 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              {cliCopied ? (
+                <>
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" aria-hidden="true" />
+                  Copy CLI
+                </>
+              )}
+            </button>
+          </div>
+
+          {replayReport.verification.diffs.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-900 dark:text-rose-200"
+            >
+              <p className="font-semibold">
+                {replayReport.verification.diffs.length} replay divergence
+                {replayReport.verification.diffs.length === 1 ? "" : "s"}
+              </p>
+              <ul className="mt-1.5 space-y-1 font-mono text-[11px]">
+                {replayReport.verification.diffs.map((diff, idx) => (
+                  <li key={`${idx}-${diff}`}>{diff}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left font-mono text-[11px]">
+              <thead className="border-b border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400">
+                <tr>
+                  <th className="py-1.5 pr-2">#</th>
+                  <th className="py-1.5 pr-2">Run 1</th>
+                  <th className="py-1.5 pr-2">Run 2</th>
+                  <th className="py-1.5 pr-2">Req/Resp Hash</th>
+                  <th className="py-1.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {replayReport.verification.eventRows.map((row) => (
+                  <tr key={row.index}>
+                    <td className="py-1.5 pr-2 text-slate-600 dark:text-slate-400">{row.index}</td>
+                    <td className="py-1.5 pr-2">
+                      {row.run1
+                        ? `${row.run1.kind} ${row.run1.stage}${row.run1.toState ? ` → ${row.run1.toState}` : ""}`
+                        : "—"}
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      {row.run2
+                        ? `${row.run2.kind} ${row.run2.stage}${row.run2.toState ? ` → ${row.run2.toState}` : ""}`
+                        : "—"}
+                    </td>
+                    <td className="py-1.5 pr-2 text-slate-600 dark:text-slate-400">
+                      {row.run1?.requestPayloadHash
+                        ? `${row.run1.requestPayloadHash.slice(0, 8)} / ${row.run1.responsePayloadHash?.slice(0, 8) ?? "∅"}`
+                        : "—"}
+                    </td>
+                    <td className="py-1.5 text-right font-semibold">
+                      <span
+                        className={
+                          row.matched
+                            ? "text-emerald-800 dark:text-emerald-300"
+                            : "text-rose-800 dark:text-rose-300"
+                        }
+                      >
+                        {row.matched ? "MATCH" : "DIFF"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </div>

@@ -178,8 +178,11 @@ export function evaluateScenarioCapabilities(
     {
       id: "replay-comparison",
       label: "Normalized replay comparison",
-      status: "planned",
-      detail: "Planned for Phase 3: compares normalized results across independent runs, aligned with Java ScenarioRunner, TraceNormalizer, and ReplayComparator.",
+      status: mode === "demo" ? "supported" : "planned",
+      detail:
+        mode === "demo"
+          ? "Runs two fresh isolated executions and compares canonical SHA-256-hashed trace events and exact final balances, aligned with Java TraceNormalizer and ReplayComparator."
+          : "Available in Demo Mode or via `finsim scenario run <file> --verify-replay` in the CLI.",
     },
     {
       id: "live-orchestration",

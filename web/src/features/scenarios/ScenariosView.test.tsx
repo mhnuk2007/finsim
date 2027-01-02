@@ -82,6 +82,31 @@ describe("ScenariosView (Phase 1)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("runs independent replay verification and displays EQUIVALENT diff table and CLI command", async () => {
+    const user = userEvent.setup();
+    render(<ScenariosView mode="demo" networkId="sandbox" />);
+
+    await user.click(screen.getByRole("button", { name: "Run & Verify Replay" }));
+
+    const diffRegion = await screen.findByRole("region", { name: "Replay Verification Diff" });
+    expect(within(diffRegion).getByText("EQUIVALENT")).toBeInTheDocument();
+    expect(
+      within(diffRegion).getByText(
+        "finsim scenario run docs/scenarios/lost-credit-timeout-and-recovery.yaml --verify-replay",
+      ),
+    ).toBeInTheDocument();
+    expect(within(diffRegion).getAllByText("MATCH").length).toBeGreaterThan(0);
+    expect(screen.getByRole("status")).toHaveTextContent("Replay verification passed");
+
+    // Editing clears the stale replay diff report.
+    fireEvent.change(screen.getByLabelText(/Scenario YAML or JSON/), {
+      target: { value: makeScenarioJson("edited-after-replay") },
+    });
+    expect(
+      screen.queryByRole("region", { name: "Replay Verification Diff" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("marks edits as unvalidated and announces validation errors on explicit click", async () => {
     const user = userEvent.setup();
     render(<ScenariosView mode="demo" networkId="sandbox" />);
@@ -158,6 +183,7 @@ describe("ScenariosView (Phase 1)", () => {
     render(<ScenariosView mode="live" networkId="sandbox" />);
     expect(screen.getByText("UNSUPPORTED")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run in Isolated Demo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run & Verify Replay" })).toBeDisabled();
     expect(
       screen.getByText(/Live API does not yet expose a scenario orchestration endpoint/),
     ).toBeInTheDocument();
