@@ -56,7 +56,11 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 
 ---
 
-## 5. Architecture Decision Records (Accepted)
+<a id="5-architecture-decision-records-accepted"></a>
+
+## 5. Architecture Decision Records
+
+### Accepted ADRs
 
 | ADR | Title |
 |---|---|
@@ -80,7 +84,7 @@ Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
 - [ADR 0015 (#470)](https://github.com/mhnuk2007/finsim/pull/470) — refund and return capacity
 - [ADR 0016 (#471)](https://github.com/mhnuk2007/finsim/pull/471) — statements and reconciliation
 - [ADR 0017 (#472)](https://github.com/mhnuk2007/finsim/pull/472) — disputes, chargebacks and adjustments
-- [ADR 0018 (#489)](https://github.com/mhnuk2007/finsim/pull/489) — recorded scenario replay, determinism and compatibility
+- [ADR 0018 (#489)](adr/0018-recorded-scenario-replay-and-compatibility.md) — recorded scenario replay, determinism and compatibility ([PR #489](https://github.com/mhnuk2007/finsim/pull/489))
 - [ADR 0019 (#490)](https://github.com/mhnuk2007/finsim/pull/490) — sandbox identity, access control and trust boundaries
 - [ADR 0020 (#532)](https://github.com/mhnuk2007/finsim/pull/532) — optional issuer-managed card authorizations
 
