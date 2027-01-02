@@ -112,15 +112,18 @@ npm --prefix web run test:e2e
 npm --prefix site ci
 npm --prefix site run typecheck
 npm --prefix site run build
-# Documentation and integrated site-to-Cockpit browser checks where applicable:
+# Documentation and integrated site-to-Cockpit browser checks where applicable
+# (the handoff check requires the production-style /cockpit/ builds used by site-cockpit CI):
 python -W error::SyntaxWarning -m unittest scripts/test_check_docs.py
 python -W error::SyntaxWarning scripts/check-docs.py
+NEXT_PUBLIC_COCKPIT_URL=/cockpit/ npm --prefix site run build
+VITE_BASE_PATH=/cockpit/ VITE_DEFAULT_MODE=live npm --prefix web run build
 python scripts/check-docs-browser.py --cockpit web/dist
 # Required by the existing PR template; Docker where integration tests need it:
 ./gradlew build
 ```
 
-For Windows, use `npm.cmd` and `.\gradlew.bat build` if appropriate. Run focused tests during development; report the full suite and actual CI results before approval. For contract, recovery or security changes, use the targeted commands in CONTRIBUTING.md as well. If local verification is blocked, explicitly report that and coordinate the remaining checks; do not claim all green based on frontend tests.
+For Windows, use `npm.cmd` and `.\gradlew.bat build` if appropriate. In PowerShell, set the environment variables on separate statements before running the `site-cockpit` builds (for example, `$env:NEXT_PUBLIC_COCKPIT_URL = "/cockpit/"; npm --prefix site run build` and `$env:VITE_BASE_PATH = "/cockpit/"; $env:VITE_DEFAULT_MODE = "live"; npm --prefix web run build`). Run focused tests during development; report the full suite and actual CI results before approval. For contract, recovery or security changes, use the targeted commands in CONTRIBUTING.md as well. If local verification is blocked, explicitly report that and coordinate the remaining checks; do not claim all green based on frontend tests.
 
 ## 9. Documentation and PR handoff
 
