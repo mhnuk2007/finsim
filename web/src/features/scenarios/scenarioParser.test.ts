@@ -349,4 +349,108 @@ describe("scenarioParser (finsim/scenario/v1)", () => {
     const liveCaps = evaluateScenarioCapabilities("live", parsed.scenario);
     expect(liveCaps.find((c) => c.id === "live-orchestration")?.status).toBe("unsupported");
   });
+
+  it("rejects non-integral float, exponent, precision-loss, and non-decimal literals on integer fields", () => {
+    for (const rawSeed of ["1.0", "1e0", "1e2", "1.00000000000000001", "0x10"]) {
+      const yamlResult = parseScenario(
+        bundledLostCreditYaml.replace("seed: 424242", `seed: ${rawSeed}`),
+        { format: "yaml" },
+      );
+      expect(yamlResult.valid, `YAML seed=${rawSeed}`).toBe(false);
+      expect(yamlResult.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ severity: "error", code: "INVALID_TYPE", path: "seed" }),
+        ]),
+      );
+    }
+
+    for (const rawSeed of ["1.0", "1e0", "1.00000000000000001"]) {
+      const jsonResult = parseScenario(
+        makeValidJson().replace('"seed": 99', `"seed": ${rawSeed}`),
+        { format: "json" },
+      );
+      expect(jsonResult.valid, `JSON seed=${rawSeed}`).toBe(false);
+      expect(jsonResult.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ severity: "error", code: "INVALID_TYPE", path: "seed" }),
+        ]),
+      );
+    }
+
+    const floatOtherFields = makeValidJson({
+      faultRules: [
+        {
+          id: "f-float",
+          target: "bank-a",
+          type: "DELAY",
+          delayMs: 100,
+          times: 1,
+          seed: 42,
+        },
+      ],
+      steps: [
+        {
+          step: 1,
+          action: "TRANSFER",
+          from: "bank-a:ACC-1",
+          to: "bank-b:ACC-2",
+          amount: "1.00",
+          currency: "USD",
+        },
+        {
+          step: 2,
+          action: "RESOLVE",
+          targetStep: 1,
+        },
+      ],
+    })
+      .replace('"delayMs": 100', '"delayMs": 100.0')
+      .replace('"times": 1', '"times": 1e0')
+      .replace('"seed": 42', '"seed": 42.0')
+      .replace('"step": 1', '"step": 1.0')
+      .replace('"targetStep": 1', '"targetStep": 1e0');
+
+    const fieldsResult = parseScenario(floatOtherFields, { format: "json" });
+    expect(fieldsResult.valid).toBe(false);
+    expect(fieldsResult.issues.map((i) => i.path)).toEqual(
+      expect.arrayContaining([
+        "faultRules[0].delayMs",
+        "faultRules[0].times",
+        "faultRules[0].seed",
+        "steps[0].step",
+        "steps[1].targetStep",
+      ]),
+    );
+  });
+
+  it("accepts signed 64-bit integer seed boundaries and rejects overflow values", () => {
+    for (const seed of ["-9223372036854775808", "9223372036854775807"]) {
+      const yamlRes = parseScenario(
+        bundledLostCreditYaml.replace("seed: 424242", `seed: ${seed}`),
+        { format: "yaml" },
+      );
+      expect(yamlRes.valid, `YAML boundary ${seed}`).toBe(true);
+      if (yamlRes.valid) expect(yamlRes.scenario.seed).toBe(seed);
+
+      const jsonRes = parseScenario(
+        makeValidJson().replace('"seed": 99', `"seed": ${seed}`),
+        { format: "json" },
+      );
+      expect(jsonRes.valid, `JSON boundary ${seed}`).toBe(true);
+      if (jsonRes.valid) expect(jsonRes.scenario.seed).toBe(seed);
+    }
+
+    for (const overflow of ["-9223372036854775809", "9223372036854775808"]) {
+      const res = parseScenario(
+        bundledLostCreditYaml.replace("seed: 424242", `seed: ${overflow}`),
+        { format: "yaml" },
+      );
+      expect(res.valid, `overflow ${overflow}`).toBe(false);
+      expect(res.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "INVALID_TYPE", path: "seed" }),
+        ]),
+      );
+    }
+  });
 });

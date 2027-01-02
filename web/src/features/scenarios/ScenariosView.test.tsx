@@ -1,11 +1,51 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCockpitUrlState } from "@/lib/urlState";
 import { ScenariosView } from "./ScenariosView";
 
 afterEach(cleanup);
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeScenarioJson(name: string, extra: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    version: "finsim/scenario/v1",
+    name,
+    network: "sandbox",
+    seed: 7,
+    participants: [
+      {
+        id: "bank-a",
+        accounts: [{ reference: "ACC-1", initialBalance: "50.00", currency: "USD" }],
+      },
+      {
+        id: "bank-b",
+        accounts: [{ reference: "ACC-2", initialBalance: "10.00", currency: "USD" }],
+      },
+    ],
+    steps: [
+      {
+        step: 1,
+        action: "TRANSFER",
+        from: "bank-a:ACC-1",
+        to: "bank-b:ACC-2",
+        amount: "5.25",
+        currency: "USD",
+      },
+    ],
+    ...extra,
+  });
+}
 
 describe("ScenariosView (Phase 1)", () => {
   it("loads the built-in lost-credit fixture and keeps execution explicitly disabled", () => {
@@ -100,5 +140,106 @@ describe("ScenariosView (Phase 1)", () => {
     expect(
       screen.getByText(/Live API does not yet expose a scenario orchestration endpoint/),
     ).toBeInTheDocument();
+  });
+
+  it("refreshes NETWORK_MISMATCH warnings when active network changes while keeping custom content", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<ScenariosView mode="demo" networkId="sandbox" />);
+
+    const customJson = makeScenarioJson("custom-net-check");
+    const editor = screen.getByLabelText(/Scenario YAML or JSON/);
+    fireEvent.change(editor, { target: { value: customJson } });
+    await user.click(screen.getByRole("button", { name: "Validate Scenario" }));
+
+    expect(screen.queryByText(/NETWORK_MISMATCH/)).not.toBeInTheDocument();
+
+    rerender(<ScenariosView mode="demo" networkId="fednow" />);
+
+    expect(await screen.findByText(/NETWORK_MISMATCH/)).toBeInTheDocument();
+    expect(editor).toHaveValue(customJson);
+
+    rerender(<ScenariosView mode="demo" networkId="sandbox" />);
+    expect(screen.queryByText(/NETWORK_MISMATCH/)).not.toBeInTheDocument();
+  });
+
+  it("clears scenario-specific capability rows when edits become unvalidated", async () => {
+    const user = userEvent.setup();
+    render(<ScenariosView mode="demo" networkId="sandbox" />);
+
+    const withClock = makeScenarioJson("clock-scenario", {
+      startTime: "2026-01-01T00:00:00Z",
+      steps: [{ step: 1, action: "ADVANCE_TIME", advanceBy: "PT5M" }],
+    });
+    const editor = screen.getByLabelText(/Scenario YAML or JSON/);
+    fireEvent.change(editor, { target: { value: withClock } });
+    await user.click(screen.getByRole("button", { name: "Validate Scenario" }));
+
+    expect(
+      screen.getByText("Virtual clock steps (startTime / ADVANCE_TIME)"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(editor, { target: { value: makeScenarioJson("no-clock-edit") } });
+    expect(
+      screen.queryByText("Virtual clock steps (startTime / ADVANCE_TIME)"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ignores delayed file uploads after manual edits, newer uploads, or fixture resets", async () => {
+    const user = userEvent.setup();
+    render(<ScenariosView mode="demo" networkId="sandbox" />);
+
+    const input = document.getElementById("scenario-file-upload") as HTMLInputElement;
+    const editor = screen.getByLabelText(/Scenario YAML or JSON/);
+
+    // 1. Delayed upload followed by manual edit
+    const d1 = createDeferred<string>();
+    const file1 = new File(["placeholder"], "first.json", { type: "application/json" });
+    Object.defineProperty(file1, "text", { value: () => d1.promise });
+    await user.upload(input, file1);
+
+    fireEvent.change(editor, { target: { value: "manual-edit-wins" } });
+    await act(async () => {
+      d1.resolve(makeScenarioJson("stale-file-1"));
+      await d1.promise;
+    });
+    expect(editor).toHaveValue("manual-edit-wins");
+
+    // 2. Overlapping uploads: newer selection resolves first and wins
+    const dOld = createDeferred<string>();
+    const dNew = createDeferred<string>();
+    const oldFile = new File(["old"], "old.json", { type: "application/json" });
+    const newFile = new File(["new"], "new.json", { type: "application/json" });
+    Object.defineProperty(oldFile, "text", { value: () => dOld.promise });
+    Object.defineProperty(newFile, "text", { value: () => dNew.promise });
+    await user.upload(input, oldFile);
+    await user.upload(input, newFile);
+
+    await act(async () => {
+      dNew.resolve(makeScenarioJson("newer-upload"));
+      await dNew.promise;
+    });
+    expect(await screen.findByText("newer-upload")).toBeInTheDocument();
+
+    await act(async () => {
+      dOld.resolve(makeScenarioJson("older-upload"));
+      await dOld.promise;
+    });
+    expect(screen.getByText("newer-upload")).toBeInTheDocument();
+    expect(screen.queryByText("older-upload")).not.toBeInTheDocument();
+
+    // 3. Delayed failed upload followed by fixture reset must not show stale error or overwrite
+    const dReset = createDeferred<string>();
+    const resetFile = new File(["reset"], "slow-fail.json", { type: "application/json" });
+    Object.defineProperty(resetFile, "text", { value: () => dReset.promise });
+    await user.upload(input, resetFile);
+    await user.click(screen.getByRole("button", { name: "Reset Fixture" }));
+
+    await act(async () => {
+      dReset.reject(new Error("read failed"));
+      await dReset.promise.catch(() => {});
+    });
+    const validationRegion = screen.getByRole("region", { name: "Validation Result" });
+    expect(within(validationRegion).getByText("lost-credit-timeout-and-recovery")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read file/)).not.toBeInTheDocument();
   });
 });

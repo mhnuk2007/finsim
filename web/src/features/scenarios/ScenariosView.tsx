@@ -10,7 +10,7 @@ import {
   Upload,
   XCircle,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConnectionMode } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { BUILTIN_SCENARIOS, DEFAULT_BUILTIN_SCENARIO_ID } from "./builtinScenarios";
@@ -56,10 +56,12 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
   const [lastValidation, setLastValidation] = useState<ScenarioValidationResult | null>(() =>
     parseScenario(initialBuiltin.content, { format: "auto", activeNetworkId: networkId }),
   );
+  const [validatedNetworkId, setValidatedNetworkId] = useState<string>(networkId);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inputGenerationRef = useRef(0);
 
   const runValidation = (nextContent = rawContent, nextFormat = format, label = sourceLabel) => {
     const result = parseScenario(nextContent, {
@@ -67,6 +69,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
       activeNetworkId: networkId,
     });
     setLastValidation(result);
+    setValidatedNetworkId(networkId);
     setIsDirty(false);
     const errorCount = result.issues.filter((i) => i.severity === "error").length;
     const warningCount = result.issues.filter((i) => i.severity === "warning").length;
@@ -81,9 +84,24 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     }
   };
 
+  // Re-evaluate context-dependent warnings (such as NETWORK_MISMATCH) when the active network changes,
+  // while preserving custom scenario content and avoiding stale validation output.
+  useEffect(() => {
+    if (isDirty || lastValidation === null || validatedNetworkId === networkId) {
+      return;
+    }
+    const result = parseScenario(rawContent, {
+      format,
+      activeNetworkId: networkId,
+    });
+    setLastValidation(result);
+    setValidatedNetworkId(networkId);
+  }, [networkId, validatedNetworkId, isDirty, lastValidation, rawContent, format]);
+
   const handleSelectBuiltin = (id: string) => {
     const entry = BUILTIN_SCENARIOS.find((item) => item.id === id);
     if (!entry) return;
+    inputGenerationRef.current += 1;
     setSelectedBuiltinId(entry.id);
     setLastBuiltinId(entry.id);
     setSourceLabel(entry.sourcePath);
@@ -101,8 +119,10 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    const generation = ++inputGenerationRef.current;
     try {
       const text = await file.text();
+      if (generation !== inputGenerationRef.current) return;
       const lower = file.name.toLowerCase();
       const inferredFormat: ScenarioInputFormat = lower.endsWith(".json")
         ? "json"
@@ -116,13 +136,14 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
       setRawContent(text);
       runValidation(text, inferredFormat, file.name);
     } catch {
+      if (generation !== inputGenerationRef.current) return;
       setUploadError(`Could not read file "${file.name}".`);
     }
   };
 
   const errorIssues = (lastValidation?.issues ?? []).filter((i) => i.severity === "error");
   const warningIssues = (lastValidation?.issues ?? []).filter((i) => i.severity === "warning");
-  const validatedScenario = lastValidation?.valid ? lastValidation.scenario : null;
+  const validatedScenario = !isDirty && lastValidation?.valid ? lastValidation.scenario : null;
   const capabilities = evaluateScenarioCapabilities(mode, validatedScenario);
   const canExecuteNow = false; // Phase 2 enables isolated Demo execution; Live awaits backend orchestration.
 
@@ -211,6 +232,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
                 value={selectedBuiltinId}
                 onChange={(e) => {
                   if (e.target.value === "custom") {
+                    inputGenerationRef.current += 1;
                     setSelectedBuiltinId("custom");
                     setSourceLabel("Custom input");
                     setIsDirty(true);
@@ -307,6 +329,7 @@ export function ScenariosView({ mode, networkId }: ScenariosViewProps) {
               name="scenarioContent"
               value={rawContent}
               onChange={(e) => {
+                inputGenerationRef.current += 1;
                 setRawContent(e.target.value);
                 setSelectedBuiltinId("custom");
                 setSourceLabel("Custom input");

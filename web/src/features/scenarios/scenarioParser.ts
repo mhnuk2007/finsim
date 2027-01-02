@@ -233,17 +233,15 @@ function optionalText(
 
 function parseExactInteger(node: Node | undefined): bigint | null {
   if (!node || !isScalar(node)) return null;
-  const val = node.value;
-  if (typeof val === "bigint") {
-    return val;
+  // With `intAsBigInt: true`, yaml v2 parses integral scalars as `bigint` and floats/exponents as `number`.
+  // Also require plain base-10 integer source text so non-decimal literals (e.g. `0x10`) are rejected.
+  if (typeof node.value !== "bigint") {
+    return null;
   }
-  if (typeof val === "number") {
-    if (!Number.isInteger(val) || !Number.isSafeInteger(val)) {
-      return null;
-    }
-    return BigInt(val);
+  if (typeof node.source === "string" && !/^-?\d+$/.test(node.source.trim())) {
+    return null;
   }
-  return null;
+  return node.value;
 }
 
 function requireInt64AsString(
