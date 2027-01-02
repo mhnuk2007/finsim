@@ -1,0 +1,100 @@
+{
+  "version": "finsim/readiness-requirements/v1",
+  "scenarioVersion": "finsim/scenario/v1",
+  "scenarioId": "lost-credit-timeout-and-recovery",
+  "networkId": "sandbox",
+  "supportedModes": [
+    "demo",
+    "live",
+    "cli",
+    "ci"
+  ],
+  "requirements": [
+    {
+      "id": "transfer",
+      "scope": {
+        "kind": "platform"
+      },
+      "capability": "TRANSFER",
+      "purpose": "execution"
+    },
+    {
+      "id": "fault",
+      "scope": {
+        "kind": "platform"
+      },
+      "capability": "FAULT_INJECTION",
+      "purpose": "execution"
+    },
+    {
+      "id": "resolve",
+      "scope": {
+        "kind": "platform"
+      },
+      "capability": "RESOLVE",
+      "purpose": "execution"
+    },
+    {
+      "id": "source-debit",
+      "scope": {
+        "kind": "participant",
+        "participantId": "bank-a"
+      },
+      "capability": "ACCOUNT_DEBIT",
+      "purpose": "execution"
+    },
+    {
+      "id": "destination-credit",
+      "scope": {
+        "kind": "participant",
+        "participantId": "bank-b"
+      },
+      "capability": "ACCOUNT_CREDIT",
+      "purpose": "execution"
+    },
+    {
+      "id": "source-status",
+      "scope": {
+        "kind": "participant",
+        "participantId": "bank-a"
+      },
+      "capability": "STATUS_QUERY",
+      "purpose": "execution"
+    },
+    {
+      "id": "destination-status",
+      "scope": {
+        "kind": "participant",
+        "participantId": "bank-b"
+      },
+      "capability": "STATUS_QUERY",
+      "purpose": "execution"
+    },
+    {
+      "id": "trace",
+      "scope": {
+        "kind": "platform"
+      },
+      "capability": "TRACE_READ",
+      "purpose": "verification"
+    },
+    {
+      "id": "source-balance",
+      "scope": {
+        "kind": "participant",
+        "participantId": "bank-a"
+      },
+      "capability": "ACCOUNT_INQUIRY",
+      "purpose": "verification"
+    },
+    {
+      "id": "destination-balance",
+      "scope": {
+        "kind": "participant",
+        "participantId": "bank-b"
+      },
+      "capability": "ACCOUNT_INQUIRY",
+      "purpose": "verification"
+    }
+  ]
+}
