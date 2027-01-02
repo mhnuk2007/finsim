@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   CreditCard,
+  FileCode2,
   GitFork,
   Menu,
   Moon,
@@ -40,6 +41,7 @@ import { type CardSession, NO_CARDS } from "@/features/cards/cardSession";
 import { CardsView } from "@/features/cards/CardsView";
 import { FaultsView } from "@/features/faults/FaultsView";
 import { NetworkView } from "@/features/network/NetworkView";
+import { ScenariosView } from "@/features/scenarios/ScenariosView";
 import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
 
@@ -59,6 +61,7 @@ type TabId = CockpitTabId;
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Workflow }[] = [
   { id: "workbench", label: "Workbench", icon: Workflow },
   { id: "cards", label: "Cards", icon: CreditCard },
+  { id: "scenarios", label: "Scenarios", icon: FileCode2 },
   { id: "traces", label: "Traces", icon: Activity },
   { id: "faults", label: "Fault Rules", icon: ShieldAlert },
   { id: "network", label: "Network", icon: NetworkIcon },
@@ -765,6 +768,9 @@ function AppShell({
               }}
               onOpenLiveAuth={handleOpenLiveAuth}
             />
+          )}
+          {tab === "scenarios" && (
+            <ScenariosView mode={mode} networkId={networkId} />
           )}
           {tab === "traces" && (
             <TracesView
