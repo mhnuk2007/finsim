@@ -164,4 +164,4 @@ The delivery sequence for this vision separates two kinds of evidence.
 
 M6 is the proposed place for this work in the expanded roadmap. The public roadmap process determines scheduling.
 
-**Related reading** · [Glossary](glossary.md) · [Ledger architecture](architecture/ledger.md) · [Roadmap](roadmap.md)
+**Related reading** · [Project charter](project-charter.md) · [Glossary](glossary.md) · [Ledger architecture](architecture/ledger.md) · [Roadmap](roadmap.md)
