@@ -72,6 +72,7 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | [adr/0009-optional-account-inquiry-capability.md](adr/0009-optional-account-inquiry-capability.md) | Optional account inquiry capability |
 
 Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
+
 - [ADR 0010 (#459)](https://github.com/mhnuk2007/finsim/pull/459) — durable financial operation identity and recovery
 - [ADR 0011 (#460)](https://github.com/mhnuk2007/finsim/pull/460) — merchant payment intent and attempt lifecycle
 - [ADR 0012 (#461)](https://github.com/mhnuk2007/finsim/pull/461) — commerce module boundaries, transaction management and repair
@@ -81,7 +82,7 @@ Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
 - [ADR 0016 (#471)](https://github.com/mhnuk2007/finsim/pull/471) — statements and reconciliation
 - [ADR 0017 (#472)](https://github.com/mhnuk2007/finsim/pull/472) — disputes, chargebacks and adjustments
 - [ADR 0018 (#489)](https://github.com/mhnuk2007/finsim/pull/489) — recorded scenario replay, determinism and compatibility
-- [ADR 0019 (#490)](https://github.com/mhnuk2007/finsim/pull/490) — sandbox identity, access control and trust boundaries
+- [ADR 0019 (#490)](adr/0019-sandbox-identity-access-control-and-trust-boundaries.md) — sandbox identity, access control and trust boundaries ([PR #490](https://github.com/mhnuk2007/finsim/pull/490))
 - [ADR 0020 (#532)](https://github.com/mhnuk2007/finsim/pull/532) — optional issuer-managed card authorizations
 
 ---
