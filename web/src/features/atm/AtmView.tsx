@@ -10,7 +10,11 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFinSimApi } from "@/api/FinSimApiContext";
-import type { AtmWithdrawalResponse, ConnectionMode } from "@/api/types";
+import type {
+  AtmWithdrawalRequest,
+  AtmWithdrawalResponse,
+  ConnectionMode,
+} from "@/api/types";
 import { generateIdempotencyKey } from "@/lib/utils";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { toAtmTraceQuery, toAtmTransferResponse } from "./atmTraceAdapter";
@@ -81,6 +85,15 @@ interface AtmViewProps {
   networkId: string;
 }
 
+interface PendingLiveWithdrawal {
+  idempotencyKey: string;
+  simulationRunId: string;
+  networkId: string;
+  terminalId: string;
+  request: AtmWithdrawalRequest;
+  transactionId: string | null;
+}
+
 export function AtmView({ mode, networkId }: AtmViewProps) {
   const { api, apiBaseUrl } = useFinSimApi(mode);
   const [config, setConfig] = useState<AtmConfig>(DEFAULT_CONFIG);
@@ -89,6 +102,7 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
   const [liveSubmitting, setLiveSubmitting] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveResult, setLiveResult] = useState<AtmWithdrawalResponse | null>(null);
+  const [pendingLive, setPendingLive] = useState<PendingLiveWithdrawal | null>(null);
   const [engineState, setEngineState] = useState<AtmEngineState>(() =>
     createInitialAtmState(DEFAULT_CONFIG, mode),
   );
@@ -101,15 +115,38 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
     enabled: mode === "live",
   });
 
+  const simStatusQuery = useQuery({
+    queryKey: ["simulation-status", mode, apiBaseUrl],
+    queryFn: () => api.getSimulationStatus(),
+    enabled: mode === "live",
+  });
+
   const liveAtmParticipants = useMemo(
     () =>
       (directoryQuery.data?.participants ?? []).filter(
         (p) =>
-          p.capabilities.includes("CASH_DISPENSE") && p.capabilities.includes("STATUS_QUERY"),
+          p.type === "ATM" &&
+          p.status === "ACTIVE" &&
+          p.capabilities.includes("CASH_DISPENSE") &&
+          p.capabilities.includes("STATUS_QUERY"),
       ),
     [directoryQuery.data],
   );
-  const liveAtmCapable = mode === "live" && liveAtmParticipants.length > 0;
+  const selectedLiveTerminal = useMemo(
+    () => liveAtmParticipants.find((p) => p.id === config.terminalId) ?? null,
+    [liveAtmParticipants, config.terminalId],
+  );
+  const activeRunId = simStatusQuery.data?.activeRunId ?? null;
+  const runReady = Boolean(activeRunId) && !simStatusQuery.data?.draining;
+  const liveAtmCapable = mode === "live" && selectedLiveTerminal !== null;
+
+  // Clear Live transient state whenever switching mode, endpoint, or network.
+  useEffect(() => {
+    setLiveError(null);
+    setLiveResult(null);
+    setPendingLive(null);
+    setLiveSubmitting(false);
+  }, [mode, apiBaseUrl, networkId]);
 
   // Stop playback when switching modes or resetting.
   useEffect(() => {
@@ -213,24 +250,88 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
     setEngineState((prev) => resolveAtmWithdrawal(prev));
   };
 
+  const fetchLiveWithdrawal = async (pending: PendingLiveWithdrawal) => {
+    if (!pending.transactionId) return;
+    const withdrawal = await api.getAtmWithdrawal(pending.transactionId, {
+      networkId: pending.networkId,
+      terminalId: pending.terminalId,
+    });
+    setLiveResult(withdrawal);
+    setLiveError(null);
+    setPendingLive(null);
+  };
+
   const handleSubmitLiveWithdrawal = async () => {
-    if (mode !== "live" || !liveAtmCapable || configError) return;
+    if (mode !== "live" || !liveAtmCapable || !activeRunId || !runReady || configError) return;
+    if (pendingLive) return; // Never start a fresh POST while a prior withdrawal is unresolved.
+    const request: AtmWithdrawalRequest = {
+      from: {
+        institutionId: config.sourceInstitution,
+        accountReference: config.sourceAccount,
+      },
+      terminalId: config.terminalId,
+      money: { amount: config.amount, currency: config.currency },
+      reference: `ATM-${config.scenarioId}`,
+    };
+    const pending: PendingLiveWithdrawal = {
+      idempotencyKey: generateIdempotencyKey(),
+      simulationRunId: activeRunId,
+      networkId,
+      terminalId: config.terminalId,
+      request,
+      transactionId: null,
+    };
+    setPendingLive(pending);
     setLiveSubmitting(true);
     setLiveError(null);
     setLiveResult(null);
     try {
-      const idempotencyKey = generateIdempotencyKey();
-      const transfer = await api.createAtmWithdrawal(networkId, idempotencyKey, {
-        from: {
-          institutionId: config.sourceInstitution,
-          accountReference: config.sourceAccount,
-        },
-        terminalId: config.terminalId,
-        money: { amount: config.amount, currency: config.currency },
-        reference: `ATM-${config.scenarioId}`,
-      });
-      const withdrawal = await api.getAtmWithdrawal(transfer.transactionId);
-      setLiveResult(withdrawal);
+      const transfer = await api.createAtmWithdrawal(
+        pending.networkId,
+        pending.idempotencyKey,
+        pending.request,
+        { expectedSimulationRunId: pending.simulationRunId },
+      );
+      const withTx: PendingLiveWithdrawal = { ...pending, transactionId: transfer.transactionId };
+      setPendingLive(withTx);
+      await fetchLiveWithdrawal(withTx);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLiveSubmitting(false);
+    }
+  };
+
+  const handleRetryLiveStatus = async () => {
+    if (mode !== "live" || !pendingLive?.transactionId) return;
+    setLiveSubmitting(true);
+    setLiveError(null);
+    try {
+      await fetchLiveWithdrawal(pendingLive);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLiveSubmitting(false);
+    }
+  };
+
+  const handleRetrySameLivePost = async () => {
+    if (mode !== "live" || !pendingLive || pendingLive.transactionId) return;
+    setLiveSubmitting(true);
+    setLiveError(null);
+    try {
+      const transfer = await api.createAtmWithdrawal(
+        pendingLive.networkId,
+        pendingLive.idempotencyKey,
+        pendingLive.request,
+        { expectedSimulationRunId: pendingLive.simulationRunId },
+      );
+      const withTx: PendingLiveWithdrawal = {
+        ...pendingLive,
+        transactionId: transfer.transactionId,
+      };
+      setPendingLive(withTx);
+      await fetchLiveWithdrawal(withTx);
     } catch (err) {
       setLiveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -261,7 +362,7 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
                 Phase 3: Live API &amp; Capabilities
               </span>
               <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                {vm.state}
+                {mode === "live" ? (liveResult?.state ?? "LIVE") : vm.state}
               </span>
             </div>
             <p className="max-w-3xl text-xs text-slate-600 dark:text-slate-400">
@@ -322,13 +423,12 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
 
         {mode === "live" && (
           <div className="mt-3 space-y-2">
-            {directoryQuery.isPending ? (
+            {directoryQuery.isPending || simStatusQuery.isPending ? (
               <p
                 role="status"
                 className="flex items-start gap-2 rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
               >
-                Checking network capabilities for <code>CASH_DISPENSE</code> and{" "}
-                <code>STATUS_QUERY</code>…
+                Checking network capabilities and active simulation run…
               </p>
             ) : directoryQuery.isError ? (
               <p
@@ -340,6 +440,17 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
                   Could not verify Live ATM capabilities for network <code>{networkId}</code>.
                 </span>
               </p>
+            ) : !runReady ? (
+              <p
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-950 dark:text-amber-100"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                <span>
+                  Active simulation run unavailable or draining. Submission is disabled until an
+                  active run is confirmed.
+                </span>
+              </p>
             ) : !liveAtmCapable ? (
               <p
                 role="status"
@@ -347,18 +458,57 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
               >
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
                 <span>
-                  <strong>ATM capability unavailable on {networkId}:</strong> No participant
-                  advertises both <code>CASH_DISPENSE</code> and <code>STATUS_QUERY</code>. This
-                  scenario is <strong>unavailable</strong> (not failed). Register an ATM
-                  participant or switch to <strong>Demo Mode</strong>.
+                  <strong>Selected terminal {config.terminalId} unavailable on {networkId}:</strong>{" "}
+                  Requires an <code>ACTIVE</code> participant of type <code>ATM</code> advertising
+                  both <code>CASH_DISPENSE</code> and <code>STATUS_QUERY</code>.{" "}
+                  {liveAtmParticipants.length > 0
+                    ? `Eligible terminals: ${liveAtmParticipants.map((p) => p.id).join(", ")}.`
+                    : "No eligible ATM terminals are registered in this network."}
                 </span>
               </p>
+            ) : pendingLive ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-950 dark:text-amber-100"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-semibold">
+                    {pendingLive.transactionId
+                      ? `Withdrawal ${pendingLive.transactionId} accepted — status query pending`
+                      : "Withdrawal outcome uncertain — retry with original key only"}
+                  </p>
+                  <p className="font-mono text-[11px]">
+                    run: {pendingLive.simulationRunId} · key: {pendingLive.idempotencyKey}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {pendingLive.transactionId ? (
+                    <button
+                      type="button"
+                      disabled={liveSubmitting}
+                      onClick={() => void handleRetryLiveStatus()}
+                      className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50 dark:bg-amber-400 dark:text-slate-950 dark:hover:bg-amber-300"
+                    >
+                      {liveSubmitting ? "Checking…" : "Retry Status Query"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={liveSubmitting}
+                      onClick={() => void handleRetrySameLivePost()}
+                      className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50 dark:bg-amber-400 dark:text-slate-950 dark:hover:bg-amber-300"
+                    >
+                      {liveSubmitting ? "Retrying…" : "Retry Same Withdrawal"}
+                    </button>
+                  )}
+                </div>
+              </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-950 dark:text-emerald-100">
                 <span>
-                  <strong>Live ATM available:</strong>{" "}
-                  {liveAtmParticipants.map((p) => p.id).join(", ")} advertise{" "}
-                  <code>CASH_DISPENSE</code> + <code>STATUS_QUERY</code>.
+                  <strong>Live ATM ready:</strong> <code>{selectedLiveTerminal?.id}</code>{" "}
+                  (<code>ACTIVE</code>, <code>ATM</code>, <code>CASH_DISPENSE</code> +{" "}
+                  <code>STATUS_QUERY</code>) · run <code>{activeRunId}</code>.
                 </span>
                 <button
                   type="button"
@@ -379,18 +529,6 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Live ATM withdrawal failed: {liveError}</span>
               </p>
-            )}
-
-            {liveResult && (
-              <div
-                role="region"
-                aria-label="Live ATM Withdrawal Result"
-                className="rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                tx: {liveResult.transactionId} · state: {liveResult.state} · hardware:{" "}
-                {liveResult.hardwareState} · dispensed: {liveResult.dispensedAmount ?? "null"} ·
-                unfulfilled: {liveResult.unfulfilledAmount ?? "null"}
-              </div>
             )}
           </div>
         )}
@@ -523,40 +661,113 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
           </p>
         )}
 
-        <p className="mt-3 font-mono text-[11px] text-slate-600 dark:text-slate-400">
-          tx: {vm.transactionId} · scenario: {vm.scenarioLabel}
-        </p>
+        {mode === "demo" && (
+          <p className="mt-3 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+            tx: {vm.transactionId} · scenario: {vm.scenarioLabel}
+          </p>
+        )}
       </section>
 
-      <UnknownGate vm={vm} onResolve={handleResolve} />
-
-      <AtmTopologyPanel vm={vm} networkId={networkId} />
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-4">
-          <AtmDispenser vm={vm} reducedMotion={reducedMotion} />
-          <CassettePanel vm={vm} />
-        </div>
-        <div className="space-y-4">
-          <ReconciliationDashboard vm={vm} />
-          <AtmTimeline vm={vm} />
-        </div>
-      </div>
-
-      {vm.traceEvents.length > 0 && (
-        <section aria-labelledby="atm-trace-waterfall-heading" className="space-y-2">
-          <h3
-            id="atm-trace-waterfall-heading"
-            className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
-          >
-            Withdrawal Trace Waterfall (Synthetic)
+      {mode === "live" ? (
+        <section
+          role="region"
+          aria-label="Live ATM Withdrawal Result"
+          className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+            Authoritative Live ATM Reconciliation
           </h3>
-          <TraceWaterfall
-            mode="demo"
-            transfer={traceTransfer}
-            traceQuery={traceQuery}
-          />
+          {liveResult ? (
+            <dl className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs dark:border-slate-800 dark:bg-slate-950 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <dt className="font-sans text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                  Transaction / Network
+                </dt>
+                <dd className="mt-0.5 break-all">
+                  {liveResult.transactionId} ({liveResult.networkId})
+                </dd>
+              </div>
+              <div>
+                <dt className="font-sans text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                  Terminal / State
+                </dt>
+                <dd className="mt-0.5">
+                  {liveResult.terminalId} · {liveResult.state} ({liveResult.hardwareState})
+                </dd>
+              </div>
+              <div>
+                <dt className="font-sans text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                  Requested / Dispensed / Unfulfilled
+                </dt>
+                <dd className="mt-0.5">
+                  {liveResult.requestedAmount} {liveResult.currency} /{" "}
+                  {liveResult.dispensedAmount ?? "Unavailable"} /{" "}
+                  {liveResult.unfulfilledAmount ?? "Unavailable"}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-sans text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                  Pending Action / Manual Review
+                </dt>
+                <dd className="mt-0.5">
+                  {liveResult.pendingAction} ·{" "}
+                  {liveResult.needsManualReview ? "Manual review required" : "No"}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="font-sans text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                  Adjustment ID / Idempotency Key
+                </dt>
+                <dd className="mt-0.5 break-all">
+                  {liveResult.adjustmentTransactionId} · {liveResult.adjustmentIdempotencyKey}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              No Live ATM withdrawal fetched yet. Demo dispenser notes, cassette stock, and Demo
+              reconciliation balances are intentionally hidden in Live Mode so simulated data is
+              never mistaken for authoritative API evidence.
+            </p>
+          )}
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            Physical cassette inventory is owned by the ATM participant and is not returned by{" "}
+            <code>GET /api/v1/atm/withdrawals/&#123;id&#125;</code>.
+          </p>
         </section>
+      ) : (
+        <>
+          <UnknownGate vm={vm} onResolve={handleResolve} />
+
+          <AtmTopologyPanel vm={vm} networkId={networkId} />
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-4">
+              <AtmDispenser vm={vm} reducedMotion={reducedMotion} />
+              <CassettePanel vm={vm} />
+            </div>
+            <div className="space-y-4">
+              <ReconciliationDashboard vm={vm} />
+              <AtmTimeline vm={vm} />
+            </div>
+          </div>
+
+          {vm.traceEvents.length > 0 && (
+            <section aria-labelledby="atm-trace-waterfall-heading" className="space-y-2">
+              <h3
+                id="atm-trace-waterfall-heading"
+                className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
+              >
+                Withdrawal Trace Waterfall (Synthetic)
+              </h3>
+              <TraceWaterfall
+                mode="demo"
+                transfer={traceTransfer}
+                traceQuery={traceQuery}
+              />
+            </section>
+          )}
+        </>
       )}
     </div>
   );

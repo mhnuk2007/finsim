@@ -1,7 +1,7 @@
 import { bindDemoChange, DemoApiError, demoEngine, getDemoSession } from "@/mocks/demoEngine";
 import { emitApiAuthEvent, isOperatorGuardStatus } from "./readOnlyGuard";
 import {
-  atmWithdrawalShape,
+  atmWithdrawalOf,
   authorizationShape,
   captureShape,
   clockAdvanceShape,
@@ -536,6 +536,7 @@ export function createFinSimApi(
       networkId: string,
       idempotencyKey: string,
       body: AtmWithdrawalRequest,
+      options?: { expectedSimulationRunId?: string },
     ): Promise<TransferResponse> {
       if (isDemo) {
         return Promise.reject(
@@ -546,18 +547,25 @@ export function createFinSimApi(
           ),
         );
       }
+      const headers: Record<string, string> = { "Idempotency-Key": idempotencyKey };
+      if (options?.expectedSimulationRunId) {
+        headers["FinSim-Simulation-Run"] = options.expectedSimulationRunId;
+      }
       return requestJson<TransferResponse>(
         `/api/v1/networks/${encodeURIComponent(networkId)}/atm/withdrawals`,
         transferShape,
         {
           method: "POST",
-          headers: { "Idempotency-Key": idempotencyKey },
+          headers,
           body: JSON.stringify(body),
         },
       );
     },
 
-    getAtmWithdrawal(transactionId: string): Promise<AtmWithdrawalResponse> {
+    getAtmWithdrawal(
+      transactionId: string,
+      expected?: { networkId?: string; terminalId?: string },
+    ): Promise<AtmWithdrawalResponse> {
       if (isDemo) {
         return Promise.reject(
           new ApiClientError(
@@ -569,13 +577,14 @@ export function createFinSimApi(
       }
       return requestJson<AtmWithdrawalResponse>(
         `/api/v1/atm/withdrawals/${encodeURIComponent(transactionId)}`,
-        atmWithdrawalShape,
+        atmWithdrawalOf(transactionId, expected),
       );
     },
 
     confirmAtmDispense(
       transactionId: string,
       body: DispenseResult,
+      expected?: { networkId?: string; terminalId?: string },
     ): Promise<AtmWithdrawalResponse> {
       if (isDemo) {
         return Promise.reject(
@@ -588,7 +597,7 @@ export function createFinSimApi(
       }
       return requestJson<AtmWithdrawalResponse>(
         `/api/v1/atm/withdrawals/${encodeURIComponent(transactionId)}/confirmations`,
-        atmWithdrawalShape,
+        atmWithdrawalOf(transactionId, expected),
         {
           method: "POST",
           body: JSON.stringify(body),

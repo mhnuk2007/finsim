@@ -37,12 +37,24 @@ vi.mock("@xyflow/react", async (importOriginal) => {
   };
 });
 
+function simStatusResponse(activeRunId = "run-live-1", draining = false) {
+  return new Response(
+    JSON.stringify({
+      activeRunId,
+      bootId: "boot-1",
+      lifecycleStatus: "ACTIVE",
+      draining,
+    }),
+    { status: 200 },
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-describe("AtmView (Phase 2)", () => {
+describe("AtmView (Phase 3)", () => {
   it("steps through the primary $200 / $80 / $120 flow, renders ATM topology, and mounts TraceWaterfall", async () => {
     const user = userEvent.setup();
     renderWithProviders(<AtmView mode="demo" networkId="sandbox" />);
@@ -107,7 +119,7 @@ describe("AtmView (Phase 2)", () => {
     expect(screen.queryByRole("button", { name: "Resolve" })).not.toBeInTheDocument();
   });
 
-  it("respects prefers-reduced-motion and disables Demo controls in Live API Mode", async () => {
+  it("respects prefers-reduced-motion and blocks non-matching terminal atm-01 when only atm-99 exists", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)",
       media: query,
@@ -116,27 +128,31 @@ describe("AtmView (Phase 2)", () => {
     }));
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            networkId: "sandbox",
-            name: "Sandbox",
-            currencies: ["USD"],
-            participants: [
-              {
-                id: "bank-a",
-                name: "Bank A",
-                type: "BANK",
-                baseUrl: "http://bank-a",
-                capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
-                status: "ACTIVE",
-                provenance: "SYNTHETIC",
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-      ),
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/simulations/status")) return Promise.resolve(simStatusResponse());
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              networkId: "sandbox",
+              name: "Sandbox",
+              currencies: ["USD"],
+              participants: [
+                {
+                  id: "atm-99",
+                  name: "ATM 99",
+                  type: "ATM",
+                  baseUrl: "http://atm-99:9005",
+                  capabilities: ["CASH_DISPENSE", "STATUS_QUERY"],
+                  status: "ACTIVE",
+                  provenance: "SYNTHETIC",
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }),
     );
 
     renderWithProviders(<AtmView mode="demo" networkId="sandbox" />);
@@ -146,90 +162,137 @@ describe("AtmView (Phase 2)", () => {
     cleanup();
     renderWithProviders(<AtmView mode="live" networkId="sandbox" />);
     expect(screen.getByRole("button", { name: "Start Withdrawal" })).toBeDisabled();
-    expect(await screen.findByText(/ATM capability unavailable on sandbox/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Selected terminal atm-01 unavailable on sandbox/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Eligible terminals: atm-99/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit Live Withdrawal" }),
+    ).not.toBeInTheDocument();
+    // Demo cassette inventory and Demo tx IDs are never shown in Live Mode.
+    expect(screen.queryByRole("region", { name: "Cassette Inventory" })).not.toBeInTheDocument();
   });
 
-  it("enables Live ATM withdrawal when network advertises CASH_DISPENSE and STATUS_QUERY", async () => {
+  it("preserves transactionId after POST succeeds and GET fails, retrying GET only with FinSim-Simulation-Run on POST", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            networkId: "sandbox",
-            name: "Sandbox",
-            currencies: ["USD"],
-            participants: [
-              {
-                id: "atm-01",
-                name: "ATM 01",
-                type: "ATM",
-                baseUrl: "http://atm-01:9005",
-                capabilities: ["CASH_DISPENSE", "STATUS_QUERY"],
-                status: "ACTIVE",
+    let postCount = 0;
+    let getCount = 0;
+    let capturedRunHeader: string | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/simulations/status")) return Promise.resolve(simStatusResponse("run-77"));
+        if (url.includes("/networks/sandbox/directory")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                networkId: "sandbox",
+                name: "Sandbox",
+                currencies: ["USD"],
+                participants: [
+                  {
+                    id: "atm-01",
+                    name: "ATM 01",
+                    type: "ATM",
+                    baseUrl: "http://atm-01:9005",
+                    capabilities: ["CASH_DISPENSE", "STATUS_QUERY"],
+                    status: "ACTIVE",
+                    provenance: "SYNTHETIC",
+                  },
+                ],
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.includes("/atm/withdrawals") && init?.method === "POST") {
+          postCount += 1;
+          const headers = init.headers as Record<string, string>;
+          capturedRunHeader = headers["FinSim-Simulation-Run"] ?? null;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                networkId: "sandbox",
+                createdAt: "2027-01-01T00:00:00Z",
+                updatedAt: "2027-01-01T00:00:00Z",
+                transactionId: "tx-live-0001",
+                state: "COMPLETED",
+                currentStage: "COMPLETED",
+                reasonCode: null,
+                emittedBy: null,
+                pendingAction: "NONE",
+                needsManualReview: false,
+                from: { institutionId: "bank-a", accountReference: "ACC-1" },
+                to: { institutionId: "atm-01", accountReference: "TERMINAL" },
+                money: { amount: "200.00", currency: "USD" },
+                reference: "ATM-mechanical-jam",
+                stageHistory: [],
                 provenance: "SYNTHETIC",
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            networkId: "sandbox",
-            createdAt: "2027-01-01T00:00:00Z",
-            updatedAt: "2027-01-01T00:00:00Z",
-            transactionId: "tx-live-0001",
-            state: "COMPLETED",
-            currentStage: "COMPLETED",
-            reasonCode: null,
-            emittedBy: null,
-            pendingAction: "NONE",
-            needsManualReview: false,
-            from: { institutionId: "bank-a", accountReference: "ACC-1" },
-            to: { institutionId: "atm-01", accountReference: "TERMINAL" },
-            money: { amount: "200.00", currency: "USD" },
-            reference: "ATM-mechanical-jam",
-            stageHistory: [],
-            provenance: "SYNTHETIC",
-          }),
-          { status: 201 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            transactionId: "tx-live-0001",
-            networkId: "sandbox",
-            terminalId: "atm-01",
-            state: "COMPLETED",
-            pendingAction: "NONE",
-            needsManualReview: false,
-            requestedAmount: "200.00",
-            dispensedAmount: "80.00",
-            unfulfilledAmount: "120.00",
-            currency: "USD",
-            hardwareState: "PARTIALLY_DISPENSED",
-            reasonCode: "ATM_HARDWARE_FAULT",
-            adjustmentTransactionId: "tx-live-0001-adj",
-            adjustmentIdempotencyKey: "finsim:adjustment:tx-live-0001:reversal",
-            conflictingEventDetected: false,
-            from: { institutionId: "bank-a", accountReference: "ACC-1" },
-            provenance: "SYNTHETIC",
-          }),
-          { status: 200 },
-        ),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.includes("/api/v1/atm/withdrawals/tx-live-0001")) {
+          getCount += 1;
+          if (getCount === 1) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ code: "UPSTREAM_DOWN", message: "boom" }), {
+                status: 503,
+              }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                transactionId: "tx-live-0001",
+                networkId: "sandbox",
+                terminalId: "atm-01",
+                state: "COMPLETED",
+                pendingAction: "NONE",
+                needsManualReview: false,
+                requestedAmount: "200.00",
+                dispensedAmount: "80.00",
+                unfulfilledAmount: "120.00",
+                currency: "USD",
+                hardwareState: "PARTIALLY_DISPENSED",
+                reasonCode: "ATM_HARDWARE_FAULT",
+                adjustmentTransactionId: "tx-live-0001-adj",
+                adjustmentIdempotencyKey: "finsim:adjustment:tx-live-0001:reversal",
+                conflictingEventDetected: false,
+                from: { institutionId: "bank-a", accountReference: "ACC-1" },
+                provenance: "SYNTHETIC",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      }),
+    );
 
     renderWithProviders(<AtmView mode="live" networkId="sandbox" />);
     const submitBtn = await screen.findByRole("button", { name: "Submit Live Withdrawal" });
     await user.click(submitBtn);
 
+    // First GET failed -> transaction ID is preserved and ONLY Retry Status Query is offered
+    expect(await screen.findByText(/tx-live-0001 accepted — status query pending/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit Live Withdrawal" }),
+    ).not.toBeInTheDocument();
+    expect(postCount).toBe(1);
+    expect(capturedRunHeader).toBe("run-77");
+
+    await user.click(screen.getByRole("button", { name: "Retry Status Query" }));
+
     const liveRegion = await screen.findByRole("region", { name: "Live ATM Withdrawal Result" });
     expect(liveRegion).toHaveTextContent("tx-live-0001");
+    expect(liveRegion).toHaveTextContent("200.00 USD / 80.00 / 120.00");
     expect(liveRegion).toHaveTextContent("PARTIALLY_DISPENSED");
+    expect(postCount).toBe(1);
+    expect(getCount).toBe(2);
   });
 
   it("validates amount input and resets cleanly", async () => {
