@@ -111,7 +111,7 @@ This prototype does not execute or validate scenario steps, implement a readines
 
 ## Verification
 
-- `npx vitest run src/lib/scenarioReadiness` — 37/37 tests passed locally inside `web/`.
+- `npx vitest run src/lib/scenarioReadiness` — 41/41 tests passed locally inside `web/`.
 - Focused strict `tsc --noEmit` on `index.ts`, `types.ts`, `validation.ts`, and `evaluate.ts` — passed.
 - Full `web/` CI checks (`typecheck`, `test`, `build`, `e2e`) run on GitHub Actions. No backend, CLI, or Cockpit UI files are modified in this prototype.
 
