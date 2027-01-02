@@ -474,7 +474,7 @@ function parseAccountEndpoint(
   return { institutionId: inst, accountReference: acc, qualified: `${inst}:${acc}` };
 }
 
-function parseIsoDurationNanos(raw: string): bigint | null {
+export function parseIsoDurationNanos(raw: string): bigint | null {
   const match = ISO_DURATION_RE.exec(raw.trim());
   if (!match) return null;
   const [, sign, daysStr, hoursStr, minutesStr, secondsStr, fracStr] = match;
@@ -495,7 +495,7 @@ function parseIsoDurationNanos(raw: string): bigint | null {
   return sign === "-" ? -total : total;
 }
 
-function parseIsoInstantNanos(raw: string): bigint | null {
+export function parseIsoInstantNanos(raw: string): bigint | null {
   const match = ISO_INSTANT_RE.exec(raw.trim());
   if (!match) return null;
   const [, yearStr, monthStr, dayStr, hourStr, minuteStr, secondStr, fracStr] = match;
@@ -519,6 +519,22 @@ function parseIsoInstantNanos(raw: string): bigint | null {
   }
   const nanos = fracStr ? BigInt(fracStr.padEnd(9, "0")) : 0n;
   return BigInt(utcMs) * 1_000_000n + nanos;
+}
+
+/** Formats exact epoch nanoseconds as canonical ISO-8601 UTC text matching Java `Instant.toString()`. */
+export function formatIsoInstantNanos(epochNanos: bigint): string {
+  let seconds = epochNanos / NANOS_PER_SECOND;
+  let nanos = epochNanos % NANOS_PER_SECOND;
+  if (nanos < 0n) {
+    seconds -= 1n;
+    nanos += NANOS_PER_SECOND;
+  }
+  const base = new Date(Number(seconds * 1000n)).toISOString().replace(".000Z", "");
+  if (nanos === 0n) {
+    return `${base}Z`;
+  }
+  const frac = nanos.toString().padStart(9, "0").replace(/0+$/, "");
+  return `${base}.${frac}Z`;
 }
 
 function optionalDuration(

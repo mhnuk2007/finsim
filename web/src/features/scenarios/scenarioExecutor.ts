@@ -1,4 +1,9 @@
 import type { FaultBehavior, FaultType } from "@/api/types";
+import {
+  formatIsoInstantNanos,
+  parseIsoDurationNanos,
+  parseIsoInstantNanos,
+} from "./scenarioParser";
 import type {
   ScenarioDefinition,
   ScenarioFaultRuleSpec,
@@ -23,6 +28,29 @@ const STAGE_ALIASES: Record<string, string> = {
   ATM_DISPENSE: "ATM_DISPENSE",
   QUERY_DISPENSE: "QUERY_DISPENSE",
 };
+
+// Constants matching Java `DeterministicRandom` / `java.util.Random`.
+const JAVA_LCG_MULTIPLIER = 0x5deece66dn;
+const JAVA_LCG_INCREMENT = 0xbn;
+const JAVA_LCG_MASK = (1n << 48n) - 1n;
+const DOUBLE_UNIT = 9007199254740992; // 2^53
+
+/**
+ * Exact TypeScript port of Java `DeterministicRandom.nextDouble()` (`java.util.Random` 48-bit LCG).
+ * Keeps browser and Java scenario fault probability streams identical for any signed 64-bit seed.
+ */
+export function createJavaRandomStream(seedText: string): () => number {
+  let cursor = (BigInt(seedText) ^ JAVA_LCG_MULTIPLIER) & JAVA_LCG_MASK;
+  const nextBits = (bits: number): bigint => {
+    cursor = (cursor * JAVA_LCG_MULTIPLIER + JAVA_LCG_INCREMENT) & JAVA_LCG_MASK;
+    return cursor >> BigInt(48 - bits);
+  };
+  return () => {
+    const hi = nextBits(26);
+    const lo = nextBits(27);
+    return Number((hi << 27n) + lo) / DOUBLE_UNIT;
+  };
+}
 
 // Pure synchronous SHA-256 (FIPS 180-4) so isolated scenario execution stays deterministic and
 // synchronous in both browsers and Node without relying on async Web Crypto or external packages.
@@ -132,7 +160,7 @@ function parseFixedDecimal(raw: string): bigint {
   return negative ? -scaled : scaled;
 }
 
-/** Formats exact scale-8 `bigint` back to a decimal string with minimum 2 fractional digits (or full precision up to 8). */
+/** Formats exact scale-8 `bigint` back to a decimal string with minimum 2 fractional digits (up to 8). */
 function formatFixedDecimal(value: bigint): string {
   const negative = value < 0n;
   const abs = negative ? -value : value;
@@ -143,52 +171,22 @@ function formatFixedDecimal(value: bigint): string {
   return `${negative ? "-" : ""}${intPart.toString()}.${frac}`;
 }
 
-function parseIsoDurationMs(raw: string): bigint {
-  const match =
-    /^([+-])?P(?:(\d+)D)?(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d{1,9}))?S)?)?$/i.exec(
-      raw.trim(),
-    );
-  if (!match) throw new Error(`Invalid ISO-8601 duration: '${raw}'`);
-  const [, sign, d, h, m, s, frac] = match;
-  const days = d ? BigInt(d) : 0n;
-  const hours = h ? BigInt(h) : 0n;
-  const minutes = m ? BigInt(m) : 0n;
-  const seconds = s ? BigInt(s) : 0n;
-  const msFromFrac = frac ? BigInt(frac.padEnd(9, "0").slice(0, 3)) : 0n;
-  const total = (((days * 24n + hours) * 60n + minutes) * 60n + seconds) * 1000n + msFromFrac;
-  return sign === "-" ? -total : total;
-}
-
-function parseInstantMs(raw: string): bigint {
-  const ms = Date.parse(raw);
-  if (Number.isNaN(ms)) {
-    throw new Error(`Invalid ISO-8601 instant: '${raw}'`);
-  }
-  return BigInt(ms);
-}
-
-// Deterministic Mulberry32 PRNG keyed by the rule's effective seed (mirrors browser Demo deterministic stream).
-function createSeededStream(seedText: string): () => number {
-  let state = Number(BigInt(seedText) & 0xffffffffn) >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export interface ScenarioTraceEvent {
   sequence: number;
   transactionId: string;
   kind: "STAGE" | "STATE_CHANGE" | "FAULT_INJECTED" | "OUTBOUND_CALL" | "TIME_ADVANCED";
   stage: string;
   target: string | null;
+  httpMethod: "POST" | "GET" | null;
+  requestPath: string | null;
+  request: Record<string, unknown> | null;
+  response: Record<string, unknown> | null;
   faultId: string | null;
   fromState: string | null;
   toState: string | null;
   virtualAt: string;
-  details: Record<string, string | number | boolean | null>;
+  /** Presentation-only marker for DUPLICATE_DELIVERY attempts; ignored by Phase 3 normalization. */
+  attempt?: number;
 }
 
 export interface ScenarioStepOutcome {
@@ -265,6 +263,7 @@ interface LegRecord {
   status: "COMPLETED" | "REJECTED";
   reasonCode: string | null;
   participantReference: string;
+  provenance: "SYNTHETIC";
 }
 
 interface TransferRecord {
@@ -284,6 +283,42 @@ interface TransferRecord {
   reasonCode: string | null;
   pendingReversalReason: string | null;
   needsManualReview: boolean;
+}
+
+function legRequestPayload(
+  transactionId: string,
+  direction: "DEBIT" | "CREDIT",
+  accountReference: string,
+  amount: string,
+  currency: string,
+  reference: string,
+  reversalOf: string | null,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    transactionId,
+    direction,
+    accountReference,
+    money: { amount, currency },
+    reference,
+  };
+  if (reversalOf !== null) {
+    payload.reversalOf = reversalOf;
+  }
+  return payload;
+}
+
+function legResultToTraceMap(result: LegDispatchResult): Record<string, unknown> {
+  const map: Record<string, unknown> = { status: result.status };
+  if (result.participantReference !== null) {
+    map.participantReference = result.participantReference;
+  }
+  if (result.reasonCode !== null) {
+    map.reasonCode = result.reasonCode;
+  }
+  if (result.errorMessage !== null) {
+    map.errorMessage = result.errorMessage;
+  }
+  return map;
 }
 
 function matchesStage(ruleStage: string | null, callStage: string | null): boolean {
@@ -354,7 +389,15 @@ class IsolatedParticipantLedger {
     reference: string,
     reversalOf: string | null,
   ): LegDispatchResult {
-    const sig = JSON.stringify([txId, direction, accountRef, amountScaled.toString(), currency, reference, reversalOf]);
+    const sig = JSON.stringify([
+      txId,
+      direction,
+      accountRef,
+      amountScaled.toString(),
+      currency,
+      reference,
+      reversalOf,
+    ]);
     const existing = this.idempotency.get(idempotencyKey);
     if (existing) {
       if (existing.sig !== sig) {
@@ -410,7 +453,12 @@ class IsolatedParticipantLedger {
     if (reversalOf !== null) {
       const origAmt = this.completedDebitAmounts.get(reversalOf);
       const origAcc = this.completedDebitAccounts.get(reversalOf);
-      if (origAmt === undefined || origAcc === undefined || origAcc !== accountRef || origAmt !== amountScaled) {
+      if (
+        origAmt === undefined ||
+        origAcc === undefined ||
+        origAcc !== accountRef ||
+        origAmt !== amountScaled
+      ) {
         return this.rememberRejection(
           legKey,
           txId,
@@ -445,6 +493,7 @@ class IsolatedParticipantLedger {
       status: "COMPLETED",
       reasonCode: null,
       participantReference: ref,
+      provenance: "SYNTHETIC",
     });
     return {
       status: "COMPLETED",
@@ -468,6 +517,7 @@ class IsolatedParticipantLedger {
       status: "REJECTED",
       reasonCode,
       participantReference: ref,
+      provenance: "SYNTHETIC",
     });
     return {
       status: "REJECTED",
@@ -487,9 +537,10 @@ class IsolatedParticipantLedger {
  * in-memory environment. Never touches the active Cockpit Demo session or Live API.
  */
 export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecutionResult {
-  const startedVirtualTime = scenario.startTime ?? "1970-01-01T00:00:00.000Z";
-  let virtualTimeMs = parseInstantMs(startedVirtualTime);
-  const currentVirtualIso = () => new Date(Number(virtualTimeMs)).toISOString();
+  const startedNanos = scenario.startTime ? (parseIsoInstantNanos(scenario.startTime) ?? 0n) : 0n;
+  let virtualTimeNanos = startedNanos;
+  const startedVirtualTime = formatIsoInstantNanos(startedNanos);
+  const currentVirtualIso = () => formatIsoInstantNanos(virtualTimeNanos);
 
   const participants = new Map<string, IsolatedParticipantLedger>();
   for (const spec of scenario.participants) {
@@ -519,6 +570,55 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     });
   };
 
+  const recordStage = (transactionId: string, stage: string, target: string | null = null) => {
+    pushTrace({
+      transactionId,
+      kind: "STAGE",
+      stage,
+      target,
+      httpMethod: null,
+      requestPath: null,
+      request: null,
+      response: null,
+      faultId: null,
+      fromState: null,
+      toState: null,
+    });
+  };
+
+  const recordStateChange = (
+    transactionId: string,
+    stage: string,
+    fromState: string | null,
+    toState: string,
+    target: string | null = null,
+  ) => {
+    pushTrace({
+      transactionId,
+      kind: "STATE_CHANGE",
+      stage,
+      target,
+      httpMethod: null,
+      requestPath: null,
+      request: null,
+      response: null,
+      faultId: null,
+      fromState,
+      toState,
+    });
+  };
+
+  const recordStageAndTransition = (
+    transactionId: string,
+    stage: string,
+    fromState: string | null,
+    toState: string,
+    target: string | null = null,
+  ) => {
+    recordStage(transactionId, stage, target);
+    recordStateChange(transactionId, stage, fromState, toState, target);
+  };
+
   const evaluateFault = (
     targetInstitution: string,
     stage: string,
@@ -540,7 +640,7 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       } else {
         let stream = prngs.get(rule.id);
         if (!stream) {
-          stream = createSeededStream(rule.effectiveSeed);
+          stream = createJavaRandomStream(rule.effectiveSeed);
           prngs.set(rule.id, stream);
         }
         const probFloat = Number(rule.probabilityScaled) / Number(SCALE_FACTOR);
@@ -558,13 +658,15 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
   };
 
   const sendLeg = (
-    txId: string,
+    transferId: string,
     stage: string,
     targetInstitution: string,
+    legTxId: string,
     idempotencyKey: string,
     direction: "DEBIT" | "CREDIT",
     accountRef: string,
     amountScaled: bigint,
+    amountText: string,
     currency: string,
     reference: string,
     reversalOf: string | null,
@@ -579,28 +681,41 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       };
     }
 
+    const endpoint = "/finsim/v1/payments";
+    const payload = legRequestPayload(
+      legTxId,
+      direction,
+      accountRef,
+      amountText,
+      currency,
+      reference,
+      reversalOf,
+    );
+    const callVirtualAt = currentVirtualIso();
+
     const fault = evaluateFault(targetInstitution, stage);
+    let duplicateTriggered = false;
     if (fault) {
       pushTrace({
-        transactionId: txId,
+        transactionId: transferId,
         kind: "FAULT_INJECTED",
         stage,
         target: targetInstitution,
+        httpMethod: null,
+        requestPath: null,
+        request: null,
+        response: null,
         faultId: fault.rule.id,
         fromState: null,
         toState: null,
-        details: {
-          type: fault.type,
-          behavior: fault.behavior,
-          ...(fault.rule.delayMs !== null ? { delayMs: fault.rule.delayMs } : {}),
-        },
+        virtualAt: callVirtualAt,
       });
 
       if (fault.type === "TIMEOUT") {
         if (fault.behavior === "RESPONSE_LOST_AFTER_PROCESSING") {
           ledger.applyLeg(
             idempotencyKey,
-            txId,
+            legTxId,
             direction,
             accountRef,
             amountScaled,
@@ -608,55 +723,35 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
             reference,
             reversalOf,
           );
-          const lostOutcome: LegDispatchResult = {
-            status: "TIMED_OUT",
-            participantReference: null,
-            reasonCode: null,
-            errorMessage: "Injected TIMEOUT (RESPONSE_LOST_AFTER_PROCESSING)",
-          };
-          pushTrace({
-            transactionId: txId,
-            kind: "OUTBOUND_CALL",
-            stage,
-            target: targetInstitution,
-            faultId: fault.rule.id,
-            fromState: null,
-            toState: null,
-            details: {
-              direction,
-              status: lostOutcome.status,
-              behavior: fault.behavior,
-            },
-          });
-          return lostOutcome;
         }
-        const timeoutOutcome: LegDispatchResult = {
+        const timedOut: LegDispatchResult = {
           status: "TIMED_OUT",
           participantReference: null,
           reasonCode: null,
-          errorMessage: "Injected TIMEOUT (BEFORE_PROCESSING)",
+          errorMessage: `Simulated ${fault.behavior} timeout on target ${targetInstitution}`,
         };
         pushTrace({
-          transactionId: txId,
+          transactionId: transferId,
           kind: "OUTBOUND_CALL",
           stage,
           target: targetInstitution,
-          faultId: fault.rule.id,
+          httpMethod: "POST",
+          requestPath: endpoint,
+          request: payload,
+          response: legResultToTraceMap(timedOut),
+          faultId: null,
           fromState: null,
           toState: null,
-          details: {
-            direction,
-            status: timeoutOutcome.status,
-            behavior: fault.behavior,
-          },
+          virtualAt: callVirtualAt,
         });
-        return timeoutOutcome;
+        return timedOut;
       }
 
       if (fault.type === "DUPLICATE_DELIVERY") {
+        duplicateTriggered = true;
         const first = ledger.applyLeg(
           idempotencyKey,
-          txId,
+          legTxId,
           direction,
           accountRef,
           amountScaled,
@@ -665,26 +760,26 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           reversalOf,
         );
         pushTrace({
-          transactionId: txId,
+          transactionId: transferId,
           kind: "OUTBOUND_CALL",
           stage,
           target: targetInstitution,
-          faultId: fault.rule.id,
+          httpMethod: "POST",
+          requestPath: endpoint,
+          request: payload,
+          response: legResultToTraceMap(first),
+          faultId: null,
           fromState: null,
           toState: null,
-          details: {
-            direction,
-            attempt: 1,
-            status: first.status,
-            reasonCode: first.reasonCode,
-          },
+          virtualAt: callVirtualAt,
+          attempt: 1,
         });
       }
     }
 
     const outcome = ledger.applyLeg(
       idempotencyKey,
-      txId,
+      legTxId,
       direction,
       accountRef,
       amountScaled,
@@ -693,101 +788,182 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       reversalOf,
     );
     pushTrace({
-      transactionId: txId,
+      transactionId: transferId,
       kind: "OUTBOUND_CALL",
       stage,
       target: targetInstitution,
+      httpMethod: "POST",
+      requestPath: endpoint,
+      request: payload,
+      response: legResultToTraceMap(outcome),
       faultId: null,
       fromState: null,
       toState: null,
-      details: {
-        direction,
-        status: outcome.status,
-        reasonCode: outcome.reasonCode,
-      },
+      virtualAt: callVirtualAt,
+      ...(duplicateTriggered ? { attempt: 2 } : {}),
     });
     return outcome;
   };
 
   const queryLeg = (
-    txId: string,
+    transferId: string,
     stage: string,
     targetInstitution: string,
+    legTxId: string,
     direction: "DEBIT" | "CREDIT",
   ): { inconclusive: boolean; record: LegRecord | null } => {
+    recordStage(transferId, stage, targetInstitution);
+    const endpoint = `/finsim/v1/payments/${legTxId}?leg=${direction}`;
+    const callVirtualAt = currentVirtualIso();
+    const request = { transactionId: legTxId, leg: direction };
     const ledger = participants.get(targetInstitution);
     if (!ledger) {
+      pushTrace({
+        transactionId: transferId,
+        kind: "OUTBOUND_CALL",
+        stage,
+        target: targetInstitution,
+        httpMethod: "GET",
+        requestPath: endpoint,
+        request,
+        response: { error: `Unknown participant institution: ${targetInstitution}` },
+        faultId: null,
+        fromState: null,
+        toState: null,
+        virtualAt: callVirtualAt,
+      });
       return { inconclusive: true, record: null };
     }
     const fault = evaluateFault(targetInstitution, stage);
     if (fault && fault.type === "TIMEOUT") {
       pushTrace({
-        transactionId: txId,
+        transactionId: transferId,
         kind: "FAULT_INJECTED",
         stage,
         target: targetInstitution,
+        httpMethod: null,
+        requestPath: null,
+        request: null,
+        response: null,
         faultId: fault.rule.id,
         fromState: null,
         toState: null,
-        details: { type: fault.type, behavior: fault.behavior },
+        virtualAt: callVirtualAt,
+      });
+      pushTrace({
+        transactionId: transferId,
+        kind: "OUTBOUND_CALL",
+        stage,
+        target: targetInstitution,
+        httpMethod: "GET",
+        requestPath: endpoint,
+        request,
+        response: { error: `Simulated ${fault.behavior} timeout on target ${targetInstitution}` },
+        faultId: null,
+        fromState: null,
+        toState: null,
+        virtualAt: callVirtualAt,
       });
       return { inconclusive: true, record: null };
     }
-    const record = ledger.queryStatus(txId, direction);
+    const record = ledger.queryStatus(legTxId, direction);
     pushTrace({
-      transactionId: txId,
+      transactionId: transferId,
       kind: "OUTBOUND_CALL",
       stage,
       target: targetInstitution,
+      httpMethod: "GET",
+      requestPath: endpoint,
+      request,
+      response: record ? { ...record } : null,
       faultId: null,
       fromState: null,
       toState: null,
-      details: {
-        direction,
-        queryResult: record ? record.status : "NOT_FOUND",
-        reasonCode: record?.reasonCode ?? null,
-      },
+      virtualAt: callVirtualAt,
     });
     return { inconclusive: false, record };
   };
 
   const executeReversal = (transfer: TransferRecord, failureReason: string | null) => {
-    const reversalId = `${transfer.transactionId}-reversal`;
+    recordStage(transfer.transactionId, "resolve_reversal", transfer.fromInst);
+    const destReason = failureReason && failureReason.trim() ? failureReason : "REJECTED";
+    const revId = `${transfer.transactionId}-rev`;
     const reversalResult = sendLeg(
       transfer.transactionId,
-      "reversal",
+      "resolve_reversal",
       transfer.fromInst,
-      reversalId,
+      revId,
+      revId,
       "CREDIT",
       transfer.fromAccount,
       transfer.amountScaled,
+      transfer.amountText,
       transfer.currency,
-      `REVERSAL:${transfer.reference}`,
+      `Reversal of ${transfer.transactionId}`,
       transfer.transactionId,
     );
     if (reversalResult.status === "COMPLETED") {
       transfer.state = "REJECTED";
-      transfer.reasonCode = failureReason ?? "CREDIT_REJECTED";
+      transfer.reasonCode = destReason;
       transfer.pendingAction = "NONE";
-      pushTrace({
-        transactionId: transfer.transactionId,
-        kind: "STATE_CHANGE",
-        stage: "reversal",
-        target: transfer.fromInst,
-        faultId: null,
-        fromState: "UNKNOWN",
-        toState: "REJECTED",
-        details: { reasonCode: transfer.reasonCode },
-      });
+      transfer.needsManualReview = false;
+      recordStateChange(transfer.transactionId, "resolve_reversal", "UNKNOWN", "REJECTED", transfer.fromInst);
     } else if (reversalResult.status === "REJECTED") {
       transfer.state = "UNKNOWN";
       transfer.pendingAction = "REVERSE_DEBIT";
-      transfer.reasonCode = reversalResult.reasonCode;
+      transfer.pendingReversalReason = destReason;
       transfer.needsManualReview = true;
     } else {
       transfer.state = "UNKNOWN";
       transfer.pendingAction = "REVERSE_DEBIT";
+      transfer.pendingReversalReason = destReason;
+      transfer.needsManualReview = false;
     }
+  };
+
+  // Mirrors Java `BaseScenarioExecutor.resolvePendingReversal`: query the original reversal
+  // (`<transactionId>-rev`) BEFORE ever resending it.
+  const resolvePendingReversal = (transfer: TransferRecord) => {
+    const revId = `${transfer.transactionId}-rev`;
+    const destReason =
+      transfer.pendingReversalReason && transfer.pendingReversalReason.trim()
+        ? transfer.pendingReversalReason
+        : "REJECTED";
+    const revQuery = queryLeg(
+      transfer.transactionId,
+      "query_reversal",
+      transfer.fromInst,
+      revId,
+      "CREDIT",
+    );
+    if (revQuery.inconclusive) {
+      // ADR 0001 Row 7: Reversal query timed out/errored -> stay UNKNOWN with REVERSE_DEBIT.
+      return;
+    }
+    if (revQuery.record) {
+      if (revQuery.record.status === "COMPLETED") {
+        transfer.state = "REJECTED";
+        transfer.reasonCode = destReason;
+        transfer.pendingAction = "NONE";
+        transfer.needsManualReview = false;
+        recordStageAndTransition(
+          transfer.transactionId,
+          "resolve_reversal",
+          "UNKNOWN",
+          "REJECTED",
+          transfer.fromInst,
+        );
+        return;
+      }
+      if (revQuery.record.status === "REJECTED") {
+        transfer.pendingAction = "REVERSE_DEBIT";
+        transfer.needsManualReview = true;
+        return;
+      }
+      return;
+    }
+    // Confirmed absent -> safe to resend the original reversal with `<transactionId>-rev`.
+    executeReversal(transfer, destReason);
   };
 
   const resolveTransfer = (transfer: TransferRecord) => {
@@ -795,78 +971,82 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
       return;
     }
     if (transfer.pendingAction === "REVERSE_DEBIT") {
-      executeReversal(transfer, transfer.pendingReversalReason ?? transfer.reasonCode);
+      resolvePendingReversal(transfer);
       return;
     }
 
-    const debitQuery = queryLeg(transfer.transactionId, "query_debit", transfer.fromInst, "DEBIT");
+    const debitQuery = queryLeg(
+      transfer.transactionId,
+      "query_debit",
+      transfer.fromInst,
+      transfer.transactionId,
+      "DEBIT",
+    );
     if (debitQuery.inconclusive) return;
     if (!debitQuery.record) {
       transfer.state = "REJECTED";
       transfer.reasonCode = "FINSIM_TIMEOUT";
       transfer.pendingAction = "NONE";
-      pushTrace({
-        transactionId: transfer.transactionId,
-        kind: "STATE_CHANGE",
-        stage: "resolve",
-        target: transfer.fromInst,
-        faultId: null,
-        fromState: "UNKNOWN",
-        toState: "REJECTED",
-        details: { reasonCode: transfer.reasonCode },
-      });
+      recordStageAndTransition(
+        transfer.transactionId,
+        "resolve",
+        "UNKNOWN",
+        "REJECTED",
+        transfer.fromInst,
+      );
       return;
     }
     if (debitQuery.record.status === "REJECTED") {
       transfer.state = "REJECTED";
       transfer.reasonCode = debitQuery.record.reasonCode ?? "REJECTED";
       transfer.pendingAction = "NONE";
-      pushTrace({
-        transactionId: transfer.transactionId,
-        kind: "STATE_CHANGE",
-        stage: "resolve",
-        target: transfer.fromInst,
-        faultId: null,
-        fromState: "UNKNOWN",
-        toState: "REJECTED",
-        details: { reasonCode: transfer.reasonCode },
-      });
+      recordStageAndTransition(
+        transfer.transactionId,
+        "resolve",
+        "UNKNOWN",
+        "REJECTED",
+        transfer.fromInst,
+      );
       return;
     }
 
-    const creditQuery = queryLeg(transfer.transactionId, "query_credit", transfer.toInst, "CREDIT");
+    const creditQuery = queryLeg(
+      transfer.transactionId,
+      "query_credit",
+      transfer.toInst,
+      transfer.transactionId,
+      "CREDIT",
+    );
     if (creditQuery.inconclusive) return;
     if (creditQuery.record?.status === "COMPLETED") {
       transfer.state = "COMPLETED";
       transfer.pendingAction = "NONE";
-      pushTrace({
-        transactionId: transfer.transactionId,
-        kind: "STATE_CHANGE",
-        stage: "resolve_credit",
-        target: transfer.toInst,
-        faultId: null,
-        fromState: "UNKNOWN",
-        toState: "COMPLETED",
-        details: { resolvedFrom: "STATUS_QUERY" },
-      });
+      recordStageAndTransition(
+        transfer.transactionId,
+        "resolve",
+        "UNKNOWN",
+        "COMPLETED",
+        transfer.toInst,
+      );
       return;
     }
     if (creditQuery.record?.status === "REJECTED") {
-      transfer.pendingAction = "REVERSE_DEBIT";
-      transfer.pendingReversalReason = creditQuery.record.reasonCode;
       executeReversal(transfer, creditQuery.record.reasonCode);
       return;
     }
 
     // Confirmed debit + confirmed missing credit => forward retry with original credit leg key (ADR 0001).
+    recordStage(transfer.transactionId, "resolve_credit", transfer.toInst);
     const retryResult = sendLeg(
       transfer.transactionId,
       "resolve_credit",
       transfer.toInst,
+      transfer.transactionId,
       `${transfer.transactionId}-credit`,
       "CREDIT",
       transfer.toAccount,
       transfer.amountScaled,
+      transfer.amountText,
       transfer.currency,
       transfer.reference,
       null,
@@ -874,20 +1054,11 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
     if (retryResult.status === "COMPLETED") {
       transfer.state = "COMPLETED";
       transfer.pendingAction = "NONE";
-      pushTrace({
-        transactionId: transfer.transactionId,
-        kind: "STATE_CHANGE",
-        stage: "resolve_credit",
-        target: transfer.toInst,
-        faultId: null,
-        fromState: "UNKNOWN",
-        toState: "COMPLETED",
-        details: { resolvedFrom: "RETRY_CREDIT" },
-      });
+      recordStateChange(transfer.transactionId, "resolve_credit", "UNKNOWN", "COMPLETED", transfer.toInst);
     } else if (retryResult.status === "REJECTED") {
-      transfer.pendingAction = "REVERSE_DEBIT";
-      transfer.pendingReversalReason = retryResult.reasonCode;
       executeReversal(transfer, retryResult.reasonCode);
+    } else {
+      transfer.pendingAction = "RETRY_CREDIT";
     }
   };
 
@@ -956,35 +1127,40 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
   for (const step of orderedSteps) {
     if (step.action === "ADVANCE_TIME") {
       const prevIso = currentVirtualIso();
+      const requestDetails: Record<string, unknown> = { previousVirtualTime: prevIso };
       if (step.advanceBy) {
-        virtualTimeMs += parseIsoDurationMs(step.advanceBy);
-      } else if (step.advanceTo) {
-        const nextMs = parseInstantMs(step.advanceTo);
-        if (nextMs >= virtualTimeMs) {
-          virtualTimeMs = nextMs;
+        const delta = parseIsoDurationNanos(step.advanceBy);
+        if (delta === null || delta <= 0n) {
+          throw new Error(`Step ${step.step} ADVANCE_TIME invalid 'advanceBy': '${step.advanceBy}'`);
         }
+        virtualTimeNanos += delta;
+        requestDetails.advanceBy = step.advanceBy;
+      } else if (step.advanceTo) {
+        const nextNanos = parseIsoInstantNanos(step.advanceTo);
+        if (nextNanos === null || nextNanos < virtualTimeNanos) {
+          throw new Error(`Step ${step.step} ADVANCE_TIME invalid 'advanceTo': '${step.advanceTo}'`);
+        }
+        virtualTimeNanos = nextNanos;
+        requestDetails.advanceTo = step.advanceTo;
       }
       const nextIso = currentVirtualIso();
+      requestDetails.virtualNow = nextIso;
+      requestDetails.firedScheduledEvents = 0;
+
       const stepId = `step-${step.step}`;
-      pushTrace({
-        transactionId: stepId,
-        kind: "STAGE",
-        stage: "advance_time",
-        target: "virtual-clock",
-        faultId: null,
-        fromState: null,
-        toState: null,
-        details: {},
-      });
+      recordStage(stepId, "advance_time");
       pushTrace({
         transactionId: stepId,
         kind: "TIME_ADVANCED",
         stage: "advance_time",
         target: "virtual-clock",
+        httpMethod: null,
+        requestPath: null,
+        request: requestDetails,
+        response: { virtualNow: nextIso, firedEvents: 0 },
         faultId: null,
         fromState: null,
         toState: null,
-        details: { previousVirtualTime: prevIso, virtualNow: nextIso },
       });
       const stepFailures = evaluateStepAssertions(step, "ADVANCED", "NONE", null);
       stepOutcomes.push({
@@ -1068,57 +1244,22 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
         transfersById.set(txId, transfer);
         transfersByKey.set(idempotencyKey, transfer);
 
-        pushTrace({
-          transactionId: txId,
-          kind: "STAGE",
-          stage: "created",
-          target: null,
-          faultId: null,
-          fromState: null,
-          toState: null,
-          details: {},
-        });
-        pushTrace({
-          transactionId: txId,
-          kind: "STATE_CHANGE",
-          stage: "created",
-          target: null,
-          faultId: null,
-          fromState: null,
-          toState: "CREATED",
-          details: {},
-        });
+        recordStageAndTransition(txId, "created", null, "CREATED");
         transfer.state = "ACCEPTED";
-        pushTrace({
-          transactionId: txId,
-          kind: "STATE_CHANGE",
-          stage: "accepted",
-          target: null,
-          faultId: null,
-          fromState: "CREATED",
-          toState: "ACCEPTED",
-          details: {},
-        });
+        recordStageAndTransition(txId, "accepted", "CREATED", "ACCEPTED");
         transfer.state = "IN_PROGRESS";
-        pushTrace({
-          transactionId: txId,
-          kind: "STATE_CHANGE",
-          stage: "debit_source",
-          target: transfer.fromInst,
-          faultId: null,
-          fromState: "ACCEPTED",
-          toState: "IN_PROGRESS",
-          details: {},
-        });
+        recordStageAndTransition(txId, "debit_source", "ACCEPTED", "IN_PROGRESS", transfer.fromInst);
 
         const debitResult = sendLeg(
           txId,
           "debit_source",
           transfer.fromInst,
+          txId,
           `${txId}-debit`,
           "DEBIT",
           transfer.fromAccount,
           transfer.amountScaled,
+          transfer.amountText,
           transfer.currency,
           reference,
           null,
@@ -1127,48 +1268,23 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           transfer.state = "REJECTED";
           transfer.reasonCode = debitResult.reasonCode;
           transfer.pendingAction = "NONE";
-          pushTrace({
-            transactionId: txId,
-            kind: "STATE_CHANGE",
-            stage: "debit_source",
-            target: transfer.fromInst,
-            faultId: null,
-            fromState: "IN_PROGRESS",
-            toState: "REJECTED",
-            details: { reasonCode: transfer.reasonCode },
-          });
+          recordStateChange(txId, "debit_source", "IN_PROGRESS", "REJECTED", transfer.fromInst);
         } else if (debitResult.status === "TIMED_OUT") {
           transfer.state = "UNKNOWN";
           transfer.pendingAction = "NONE";
-          pushTrace({
-            transactionId: txId,
-            kind: "STATE_CHANGE",
-            stage: "debit_source",
-            target: transfer.fromInst,
-            faultId: null,
-            fromState: "IN_PROGRESS",
-            toState: "UNKNOWN",
-            details: {},
-          });
+          recordStateChange(txId, "debit_source", "IN_PROGRESS", "UNKNOWN", transfer.fromInst);
         } else {
-          pushTrace({
-            transactionId: txId,
-            kind: "STAGE",
-            stage: "credit_destination",
-            target: transfer.toInst,
-            faultId: null,
-            fromState: null,
-            toState: null,
-            details: {},
-          });
+          recordStage(txId, "credit_destination", transfer.toInst);
           const creditResult = sendLeg(
             txId,
             "credit_destination",
             transfer.toInst,
+            txId,
             `${txId}-credit`,
             "CREDIT",
             transfer.toAccount,
             transfer.amountScaled,
+            transfer.amountText,
             transfer.currency,
             reference,
             null,
@@ -1176,43 +1292,16 @@ export function runScenarioIsolated(scenario: ScenarioDefinition): ScenarioExecu
           if (creditResult.status === "COMPLETED") {
             transfer.state = "COMPLETED";
             transfer.pendingAction = "NONE";
-            pushTrace({
-              transactionId: txId,
-              kind: "STATE_CHANGE",
-              stage: "credit_destination",
-              target: transfer.toInst,
-              faultId: null,
-              fromState: "IN_PROGRESS",
-              toState: "COMPLETED",
-              details: {},
-            });
+            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "COMPLETED", transfer.toInst);
           } else if (creditResult.status === "TIMED_OUT") {
             transfer.state = "UNKNOWN";
             transfer.pendingAction = "RETRY_CREDIT";
-            pushTrace({
-              transactionId: txId,
-              kind: "STATE_CHANGE",
-              stage: "credit_destination",
-              target: transfer.toInst,
-              faultId: null,
-              fromState: "IN_PROGRESS",
-              toState: "UNKNOWN",
-              details: {},
-            });
+            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "UNKNOWN", transfer.toInst);
           } else {
             transfer.state = "UNKNOWN";
             transfer.pendingAction = "REVERSE_DEBIT";
             transfer.pendingReversalReason = creditResult.reasonCode;
-            pushTrace({
-              transactionId: txId,
-              kind: "STATE_CHANGE",
-              stage: "credit_destination",
-              target: transfer.toInst,
-              faultId: null,
-              fromState: "IN_PROGRESS",
-              toState: "UNKNOWN",
-              details: { reasonCode: creditResult.reasonCode },
-            });
+            recordStateChange(txId, "credit_destination", "IN_PROGRESS", "UNKNOWN", transfer.toInst);
             executeReversal(transfer, creditResult.reasonCode);
           }
         }

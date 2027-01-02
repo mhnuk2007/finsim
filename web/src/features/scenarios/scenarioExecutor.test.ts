@@ -1,7 +1,10 @@
-import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import bundledLostCreditYaml from "./fixtures/lost-credit-timeout-and-recovery.yaml?raw";
-import { deriveDeterministicStepId, runScenarioIsolated } from "./scenarioExecutor";
+import {
+  createJavaRandomStream,
+  deriveDeterministicStepId,
+  runScenarioIsolated,
+} from "./scenarioExecutor";
 import { parseScenario } from "./scenarioParser";
 
 function mustParse(raw: string, format: "yaml" | "json" = "json") {
@@ -13,15 +16,89 @@ function mustParse(raw: string, format: "yaml" | "json" = "json") {
 }
 
 describe("scenarioExecutor (isolated Demo Phase 2)", () => {
-  it("matches Java DeterministicIdGenerator SHA-256 derivation exactly", () => {
-    const expected = createHash("sha256")
-      .update("finsim:scenario:v1:424242:7", "utf8")
-      .digest("hex")
-      .slice(0, 32);
-    expect(deriveDeterministicStepId("424242", 7)).toBe(expected);
+  it("matches Java DeterministicIdGenerator SHA-256 test vector without node:crypto", () => {
+    expect(deriveDeterministicStepId("424242", 7)).toBe("1aebcef68def2effcf84dd41142dc0ba");
   });
 
-  it("executes lost-credit-timeout-and-recovery end-to-end with exact balances and trace assertions", () => {
+  it("matches Java DeterministicRandom 48-bit LCG probability vectors", () => {
+    const stream = createJavaRandomStream("424242");
+    expect(stream()).toBeCloseTo(0.3598786908, 9);
+
+    // Explicit rule seed vs scenario-seed fallback & independent streams
+    const scenario = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "java-prng-fault-streams",
+        network: "sandbox",
+        seed: 424242,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD" }] },
+        ],
+        faultRules: [
+          // First draw for seed 424242 is ~0.3599, so probability 0.25 MUST skip (unlike Mulberry32).
+          { id: "prob-skip", target: "bank-b", stage: "CREDIT", type: "TIMEOUT", probability: "0.25" },
+          // Independent stream with explicit seed still evaluates from its own initial state.
+          { id: "prob-hit", target: "bank-a", stage: "DEBIT", type: "TIMEOUT", probability: "0.50", seed: 424242 },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "10.00",
+            currency: "USD",
+            expectedState: "UNKNOWN",
+          },
+        ],
+      }),
+    );
+
+    const run = runScenarioIsolated(scenario);
+    expect(run.passed).toBe(true);
+    expect(run.trace.some((e) => e.kind === "FAULT_INJECTED" && e.faultId === "prob-hit")).toBe(true);
+    expect(run.trace.some((e) => e.kind === "FAULT_INJECTED" && e.faultId === "prob-skip")).toBe(false);
+
+    // Scenario-seed fallback with probability 0.25 skips the credit fault cleanly.
+    const creditOnly = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "java-prng-skip",
+        network: "sandbox",
+        seed: 424242,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD" }] },
+        ],
+        faultRules: [
+          { id: "prob-skip", target: "bank-b", stage: "CREDIT", type: "TIMEOUT", probability: "0.25" },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "10.00",
+            currency: "USD",
+            expectedState: "COMPLETED",
+          },
+        ],
+      }),
+    );
+    const skipRun = runScenarioIsolated(creditOnly);
+    expect(skipRun.passed).toBe(true);
+    expect(skipRun.trace.some((e) => e.kind === "FAULT_INJECTED")).toBe(false);
+
+    // Repeated evaluation with the same rule advances the stream deterministically.
+    const repeatStream = createJavaRandomStream("424242");
+    const first = repeatStream();
+    const second = repeatStream();
+    expect(second).not.toBe(first);
+  });
+
+  it("executes lost-credit-timeout-and-recovery end-to-end with TraceNormalizer-ready fields", () => {
     const scenario = mustParse(bundledLostCreditYaml, "yaml");
     const run = runScenarioIsolated(scenario);
 
@@ -46,17 +123,241 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
     });
     expect(run.balances.find((b) => b.account === "bank-a:ACC-1")?.actualBalance).toBe("450.00");
     expect(run.balances.find((b) => b.account === "bank-b:ACC-2")?.actualBalance).toBe("150.00");
+
+    const outbound = run.trace.filter((e) => e.kind === "OUTBOUND_CALL");
+    expect(outbound.every((e) => e.httpMethod !== null && e.requestPath !== null)).toBe(true);
+    expect(outbound.some((e) => e.httpMethod === "POST" && e.requestPath === "/finsim/v1/payments")).toBe(true);
+    expect(
+      outbound.some(
+        (e) =>
+          e.httpMethod === "GET" &&
+          e.requestPath === "/finsim/v1/payments/tx-scenario-001?leg=CREDIT",
+      ),
+    ).toBe(true);
     expect(run.trace.some((e) => e.kind === "FAULT_INJECTED" && e.faultId === "fault-timeout-bank-b-credit")).toBe(true);
   });
 
-  it("is deterministic across repeated isolated runs without cross-run state leakage", () => {
-    const scenario = mustParse(bundledLostCreditYaml, "yaml");
-    const run1 = runScenarioIsolated(scenario);
-    const run2 = runScenarioIsolated(scenario);
-    expect(run1).toEqual(run2);
+  it("queries completed reversal (<txId>-rev) before resending after lost reversal ack", () => {
+    const scenario = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "reversal-query-completed",
+        network: "sandbox",
+        seed: 101,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD", closed: true }] },
+        ],
+        faultRules: [
+          {
+            id: "lost-rev-ack",
+            target: "bank-a",
+            stage: "REVERSAL",
+            type: "TIMEOUT",
+            behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+            times: 2,
+          },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            transactionId: "tx-rev-1",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "40.00",
+            currency: "USD",
+            expectedState: "UNKNOWN",
+            expectedPendingAction: "REVERSE_DEBIT",
+          },
+          {
+            step: 2,
+            action: "RESOLVE",
+            transactionId: "tx-rev-1",
+            expectedState: "REJECTED",
+            expectedPendingAction: "NONE",
+            expectedReasonCode: "AC04",
+          },
+        ],
+        assertions: {
+          balances: [
+            { account: "bank-a:ACC-1", expectedBalance: "100.00" },
+            { account: "bank-b:ACC-2", expectedBalance: "0.00" },
+          ],
+        },
+      }),
+    );
+
+    const run = runScenarioIsolated(scenario);
+    expect(run.passed).toBe(true);
+    expect(
+      run.trace.some(
+        (e) =>
+          e.kind === "OUTBOUND_CALL" &&
+          e.stage === "query_reversal" &&
+          e.requestPath === "/finsim/v1/payments/tx-rev-1-rev?leg=CREDIT",
+      ),
+    ).toBe(true);
+    // Reversal POST sent only once (during step 1), never resent in step 2.
+    const reversalPosts = run.trace.filter(
+      (e) => e.kind === "OUTBOUND_CALL" && e.stage === "resolve_reversal" && e.httpMethod === "POST",
+    );
+    expect(reversalPosts).toHaveLength(1);
   });
 
-  it("preserves exact 8-decimal bigint precision without floating-point drift", () => {
+  it("handles absent, inconclusive, and rejected reversal-query outcomes safely", () => {
+    // Absent reversal (BEFORE_PROCESSING timeout on step 1, times: 1) => safe resend completes reversal.
+    const absentRev = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "reversal-query-absent",
+        network: "sandbox",
+        seed: 102,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD", closed: true }] },
+        ],
+        faultRules: [
+          {
+            id: "drop-rev-once",
+            target: "bank-a",
+            stage: "REVERSAL",
+            type: "TIMEOUT",
+            behavior: "BEFORE_PROCESSING",
+            times: 1,
+          },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            transactionId: "tx-rev-abs",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "25.00",
+            currency: "USD",
+            expectedState: "UNKNOWN",
+            expectedPendingAction: "REVERSE_DEBIT",
+          },
+          {
+            step: 2,
+            action: "RESOLVE",
+            transactionId: "tx-rev-abs",
+            expectedState: "REJECTED",
+            expectedPendingAction: "NONE",
+            expectedReasonCode: "AC04",
+          },
+        ],
+        assertions: {
+          balances: [{ account: "bank-a:ACC-1", expectedBalance: "100.00" }],
+        },
+      }),
+    );
+    expect(runScenarioIsolated(absentRev).passed).toBe(true);
+
+    // Inconclusive query_reversal timeout keeps UNKNOWN / REVERSE_DEBIT without resending.
+    const inconclusiveRev = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "reversal-query-inconclusive",
+        network: "sandbox",
+        seed: 103,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD", closed: true }] },
+        ],
+        faultRules: [
+          { id: "lost-rev", target: "bank-a", stage: "REVERSAL", type: "TIMEOUT", times: 1 },
+          { id: "query-timeout", target: "bank-a", stage: "query_reversal", type: "TIMEOUT", times: 1 },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            transactionId: "tx-rev-inc",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "25.00",
+            currency: "USD",
+            expectedState: "UNKNOWN",
+            expectedPendingAction: "REVERSE_DEBIT",
+          },
+          {
+            step: 2,
+            action: "RESOLVE",
+            transactionId: "tx-rev-inc",
+            expectedState: "UNKNOWN",
+            expectedPendingAction: "REVERSE_DEBIT",
+          },
+        ],
+      }),
+    );
+    const incRun = runScenarioIsolated(inconclusiveRev);
+    expect(incRun.passed).toBe(true);
+    expect(incRun.steps[1].needsManualReview).toBe(false);
+
+    // Normal closed-destination reversal succeeds cleanly without manual review.
+    const normalRev = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "reversal-normal-complete",
+        network: "sandbox",
+        seed: 104,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }] },
+          { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD", closed: true }] },
+        ],
+        steps: [
+          {
+            step: 1,
+            action: "TRANSFER",
+            transactionId: "tx-rev-ok",
+            from: "bank-a:ACC-1",
+            to: "bank-b:ACC-2",
+            amount: "25.00",
+            currency: "USD",
+            expectedState: "REJECTED",
+            expectedReasonCode: "AC04",
+          },
+        ],
+      }),
+    );
+    const revOkRun = runScenarioIsolated(normalRev);
+    expect(revOkRun.passed).toBe(true);
+    expect(revOkRun.steps[0].needsManualReview).toBe(false);
+  });
+
+  it("preserves nanosecond virtual clock precision across sub-millisecond and fractional steps", () => {
+    const scenario = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "nano-clock",
+        network: "sandbox",
+        seed: 1,
+        startTime: "2026-01-01T00:00:00Z",
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "10.00", currency: "USD" }] },
+        ],
+        steps: [
+          { step: 1, action: "ADVANCE_TIME", advanceBy: "PT0.000000001S" },
+          { step: 2, action: "ADVANCE_TIME", advanceBy: "PT0.000000004S" },
+          { step: 3, action: "ADVANCE_TIME", advanceTo: "2026-01-01T00:00:00.123456789Z" },
+        ],
+      }),
+    );
+
+    const run = runScenarioIsolated(scenario);
+    expect(run.passed).toBe(true);
+    const timeEvents = run.trace.filter((e) => e.kind === "TIME_ADVANCED");
+    expect(timeEvents.map((e) => e.virtualAt)).toEqual([
+      "2026-01-01T00:00:00.000000001Z",
+      "2026-01-01T00:00:00.000000005Z",
+      "2026-01-01T00:00:00.123456789Z",
+    ]);
+    expect(run.finalVirtualTime).toBe("2026-01-01T00:00:00.123456789Z");
+  });
+
+  it("is deterministic across repeated isolated runs and preserves exact 8-decimal precision", () => {
     const scenario = mustParse(
       JSON.stringify({
         version: "finsim/scenario/v1",
@@ -87,11 +388,12 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
       }),
     );
 
-    const run = runScenarioIsolated(scenario);
-    expect(run.passed).toBe(true);
-    expect(run.steps[0].transactionId).toBe(deriveDeterministicStepId("99", 1));
-    expect(run.balances.find((b) => b.account === "bank-a:ACC-1")?.actualBalance).toBe("99.87654322");
-    expect(run.balances.find((b) => b.account === "bank-b:ACC-2")?.actualBalance).toBe("0.12345678");
+    const run1 = runScenarioIsolated(scenario);
+    const run2 = runScenarioIsolated(scenario);
+    expect(run1).toEqual(run2);
+    expect(run1.passed).toBe(true);
+    expect(run1.balances.find((b) => b.account === "bank-a:ACC-1")?.actualBalance).toBe("99.87654322");
+    expect(run1.balances.find((b) => b.account === "bank-b:ACC-2")?.actualBalance).toBe("0.12345678");
   });
 
   it("reverses debit on closed destination account (AC04) and records AM04 on insufficient funds", () => {
@@ -136,18 +438,16 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
       }),
     );
 
-    const run = runScenarioIsolated(scenario);
-    expect(run.passed).toBe(true);
+    expect(runScenarioIsolated(scenario).passed).toBe(true);
   });
 
-  it("applies DUPLICATE_DELIVERY idempotently and steps virtual clock on ADVANCE_TIME", () => {
+  it("applies DUPLICATE_DELIVERY idempotently with FAULT_INJECTED -> 1st -> 2nd trace order", () => {
     const scenario = mustParse(
       JSON.stringify({
         version: "finsim/scenario/v1",
-        name: "dup-and-clock",
+        name: "dup-delivery-order",
         network: "sandbox",
         seed: 7,
-        startTime: "2026-01-01T00:00:00Z",
         participants: [
           { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "50.00", currency: "USD" }] },
           { id: "bank-b", accounts: [{ reference: "ACC-2", initialBalance: "10.00", currency: "USD" }] },
@@ -156,9 +456,8 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
           { id: "dup-credit", target: "bank-b", stage: "CREDIT", type: "DUPLICATE_DELIVERY", times: 1 },
         ],
         steps: [
-          { step: 1, action: "ADVANCE_TIME", advanceBy: "PT15M" },
           {
-            step: 2,
+            step: 1,
             action: "TRANSFER",
             from: "bank-a:ACC-1",
             to: "bank-b:ACC-2",
@@ -173,10 +472,7 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
             { account: "bank-b:ACC-2", expectedBalance: "20.00" },
           ],
           trace: {
-            mustIncludeEvents: [
-              { kind: "TIME_ADVANCED" },
-              { kind: "FAULT_INJECTED", faultId: "dup-credit" },
-            ],
+            mustIncludeEvents: [{ kind: "FAULT_INJECTED", faultId: "dup-credit" }],
           },
         },
       }),
@@ -184,11 +480,18 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
 
     const run = runScenarioIsolated(scenario);
     expect(run.passed).toBe(true);
-    expect(run.finalVirtualTime).toBe("2026-01-01T00:15:00.000Z");
-    const creditCalls = run.trace.filter(
-      (e) => e.kind === "OUTBOUND_CALL" && e.stage === "credit_destination",
+    const creditEvents = run.trace.filter(
+      (e) =>
+        e.stage === "credit_destination" &&
+        (e.kind === "FAULT_INJECTED" || e.kind === "OUTBOUND_CALL"),
     );
-    expect(creditCalls).toHaveLength(2);
+    expect(creditEvents.map((e) => e.kind)).toEqual([
+      "FAULT_INJECTED",
+      "OUTBOUND_CALL",
+      "OUTBOUND_CALL",
+    ]);
+    expect(creditEvents[1].attempt).toBe(1);
+    expect(creditEvents[2].attempt).toBe(2);
   });
 
   it("reports assertion mismatches clearly instead of throwing", () => {
