@@ -1,8 +1,8 @@
 # FinSim frontend review checklist
 
-**Status:** Proposed for community review — not an adopted policy  
-**Scope:** React/TypeScript Cockpit (`web/`), shared contract integration, and the public site when affected  
-**Source baseline:** `579c81e94453c6bb37b691fea0ee82ac8ac62a57` (main, checked 2 January 2027)
+- **Status:** Proposed for community review — not an adopted policy
+- **Scope:** React/TypeScript Cockpit (`web/`), shared contract integration, and the public site when affected
+- **Source baseline:** `579c81e94453c6bb37b691fea0ee82ac8ac62a57` (main, checked 2 January 2027)
 
 This checklist complements the backend review checklist proposed in [#508](https://github.com/mhnuk2007/finsim/issues/508) and the maintainer discussion in [#500](https://github.com/mhnuk2007/finsim/discussions/500). It is intended to make review evidence repeatable, not to add a second mandatory governance process. Existing contribution rules and accepted ADRs take precedence.
 
@@ -23,7 +23,7 @@ Select the sections affected by the PR. Mark items **Pass**, **Fail**, **N/A** (
 
 - [ ] Money uses exact decimal representations or currency-aware integer minor units; never floating-point arithmetic for financial calculations. For ATM calculations, use `bigint` minor units as requested in #179.
 - [ ] Currency, scale, rounding, sign, zero, overflow and serialization boundaries are explicit; JSON serialization handles bigint intentionally (for instance via contract-compatible decimal strings).
-- [ ] UI separates financial state, transport outcome, physical evidence, and reconciliation activity; timeout, HTTP error, or missing balance observation never proves a financial rejection.
+- [ ] UI separates financial state, transport outcome, physical evidence, and reconciliation activity. A transport timeout, missing balance observation, or HTTP status alone never establishes a financial outcome; however, an authoritative participant response carrying a definitive rejection (such as the `422 REJECTED` compensation outcome in ADR 0002) establishes rejection of that specific leg, while `409 IDEMPOTENCY_CONFLICT` remains inconclusive regarding the original financial effect. Keep participant-leg evidence distinct from overall transfer or withdrawal state.
 - [ ] UNKNOWN and manual-review states persist when authoritative evidence is inconclusive. Recovery actions reflect confirmed evidence and backend rules.
 - [ ] Operation identity, idempotency scope and original payload remain stable on supported retries. Changed payload/key conflicts are not treated as successful replay.
 - [ ] Duplicate deliveries, clicks, confirmations and repeated Resolve cannot create another financial effect; don't rely solely on disabling a button.
@@ -108,6 +108,14 @@ npm --prefix web run test
 npm --prefix web run build
 # For changed UI workflows, with browser prerequisites installed:
 npm --prefix web run test:e2e
+# For changes affecting the public website (`site/`):
+npm --prefix site ci
+npm --prefix site run typecheck
+npm --prefix site run build
+# Documentation and integrated site-to-Cockpit browser checks where applicable:
+python -W error::SyntaxWarning -m unittest scripts/test_check_docs.py
+python -W error::SyntaxWarning scripts/check-docs.py
+python scripts/check-docs-browser.py --cockpit web/dist
 # Required by the existing PR template; Docker where integration tests need it:
 ./gradlew build
 ```
@@ -132,7 +140,7 @@ For Windows, use `npm.cmd` and `.\gradlew.bat build` if appropriate. Run focused
 | Credit refusal processed, acknowledgement lost (#339/#535) | Original AC04 / DESTINATION; ordered debit, credit, debit-status, credit-status, one reversal; no duplicate credit; exact restored balance. Reset and reuse of old Demo ID does not reuse old evidence. |
 | Custom directory, member removal and failed refetch (#351/#536) | UI selection matches eligible wire payload; delayed preset + 503 causes zero transfer dispatches; scoped temporary rule cleanup. |
 | Stale recovery response (#495) | Transaction A's evidence stays under A after switching to B; no selection overwrite or unrelated toast; equivalent negative response case. |
-| Scenario loading (#201 Phase 1) | Malformed/unsupported inputs yield precise errors; no effect before explicit execution; keyboard navigation and built-in lost-credit reference fixture. |
+| Scenario loading (#201 Phase 1) | Malformed/unsupported inputs yield precise errors; strict integer scalar validation rejects float/exponent/precision-loss literals while preserving 64-bit integer precision; active-network changes refresh warnings without wiping custom input; delayed file reads cannot overwrite newer edits, format changes, or fixture resets; `role="status"` announcements match visible validation state; no effect before explicit execution; keyboard navigation and built-in lost-credit reference fixture. |
 | Isolated execution and replay (#201 Phases 2–3) | UNKNOWN-to-COMPLETED evidence, session preserved, independently initialized repeat runs, semantic normalized comparison aligned with Java. |
 | ATM partial dispense (#179 Phase 1) | USD 200 requested, USD 80 verified dispensed, USD 120 successfully compensated, net debit USD 80; exact cassette inventory; repeated resolution not another dispense or compensation. |
 | ATM uncertain compensation (#179 Phase 1) | Compensation timeout, rejection or unverifiable participant continuity: no assumption of successful credit or safe retry; UNKNOWN/manual review where appropriate. |
