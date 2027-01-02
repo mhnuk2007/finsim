@@ -389,6 +389,36 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
       "2026-01-01T00:00:00.123456789Z",
     ]);
     expect(run.finalVirtualTime).toBe("2026-01-01T00:00:00.123456789Z");
+
+    // Canonical Java Instant.toString() (0/3/6/9 digits) and Duration.toString() (e.g. PT60S -> PT1M).
+    const canonicalClock = mustParse(
+      JSON.stringify({
+        version: "finsim/scenario/v1",
+        name: "canonical-clock-formatting",
+        network: "sandbox",
+        seed: 1,
+        participants: [
+          { id: "bank-a", accounts: [{ reference: "ACC-1", initialBalance: "10.00", currency: "USD" }] },
+        ],
+        steps: [
+          { step: 1, action: "ADVANCE_TIME", advanceBy: "PT0.1S" },
+          { step: 2, action: "ADVANCE_TIME", advanceBy: "PT0.000001S" },
+          { step: 3, action: "ADVANCE_TIME", advanceBy: "PT60S" },
+          { step: 4, action: "ADVANCE_TIME", advanceTo: "1970-01-01T00:01:00.200000000Z" },
+        ],
+      }),
+    );
+    const canonRun = runScenarioIsolated(canonicalClock);
+    expect(canonRun.passed).toBe(true);
+    const canonEvents = canonRun.trace.filter((e) => e.kind === "TIME_ADVANCED");
+    expect(canonEvents.map((e) => e.virtualAt)).toEqual([
+      "1970-01-01T00:00:00.100Z",
+      "1970-01-01T00:00:00.100001Z",
+      "1970-01-01T00:01:00.100001Z",
+      "1970-01-01T00:01:00.200Z",
+    ]);
+    expect(canonEvents[2].request).toMatchObject({ advanceBy: "PT1M" });
+    expect(canonEvents[3].request).toMatchObject({ advanceTo: "1970-01-01T00:01:00.200Z" });
   });
 
   it("is deterministic across repeated isolated runs and preserves exact 8-decimal precision", () => {
@@ -662,11 +692,22 @@ describe("scenarioExecutor (isolated Demo Phase 2)", () => {
     expect(lifecycleEvents.every((e) => e.target === null)).toBe(true);
 
     // Java LegDispatchResult.rejected(...) omits participantReference.
+    const debitPost = run.trace.find(
+      (e) => e.kind === "OUTBOUND_CALL" && e.stage === "debit_source",
+    );
+    expect(debitPost?.request).toMatchObject({ provenance: "SYNTHETIC" });
+
     const rejectedCredit = run.trace.find(
       (e) => e.kind === "OUTBOUND_CALL" && e.stage === "credit_destination",
     );
+    expect(rejectedCredit?.request).toMatchObject({ provenance: "SYNTHETIC" });
     expect(rejectedCredit?.response).not.toHaveProperty("participantReference");
     expect(rejectedCredit?.response).toMatchObject({ status: "REJECTED", reasonCode: "AC04" });
+
+    const reversalPost = run.trace.find(
+      (e) => e.kind === "OUTBOUND_CALL" && e.stage === "resolve_reversal",
+    );
+    expect(reversalPost?.request).toMatchObject({ provenance: "SYNTHETIC" });
 
     // Java successful status response omits reasonCode.
     const lostCredit = mustParse(bundledLostCreditYaml, "yaml");

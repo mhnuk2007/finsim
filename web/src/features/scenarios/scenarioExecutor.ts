@@ -1,5 +1,6 @@
 import type { FaultBehavior, FaultType } from "@/api/types";
 import {
+  formatIsoDurationNanos,
   formatIsoInstantNanos,
   parseIsoDurationNanos,
   parseIsoInstantNanos,
@@ -322,6 +323,7 @@ function legRequestPayload(
     accountReference,
     money: { amount, currency },
     reference,
+    provenance: "SYNTHETIC",
   };
   if (reversalOf !== null) {
     payload.reversalOf = reversalOf;
@@ -1162,14 +1164,14 @@ export function runScenarioIsolated(
           throw new Error(`Step ${step.step} ADVANCE_TIME invalid 'advanceBy': '${step.advanceBy}'`);
         }
         virtualTimeNanos += delta;
-        requestDetails.advanceBy = step.advanceBy;
+        requestDetails.advanceBy = formatIsoDurationNanos(delta);
       } else if (step.advanceTo) {
         const nextNanos = parseIsoInstantNanos(step.advanceTo);
         if (nextNanos === null || nextNanos < virtualTimeNanos) {
           throw new Error(`Step ${step.step} ADVANCE_TIME invalid 'advanceTo': '${step.advanceTo}'`);
         }
         virtualTimeNanos = nextNanos;
-        requestDetails.advanceTo = step.advanceTo;
+        requestDetails.advanceTo = formatIsoInstantNanos(nextNanos);
       }
       const nextIso = currentVirtualIso();
       requestDetails.virtualNow = nextIso;

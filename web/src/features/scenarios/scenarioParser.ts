@@ -521,7 +521,7 @@ export function parseIsoInstantNanos(raw: string): bigint | null {
   return BigInt(utcMs) * 1_000_000n + nanos;
 }
 
-/** Formats exact epoch nanoseconds as canonical ISO-8601 UTC text matching Java `Instant.toString()`. */
+/** Formats exact epoch nanoseconds as canonical ISO-8601 UTC text matching Java `Instant.toString()` (0, 3, 6, or 9 fractional digits). */
 export function formatIsoInstantNanos(epochNanos: bigint): string {
   let seconds = epochNanos / NANOS_PER_SECOND;
   let nanos = epochNanos % NANOS_PER_SECOND;
@@ -533,8 +533,51 @@ export function formatIsoInstantNanos(epochNanos: bigint): string {
   if (nanos === 0n) {
     return `${base}Z`;
   }
-  const frac = nanos.toString().padStart(9, "0").replace(/0+$/, "");
+  const rawFrac = nanos.toString().padStart(9, "0");
+  let frac: string;
+  if (nanos % 1_000_000n === 0n) {
+    frac = rawFrac.slice(0, 3);
+  } else if (nanos % 1_000n === 0n) {
+    frac = rawFrac.slice(0, 6);
+  } else {
+    frac = rawFrac;
+  }
   return `${base}.${frac}Z`;
+}
+
+/** Formats exact duration nanoseconds as canonical ISO-8601 text matching Java `Duration.toString()`. */
+export function formatIsoDurationNanos(durationNanos: bigint): string {
+  if (durationNanos === 0n) {
+    return "PT0S";
+  }
+  let seconds = durationNanos / NANOS_PER_SECOND;
+  let nanos = durationNanos % NANOS_PER_SECOND;
+  if (nanos < 0n) {
+    seconds -= 1n;
+    nanos += NANOS_PER_SECOND;
+  }
+  const hours = seconds / 3600n;
+  const minutes = (seconds % 3600n) / 60n;
+  const secs = seconds % 60n;
+  let out = "PT";
+  if (hours !== 0n) out += `${hours}H`;
+  if (minutes !== 0n) out += `${minutes}M`;
+  if (secs === 0n && nanos === 0n && out.length > 2) {
+    return out;
+  }
+  if (secs < 0n && nanos > 0n) {
+    out += secs === -1n ? "-0" : `${secs + 1n}`;
+  } else {
+    out += `${secs}`;
+  }
+  if (nanos > 0n) {
+    const frac = (secs < 0n ? NANOS_PER_SECOND - nanos : nanos)
+      .toString()
+      .padStart(9, "0")
+      .replace(/0+$/, "");
+    out += `.${frac}`;
+  }
+  return `${out}S`;
 }
 
 function optionalDuration(
