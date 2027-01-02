@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -177,6 +178,23 @@ class ContractHttpTest {
     assertThat(found.statusCode()).isEqualTo(200);
     assertThat((String) JsonPath.read(found.body(), "$.status")).isEqualTo("COMPLETED");
     assertThat(missing.statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void theLedgerHelperCountsStoredKeysAndReservedPlaces() throws Exception {
+    String before = get("/sample/ledger").body();
+    post(unique("key"), leg(unique("tx"), "DEBIT", "ACC-1", "1.00"));
+    HttpResponse<String> response = get("/sample/ledger");
+
+    assertThat(response.statusCode()).isEqualTo(200);
+    for (String count : List.of("$.storedKeys", "$.reservedForRefunds")) {
+      assertThat((int) JsonPath.read(response.body(), count))
+          .isEqualTo((int) JsonPath.read(before, count) + 1);
+    }
+    assertThat((int) JsonPath.read(response.body(), "$.limit")).isEqualTo(20_000);
+    assertThat((boolean) JsonPath.read(response.body(), "$.closed")).isFalse();
+    assertThat(Instant.parse(JsonPath.read(response.body(), "$.oldestEntryAt")))
+        .isBeforeOrEqualTo(Instant.now());
   }
 
   @Test

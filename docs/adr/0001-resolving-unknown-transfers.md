@@ -70,6 +70,17 @@ A matching ID proves that the store is the same, not that a delayed original req
 
 **Late first delivery.** If recovery [reverses or refunds a payment](../known-limitations.md#stale-payment-recovery) before the original operation reaches the participant, the participant may apply both. Each operation has its own key.
 
+### Full stores
+
+A bank that keeps every idempotency key needs memory for each payment, and a key that it drops can be paid twice. A bounded bank therefore refuses new legs when it is full ([#328](https://github.com/mhnuk2007/finsim/issues/328)). Of the sample banks, the Java one does.
+
+- The refusal is `422 MS03`, a definitive rejection: the leg was not applied and never will be. The bank stores nothing for it, so a status query gives `404 LEG_NOT_FOUND`.
+- After the first refusal the bank takes no unknown key until it starts again with a new store, except for the refunds below. Otherwise the key of a refused debit could be used for a smaller leg, and a retry of the debit would meet another history.
+- Each completed debit keeps room for one refund: the reversal above, or the [compensation](0002-atm-participant-and-partial-dispense.md#4-compensating-credit-reversalof--null-vs-ms03) of an ATM withdrawal. Only a leg that matches the debit in account, currency and amount may use it. Any other leg under the names of that refund is refused and not stored.
+- Such a refund is taken under a refused key too, since the bank did not store that key. The key then belongs to the refund, and the refused leg gets `409 IDEMPOTENCY_CONFLICT` instead of `MS03`. Neither answer applies it. FinSim gives each operation its own key, so this needs another client.
+- `resolve` needs no new rule. The credit is missing, so it is sent again with its own key. Only the refusal of that call causes the reversal, and a first attempt that arrives afterwards finds the bank full.
+- A restart gives room, but also a new store ID, so the open payments of the old store need a manual review.
+
 ### Properties that always hold
 
 1. **Conservation:** across source and destination, total balance never changes except by completed transfers. After `resolve` reaches a terminal state, either both legs are applied (`COMPLETED`) or the net effect is zero (`REJECTED`).

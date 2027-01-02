@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.samples.bank;
 
+import io.github.mhnuk2007.finsim.samples.bank.BankService.LedgerUsage;
 import io.github.mhnuk2007.finsim.samples.bank.BankService.Outcome;
 import io.github.mhnuk2007.finsim.samples.bank.Contract.Capabilities;
 import io.github.mhnuk2007.finsim.samples.bank.Contract.Direction;
@@ -17,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The finsim/v1 participant contract, plus one clearly separate demo endpoint. */
+/** The finsim/v1 participant contract, plus two clearly separate demo endpoints. */
 @RestController
 class ContractController {
 
@@ -65,5 +66,11 @@ class ContractController {
   @GetMapping("/sample/accounts")
   Map<String, String> accounts() {
     return bank.balances();
+  }
+
+  /** Demo helper, NOT part of the contract: shows how full the ledger is. */
+  @GetMapping("/sample/ledger")
+  LedgerUsage ledger() {
+    return bank.ledgerUsage();
   }
 }

@@ -51,18 +51,19 @@ Every error body is `{"code": "...", "message": "..."}`.
 | 422 | `AM03` | Unsupported currency |
 | 422 | `AM04` | Insufficient funds (debit) |
 | 422 | `DUPL` | A reversal for that debit already exists |
-| 422 | `MS03` | `reversalOf` does not match a completed debit at this bank, same account, same amount |
+| 422 | `MS03` | `reversalOf` does not match a completed debit at this bank, same account, same amount. Also the code for a bank that takes no new payment because its store is full (rule 9) |
 
 ## Behavior rules
 
 1. **Idempotency.** First request with a key: `201`. Same key and identical body: `200` with the original body (same `participantReference`). Same key and different body: `409 IDEMPOTENCY_CONFLICT`. Replaying a rejected request returns the same `422` again.
-2. **Rejections are remembered.** A `422` leg can later be queried and is reported as `REJECTED` with its `reasonCode`.
+2. **Rejections are remembered.** A `422` leg can later be queried and is reported as `REJECTED` with its `reasonCode`. Two refusals leave no record: one for lack of room (rule 9), and one of a leg that only looks like the refund of an open debit, so that the real refund can still use its key and ID.
 3. **Status query.** `GET /finsim/v1/payments/{transactionId}?leg=DEBIT|CREDIT` returns `200` with the leg (`COMPLETED` or `REJECTED`), or `404 LEG_NOT_FOUND` if the bank never received it. FinSim relies on this to resolve `UNKNOWN` transfers (ADR 0001).
 4. **Participants never report `UNKNOWN`.** Leg status is `COMPLETED` or `REJECTED` (`ACCEPTED` is allowed only for banks that process asynchronously).
 5. **Reversal.** A reversal is a normal `CREDIT` leg with its own `transactionId` and `reversalOf` set to the debit's `transactionId`. It must match a completed debit (same account and amount). A debit can be reversed only once.
 6. **Synthetic only.** Requests without `"provenance": "SYNTHETIC"` are rejected with `400 INVALID_REQUEST`.
 7. **Money is a decimal string** such as `"100.00"`, with up to 8 decimal places. Never a floating-point number.
 8. **Store ID (optional).** A bank that sends `FinSim-Store-Id` sends the same valid ID on every reply ([Store ID](../../docs/contract-v1.md#store-id)). Only `finsim verify` checks this, not the Hurl files.
+9. **Full store (optional).** A bank with a bounded store may refuse a new leg with `422 MS03` and keep no record of it. It must never apply that leg later, whatever is sent under its key, and must still answer known keys and take the refund of each completed debit. A valid refund may come under a key that was refused. The bank then stores the key for the refund, and the refused leg gets `409 IDEMPOTENCY_CONFLICT` from then on. The status query for a refused leg is `404 LEG_NOT_FOUND` ([ADR 0001](../../docs/adr/0001-resolving-unknown-transfers.md#full-stores)). The suite does not fill a bank; the Java sample tests this itself.
 
 ## Files
 

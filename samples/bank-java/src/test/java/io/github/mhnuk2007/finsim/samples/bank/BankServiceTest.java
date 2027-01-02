@@ -26,7 +26,8 @@ class BankServiceTest {
                   "ACC-1", new BigDecimal("1000.00"),
                   "ACC-2", new BigDecimal("250.00"),
                   "ACC-CLOSED", new BigDecimal("0.00")),
-              Set.of("ACC-CLOSED")));
+              Set.of("ACC-CLOSED"),
+              1000));
 
   private static PaymentLegRequest leg(String tx, Direction d, String account, String amount) {
     return new PaymentLegRequest(

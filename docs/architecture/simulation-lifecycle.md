@@ -30,7 +30,7 @@ FinSim isolates mutable simulation runs without restarting JVMs or PostgreSQL co
 | Scheduled clock callbacks | API, `VirtualClock` | Each open card hold of the active run | When the hold is settled, voided or expired, or its run ends |
 | Random streams of fault rules | API, `FaultEvaluator` | Each active fault rule with a probability | With the rule, a reset or a restore |
 | Last store ID of an institution | API, `ParticipantClient` | Each base URL that an institution had | With the process |
-| Idempotency keys, legs and reversed debits | Each sample bank | Each payment leg | With the bank's process. A reset or a restart of the API does not touch them |
+| Idempotency keys, legs and refunded debits | Each sample bank | Each payment leg. The Java bank stops at `bank.max-ledger-entries` | With the bank's process. A reset or a restart of the API does not touch them |
 | Idempotency keys and dispenses | Sample ATM | Each dispense | With the ATM's process |
 
 Everything else, such as runs, journals, traces, the captured state of a snapshot and platform idempotency keys, is in PostgreSQL and stays there.
@@ -44,6 +44,8 @@ Everything else, such as runs, journals, traces, the captured state of a snapsho
 - A capture or a restore that fails takes no place and releases none.
 
 To tell the states apart: `restorable: true` in the list, `restorable: false` for an earlier boot (a restore gets `422 SNAPSHOT_INCOMPATIBLE`), not in the list but `410 SNAPSHOT_RETIRED` once retired, and `422 SNAPSHOT_INTEGRITY_FAILED` when the stored state no longer matches its checksum. Only a restore reads that state, so the list does not show the last one.
+
+**Java sample bank.** `bank.max-ledger-entries` (`BANK_MAX_LEDGER_ENTRIES`, default `20000`) bounds its stored keys together with the refunds it still has to take. When there is no room for a payment, the bank refuses it and every later one with `422 MS03` until it is restarted, and drops nothing. `GET /sample/ledger` shows how full it is. See [its README](../../samples/bank-java/README.md#a-full-ledger) and [ADR 0001](../adr/0001-resolving-unknown-transfers.md#full-stores). The other sample banks and the ATM have no limit.
 
 **Measured.** One session is a card hold, a payment, a payment whose reply is lost and then resolved, a snapshot, its restore and a reset. Live heap after a full collection, API and two Java banks on one GitHub runner (AMD EPYC 7763, Java 21, `-Xmx512m`, PostgreSQL 17), 2 January 2027:
 
