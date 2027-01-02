@@ -38,7 +38,7 @@ export function toAtmTopologyParticipants(vm: AtmViewModel): Institution[] {
 }
 
 export function toAtmTopologyFaults(vm: AtmViewModel): FaultRuleDto[] {
-  if (vm.scenarioId === "unknown-timeout" || vm.scenarioId === "store-continuity-lost") {
+  if (vm.scenarioId === "unknown-timeout") {
     return [{ faultId: `atm-${vm.scenarioId}`, target: vm.terminalId, type: "TIMEOUT" }];
   }
   if (vm.scenarioId === "duplicate-confirmation") {
@@ -54,6 +54,31 @@ export function toAtmTopologyFaults(vm: AtmViewModel): FaultRuleDto[] {
     return [{ faultId: "comp-credit-timeout", target: vm.sourceInstitution, type: "TIMEOUT" }];
   }
   return [];
+}
+
+/**
+ * Derives semantic `stageHistory` outcome directly from recorded stage/event semantics —
+ * never from presentation severity (`success`/`warning`/`failure`).
+ */
+function stageOutcomeForEvent(stage: string, label: string): string {
+  switch (stage) {
+    case "DEBIT_COMMITTED":
+    case "DISPENSE_STATUS_CONFIRMED":
+      return "COMPLETED";
+    case "COMPENSATING_CREDIT_POSTED":
+      return label.startsWith("STATUS_QUERY") && label.includes("404") ? "INFO" : "COMPLETED";
+    case "COMPENSATING_CREDIT_REJECTED":
+      return "REJECTED";
+    case "DIAGNOSTICS_PENDING":
+    case "STORE_CONTINUITY_LOST":
+    case "COMPENSATING_CREDIT_UNKNOWN":
+    case "CONFLICTING_OUTCOME":
+      return "UNKNOWN";
+    case "WITHDRAWAL_REQUESTED":
+    case "DUPLICATE_IGNORED":
+    default:
+      return "INFO";
+  }
 }
 
 export function toAtmTransferResponse(vm: AtmViewModel, networkId: string): TransferResponse {
@@ -84,14 +109,7 @@ export function toAtmTransferResponse(vm: AtmViewModel, networkId: string): Tran
     reference: `ATM-${vm.scenarioId}`,
     stageHistory: persisted.map((e) => ({
       stage: e.stage,
-      outcome:
-        e.status === "success"
-          ? "COMPLETED"
-          : e.status === "failure"
-            ? "REJECTED"
-            : e.status === "warning"
-              ? "UNKNOWN"
-              : "INFO",
+      outcome: stageOutcomeForEvent(e.stage, e.label),
       at: e.timestamp ?? createdAt,
       details: e.detail,
     })),

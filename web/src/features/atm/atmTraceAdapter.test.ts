@@ -73,15 +73,51 @@ describe("atmTraceAdapter (Phase 2)", () => {
     });
   });
 
-  it("maps fault pills accurately without labeling conflicting outcomes as TIMEOUT", () => {
+  it("maps fault pills accurately without labeling conflicting outcomes or changed-store 404 as TIMEOUT", () => {
     const jamVm = runMechanicalJamVm();
     expect(toAtmTopologyFaults(jamVm)).toEqual([]);
     expect(toAtmTopologyFaults({ ...jamVm, scenarioId: "unknown-timeout" })).toEqual([
       { faultId: "atm-unknown-timeout", target: "atm-01", type: "TIMEOUT" },
     ]);
     expect(toAtmTopologyFaults({ ...jamVm, scenarioId: "conflicting-confirmation" })).toEqual([]);
+    expect(toAtmTopologyFaults({ ...jamVm, scenarioId: "store-continuity-lost" })).toEqual([]);
     expect(toAtmTopologyFaults({ ...jamVm, scenarioId: "duplicate-confirmation" })).toEqual([
       { faultId: "atm-duplicate-confirmation", target: "atm-01", type: "DUPLICATE_DELIVERY" },
     ]);
+  });
+
+  it("derives stageHistory outcomes from event semantics rather than presentation severity", () => {
+    // 1. Mechanical jam: DISPENSE_STATUS_CONFIRMED has warning severity in UI, yet outcome is COMPLETED
+    const jamVm = runMechanicalJamVm();
+    const jamTransfer = toAtmTransferResponse(jamVm, "sandbox");
+    const dispenseEntry = jamTransfer.stageHistory.find(
+      (s) => s.stage === "DISPENSE_STATUS_CONFIRMED",
+    );
+    expect(dispenseEntry?.outcome).toBe("COMPLETED");
+
+    // 2. Store continuity lost: changed-store 404 has failure severity in UI, yet outcome stays UNKNOWN
+    let storeState = createInitialAtmState({
+      sourceInstitution: "bank-a",
+      sourceAccount: "ACC-1",
+      terminalId: "atm-01",
+      amount: "200.00",
+      currency: "USD",
+      scenarioId: "store-continuity-lost",
+      queryResolution: "LEG_NOT_FOUND",
+      seed: "phase2-store-test",
+      speed: "normal",
+    });
+    for (let i = 0; i < 8; i++) {
+      const next = stepAtmSimulation(storeState);
+      if (next === storeState) break;
+      storeState = next;
+    }
+    const storeVm = buildAtmViewModel(storeState, false);
+    const storeTransfer = toAtmTransferResponse(storeVm, "sandbox");
+    expect(storeTransfer.state).toBe("UNKNOWN");
+    expect(
+      storeTransfer.stageHistory.find((s) => s.stage === "STORE_CONTINUITY_LOST")?.outcome,
+    ).toBe("UNKNOWN");
+    expect(toAtmTopologyFaults(storeVm)).toEqual([]);
   });
 });
