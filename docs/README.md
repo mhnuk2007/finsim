@@ -103,6 +103,7 @@ Open ADR proposals awaiting their 7-day comment period (not yet on `main`):
 | [testing/m3-test-strategy.md](testing/m3-test-strategy.md) | Testing | M3 test strategy and evidence gates |
 | [testing/financial-evidence-report.md](testing/financial-evidence-report.md) | Verification | Financial evidence report v1, schema, and illustrative Scenario F examples |
 | [requirements/m3-traceability.md](requirements/m3-traceability.md) | Traceability | Mapping from M3 requirements to design, tests, and release evidence |
+| [frontend-roadmap.md](frontend-roadmap.md) | Roadmap | **Proposed (through 2027-01-06):** Frontend roadmap for `site/` and `web/` (command safety, evidence inspector, 90-day plan, M3–M8 proof cases) |
 
 ## 7. Research
 
