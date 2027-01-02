@@ -59,6 +59,15 @@ export const ATM_SCENARIOS: readonly AtmScenarioDefinition[] = [
     expectedOutcomeSummary: "COMPLETED · 1 decrement, 1 adjustment (duplicate ignored)",
   },
   {
+    id: "cassette-depletion",
+    number: "6",
+    label: "Cassette depletion",
+    shortTag: "ATM_CASSETTE_DEPLETED",
+    description:
+      "Cassette stock runs out mid-withdrawal (4 × $20 = $80 remaining on $200). ATM reports PARTIALLY_DISPENSED with ATM_CASSETTE_DEPLETED and FinSim credits the exact unfulfilled $120.",
+    expectedOutcomeSummary: "COMPLETED · cassette depleted, credit exact unfulfilled amount",
+  },
+  {
     id: "conflicting-confirmation",
     number: "7",
     label: "Conflicting confirmation",

@@ -58,9 +58,63 @@ describe("types.ts and the shared contract", () => {
     ["InstitutionType", schemas.InstitutionType],
     ["InstitutionStatus", schemas.InstitutionStatus],
     ["Capability", schemas.Capability],
+    ["AtmDispenseStatus", schemas.AtmDispenseStatus],
   ])("%s has exactly the values of the contract", (name, schema: { enum: string[] }) => {
     const value = Object.fromEntries(schema.enum.map((v) => [v, true]));
     expect(compile([{ type: `Record<${name}, true>`, value }])).toEqual([]);
+  });
+
+  it("mirrors ATM withdrawal request, dispense result, and response DTOs", () => {
+    expect(
+      compile([
+        {
+          type: "AtmWithdrawalRequest",
+          value: {
+            from: { institutionId: "bank-a", accountReference: "ACC-1" },
+            terminalId: "atm-01",
+            money: { amount: "200.00", currency: "USD" },
+            reference: "ATM-REF",
+          },
+        },
+        {
+          type: "DispenseResult",
+          value: {
+            eventType: "DISPENSE_STATUS_CONFIRMED",
+            terminalId: "atm-01",
+            transactionId: "tx-0123456789abcdef",
+            currency: "USD",
+            requestedAmount: "200.00",
+            dispensedAmount: "80.00",
+            unfulfilledAmount: "120.00",
+            status: "PARTIALLY_DISPENSED",
+            reasonCode: "ATM_HARDWARE_FAULT",
+            provenance: "SYNTHETIC",
+          },
+        },
+        {
+          type: "AtmWithdrawalResponse",
+          value: {
+            transactionId: "tx-0123456789abcdef",
+            networkId: "sandbox",
+            terminalId: "atm-01",
+            state: "COMPLETED",
+            pendingAction: "NONE",
+            needsManualReview: false,
+            requestedAmount: "200.00",
+            dispensedAmount: "80.00",
+            unfulfilledAmount: "120.00",
+            currency: "USD",
+            hardwareState: "PARTIALLY_DISPENSED",
+            reasonCode: "ATM_HARDWARE_FAULT",
+            adjustmentTransactionId: "tx-0123456789abcdef-adj",
+            adjustmentIdempotencyKey: "finsim:adjustment:tx-0123456789abcdef:reversal",
+            conflictingEventDetected: false,
+            from: { institutionId: "bank-a", accountReference: "ACC-1" },
+            provenance: "SYNTHETIC",
+          },
+        },
+      ]),
+    ).toEqual([]);
   });
 
   it("accepts every response the API sent as it is", () => {

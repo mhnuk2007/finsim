@@ -134,3 +134,20 @@ export const simulationStatusShape = documentWith({
   draining: flag,
   snapshots: (value) => value === undefined || retentionShape(value),
 });
+
+export const atmWithdrawalShape = documentWith({
+  transactionId: filledText,
+  networkId: filledText,
+  terminalId: text,
+  state: text,
+  pendingAction: text,
+  needsManualReview: flag,
+  requestedAmount: text,
+  currency: text,
+  hardwareState: text,
+  adjustmentTransactionId: text,
+  adjustmentIdempotencyKey: text,
+  conflictingEventDetected: flag,
+  from: account,
+  provenance: text,
+});

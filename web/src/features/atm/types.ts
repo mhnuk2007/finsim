@@ -26,6 +26,7 @@ export type AtmScenarioId =
   | "pre-dispense-failure"
   | "unknown-timeout"
   | "duplicate-confirmation"
+  | "cassette-depletion"
   | "conflicting-confirmation"
   | "compensation-timeout"
   | "compensation-rejected"

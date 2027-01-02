@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Banknote,
@@ -8,7 +9,9 @@ import {
   StepForward,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConnectionMode } from "@/api/types";
+import { useFinSimApi } from "@/api/FinSimApiContext";
+import type { AtmWithdrawalResponse, ConnectionMode } from "@/api/types";
+import { generateIdempotencyKey } from "@/lib/utils";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
 import { toAtmTraceQuery, toAtmTransferResponse } from "./atmTraceAdapter";
 import { AtmDispenser } from "./components/AtmDispenser";
@@ -79,14 +82,34 @@ interface AtmViewProps {
 }
 
 export function AtmView({ mode, networkId }: AtmViewProps) {
+  const { api, apiBaseUrl } = useFinSimApi(mode);
   const [config, setConfig] = useState<AtmConfig>(DEFAULT_CONFIG);
   const [configError, setConfigError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [liveSubmitting, setLiveSubmitting] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveResult, setLiveResult] = useState<AtmWithdrawalResponse | null>(null);
   const [engineState, setEngineState] = useState<AtmEngineState>(() =>
     createInitialAtmState(DEFAULT_CONFIG, mode),
   );
   const reducedMotion = usePrefersReducedMotion();
   const playTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const directoryQuery = useQuery({
+    queryKey: ["directory", mode, apiBaseUrl, networkId],
+    queryFn: () => api.getNetworkDirectory(networkId),
+    enabled: mode === "live",
+  });
+
+  const liveAtmParticipants = useMemo(
+    () =>
+      (directoryQuery.data?.participants ?? []).filter(
+        (p) =>
+          p.capabilities.includes("CASH_DISPENSE") && p.capabilities.includes("STATUS_QUERY"),
+      ),
+    [directoryQuery.data],
+  );
+  const liveAtmCapable = mode === "live" && liveAtmParticipants.length > 0;
 
   // Stop playback when switching modes or resetting.
   useEffect(() => {
@@ -190,6 +213,31 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
     setEngineState((prev) => resolveAtmWithdrawal(prev));
   };
 
+  const handleSubmitLiveWithdrawal = async () => {
+    if (mode !== "live" || !liveAtmCapable || configError) return;
+    setLiveSubmitting(true);
+    setLiveError(null);
+    setLiveResult(null);
+    try {
+      const idempotencyKey = generateIdempotencyKey();
+      const transfer = await api.createAtmWithdrawal(networkId, idempotencyKey, {
+        from: {
+          institutionId: config.sourceInstitution,
+          accountReference: config.sourceAccount,
+        },
+        terminalId: config.terminalId,
+        money: { amount: config.amount, currency: config.currency },
+        reference: `ATM-${config.scenarioId}`,
+      });
+      const withdrawal = await api.getAtmWithdrawal(transfer.transactionId);
+      setLiveResult(withdrawal);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLiveSubmitting(false);
+    }
+  };
+
   const controlsDisabled = mode !== "demo" || Boolean(configError);
 
   return (
@@ -210,7 +258,7 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
                 ATM Partial-Dispense &amp; Cassette Simulator
               </h2>
               <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 dark:text-sky-300">
-                Phase 2: Topology &amp; Traces
+                Phase 3: Live API &amp; Capabilities
               </span>
               <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 {vm.state}
@@ -273,14 +321,78 @@ export function AtmView({ mode, networkId }: AtmViewProps) {
         </div>
 
         {mode === "live" && (
-          <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-950 dark:text-amber-100">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
-            <span>
-              <strong>Live API Mode unavailable in Phase 1:</strong> Live wiring to{" "}
-              <code>POST /api/v1/networks/{networkId}/atm/withdrawals</code> arrives in Phase 3.
-              Switch to <strong>Demo Mode</strong> to run the deterministic simulator.
-            </span>
-          </p>
+          <div className="mt-3 space-y-2">
+            {directoryQuery.isPending ? (
+              <p
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+              >
+                Checking network capabilities for <code>CASH_DISPENSE</code> and{" "}
+                <code>STATUS_QUERY</code>…
+              </p>
+            ) : directoryQuery.isError ? (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-900 dark:text-rose-200"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Could not verify Live ATM capabilities for network <code>{networkId}</code>.
+                </span>
+              </p>
+            ) : !liveAtmCapable ? (
+              <p
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-950 dark:text-amber-100"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                <span>
+                  <strong>ATM capability unavailable on {networkId}:</strong> No participant
+                  advertises both <code>CASH_DISPENSE</code> and <code>STATUS_QUERY</code>. This
+                  scenario is <strong>unavailable</strong> (not failed). Register an ATM
+                  participant or switch to <strong>Demo Mode</strong>.
+                </span>
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-950 dark:text-emerald-100">
+                <span>
+                  <strong>Live ATM available:</strong>{" "}
+                  {liveAtmParticipants.map((p) => p.id).join(", ")} advertise{" "}
+                  <code>CASH_DISPENSE</code> + <code>STATUS_QUERY</code>.
+                </span>
+                <button
+                  type="button"
+                  disabled={liveSubmitting || Boolean(configError)}
+                  onClick={() => void handleSubmitLiveWithdrawal()}
+                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 dark:bg-emerald-400 dark:text-slate-950 dark:hover:bg-emerald-300"
+                >
+                  {liveSubmitting ? "Submitting…" : "Submit Live Withdrawal"}
+                </button>
+              </div>
+            )}
+
+            {liveError && (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-900 dark:text-rose-200"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Live ATM withdrawal failed: {liveError}</span>
+              </p>
+            )}
+
+            {liveResult && (
+              <div
+                role="region"
+                aria-label="Live ATM Withdrawal Result"
+                className="rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                tx: {liveResult.transactionId} · state: {liveResult.state} · hardware:{" "}
+                {liveResult.hardwareState} · dispensed: {liveResult.dispensedAmount ?? "null"} ·
+                unfulfilled: {liveResult.unfulfilledAmount ?? "null"}
+              </div>
+            )}
+          </div>
         )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">

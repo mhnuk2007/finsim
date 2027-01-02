@@ -207,6 +207,20 @@ describe("atmEngine (Phase 1)", () => {
     expect(resolveAtmWithdrawal(store)).toBe(store);
   });
 
+  it("handles cassette depletion (ATM_CASSETTE_DEPLETED) and credits exact unfulfilled balance", () => {
+    const vm = buildAtmViewModel(
+      runToPause(baseConfig({ scenarioId: "cassette-depletion" })),
+      false,
+    );
+    expect(vm.state).toBe("COMPLETED");
+    expect(vm.depleted).toBe(true);
+    expect(vm.reasonCode).toBe("ATM_CASSETTE_DEPLETED");
+    expect(vm.reconciliation.dispensedAmount).toBe("80.00");
+    expect(vm.reconciliation.unfulfilledAmount).toBe("120.00");
+    expect(vm.reconciliation.compensatingCreditDisplay).toBe("+$120.00");
+    expect(vm.reconciliation.finalCustomerImpactDisplay).toBe("-$80.00");
+  });
+
   it("supports zero-decimal JPY withdrawals end-to-end", () => {
     const vm = buildAtmViewModel(
       runToPause(baseConfig({ currency: "JPY", amount: "20000", scenarioId: "mechanical-jam" })),

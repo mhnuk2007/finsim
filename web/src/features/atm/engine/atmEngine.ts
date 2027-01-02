@@ -161,9 +161,18 @@ export function createInitialAtmState(
     throw new Error("Withdrawal amount must be greater than zero.");
   }
   const transactionId = deriveAtmTransactionId(config.seed);
-  const cassettes = createDefaultCassettes(config.currency);
+  const cassettes: AtmCassetteSpec[] =
+    config.scenarioId === "cassette-depletion"
+      ? [
+          {
+            denominationMinor: config.currency === "JPY" ? 1000n : config.currency === "GBP" ? 2000n : 2000n,
+            initialCount: config.currency === "JPY" ? 8 : 4,
+            dispensedCount: 0,
+          },
+        ]
+      : createDefaultCassettes(config.currency);
   const available = totalCassetteRemainingMinor(cassettes);
-  if (requestedMinor > available) {
+  if (config.scenarioId !== "cassette-depletion" && requestedMinor > available) {
     throw new Error(
       `Withdrawal ${formatCurrencyAmount(requestedMinor, config.currency)} exceeds initial cassette inventory ${formatCurrencyAmount(available, config.currency)}.`,
     );
@@ -583,13 +592,18 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
       };
     }
 
-    // Partial jam scenarios: mechanical-jam, duplicate-confirmation, conflicting-confirmation,
-    // compensation-timeout, compensation-rejected
-    const { dispensedMinor, preferredDenomMinor } = computePartialDispenseMinor(
-      current.requestedMinor,
-      currency,
-    );
+    // Partial jam / cassette depletion scenarios
+    const isDepletion = scenarioId === "cassette-depletion";
+    const totalAvailable = totalCassetteRemainingMinor(current.cassettes);
+    const partialPlan = isDepletion
+      ? {
+          dispensedMinor: totalAvailable < current.requestedMinor ? totalAvailable : current.requestedMinor,
+          preferredDenomMinor: current.cassettes[0]?.denominationMinor,
+        }
+      : computePartialDispenseMinor(current.requestedMinor, currency);
+    const { dispensedMinor, preferredDenomMinor } = partialPlan;
     const unfulfilledMinor = current.requestedMinor - dispensedMinor;
+    const reasonCode: AtmReasonCode = isDepletion ? "ATM_CASSETTE_DEPLETED" : "ATM_HARDWARE_FAULT";
     const conservation = validateConservation(
       current.requestedMinor,
       dispensedMinor,
@@ -670,7 +684,7 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
       current,
       dispensedMinor,
       "PARTIALLY_DISPENSED",
-      "ATM_HARDWARE_FAULT",
+      reasonCode,
     );
     const dispStr = formatCurrencyAmount(dispensedMinor, currency);
     const unfulStr = formatCurrencyAmount(unfulfilledMinor, currency);
@@ -683,7 +697,9 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
         status: "warning",
         amount: dispStr,
         localOnly: false,
-        detail: `Mechanical jam after dispensing ${dispStr} (ATM_HARDWARE_FAULT). Unfulfilled amount: ${unfulStr}.`,
+        detail: isDepletion
+          ? `Cassette depleted after dispensing ${dispStr} (${reasonCode}). Unfulfilled amount: ${unfulStr}.`
+          : `Mechanical jam after dispensing ${dispStr} (${reasonCode}). Unfulfilled amount: ${unfulStr}.`,
       },
       {
         kind: "OUTBOUND_CALL",
@@ -703,14 +719,16 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
       dispensedNotes: applied.notes,
       depleted: applied.depleted,
       dispenseRecorded: true,
-      jammed: true,
+      jammed: !isDepletion,
       hardwareState: "PARTIALLY_DISPENSED",
-      reasonCode: "ATM_HARDWARE_FAULT",
+      reasonCode,
       conservationValid: true,
       conservationDetail: `${formatMinorUnits(current.requestedMinor, currency)} = ${formatMinorUnits(dispensedMinor, currency)} + ${formatMinorUnits(unfulfilledMinor, currency)}`,
       currentStage: "DISPENSE_STATUS_CONFIRMED",
       stepCursor: 4,
-      statusAnnouncement: `Mechanical jam confirmed: ${dispStr} dispensed, ${unfulStr} unfulfilled (ATM_HARDWARE_FAULT).`,
+      statusAnnouncement: isDepletion
+        ? `Cassette depleted: ${dispStr} dispensed, ${unfulStr} unfulfilled (${reasonCode}).`
+        : `Mechanical jam confirmed: ${dispStr} dispensed, ${unfulStr} unfulfilled (${reasonCode}).`,
     };
   }
 
@@ -807,14 +825,14 @@ export function stepAtmSimulation(current: AtmEngineState): AtmEngineState {
       };
     }
 
-    // Standard partial dispense compensation (or NOT_DISPENSED when computed dispense was zero)
+    // Standard partial dispense / depletion compensation (or NOT_DISPENSED when computed dispense was zero)
     const finalState: "COMPLETED" | "REJECTED" =
       current.dispensedMinor === 0n ? "REJECTED" : "COMPLETED";
     const credited = postCompensatingCredit(
       current,
       current.unfulfilledMinor,
       finalState,
-      "ATM_HARDWARE_FAULT",
+      current.reasonCode ?? "ATM_HARDWARE_FAULT",
     );
     if (scenarioId === "duplicate-confirmation" || scenarioId === "conflicting-confirmation") {
       return { ...credited, isComplete: false, stepCursor: 5 };

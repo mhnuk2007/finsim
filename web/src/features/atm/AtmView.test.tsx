@@ -107,21 +107,129 @@ describe("AtmView (Phase 2)", () => {
     expect(screen.queryByRole("button", { name: "Resolve" })).not.toBeInTheDocument();
   });
 
-  it("respects prefers-reduced-motion and disables controls in Live API Mode", () => {
+  it("respects prefers-reduced-motion and disables Demo controls in Live API Mode", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)",
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            networkId: "sandbox",
+            name: "Sandbox",
+            currencies: ["USD"],
+            participants: [
+              {
+                id: "bank-a",
+                name: "Bank A",
+                type: "BANK",
+                baseUrl: "http://bank-a",
+                capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+                status: "ACTIVE",
+                provenance: "SYNTHETIC",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
 
-    const { rerender } = renderWithProviders(<AtmView mode="demo" networkId="sandbox" />);
+    renderWithProviders(<AtmView mode="demo" networkId="sandbox" />);
     const dispenser = screen.getByRole("region", { name: /Cash Dispenser/i });
     expect(dispenser.querySelector("[data-reduced-motion='true']")).toBeInTheDocument();
 
-    rerender(<AtmView mode="live" networkId="sandbox" />);
+    cleanup();
+    renderWithProviders(<AtmView mode="live" networkId="sandbox" />);
     expect(screen.getByRole("button", { name: "Start Withdrawal" })).toBeDisabled();
-    expect(screen.getByText(/Live API Mode unavailable in Phase 1/i)).toBeInTheDocument();
+    expect(await screen.findByText(/ATM capability unavailable on sandbox/i)).toBeInTheDocument();
+  });
+
+  it("enables Live ATM withdrawal when network advertises CASH_DISPENSE and STATUS_QUERY", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            networkId: "sandbox",
+            name: "Sandbox",
+            currencies: ["USD"],
+            participants: [
+              {
+                id: "atm-01",
+                name: "ATM 01",
+                type: "ATM",
+                baseUrl: "http://atm-01:9005",
+                capabilities: ["CASH_DISPENSE", "STATUS_QUERY"],
+                status: "ACTIVE",
+                provenance: "SYNTHETIC",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            networkId: "sandbox",
+            createdAt: "2027-01-01T00:00:00Z",
+            updatedAt: "2027-01-01T00:00:00Z",
+            transactionId: "tx-live-0001",
+            state: "COMPLETED",
+            currentStage: "COMPLETED",
+            reasonCode: null,
+            emittedBy: null,
+            pendingAction: "NONE",
+            needsManualReview: false,
+            from: { institutionId: "bank-a", accountReference: "ACC-1" },
+            to: { institutionId: "atm-01", accountReference: "TERMINAL" },
+            money: { amount: "200.00", currency: "USD" },
+            reference: "ATM-mechanical-jam",
+            stageHistory: [],
+            provenance: "SYNTHETIC",
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            transactionId: "tx-live-0001",
+            networkId: "sandbox",
+            terminalId: "atm-01",
+            state: "COMPLETED",
+            pendingAction: "NONE",
+            needsManualReview: false,
+            requestedAmount: "200.00",
+            dispensedAmount: "80.00",
+            unfulfilledAmount: "120.00",
+            currency: "USD",
+            hardwareState: "PARTIALLY_DISPENSED",
+            reasonCode: "ATM_HARDWARE_FAULT",
+            adjustmentTransactionId: "tx-live-0001-adj",
+            adjustmentIdempotencyKey: "finsim:adjustment:tx-live-0001:reversal",
+            conflictingEventDetected: false,
+            from: { institutionId: "bank-a", accountReference: "ACC-1" },
+            provenance: "SYNTHETIC",
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithProviders(<AtmView mode="live" networkId="sandbox" />);
+    const submitBtn = await screen.findByRole("button", { name: "Submit Live Withdrawal" });
+    await user.click(submitBtn);
+
+    const liveRegion = await screen.findByRole("region", { name: "Live ATM Withdrawal Result" });
+    expect(liveRegion).toHaveTextContent("tx-live-0001");
+    expect(liveRegion).toHaveTextContent("PARTIALLY_DISPENSED");
   });
 
   it("validates amount input and resets cleanly", async () => {
